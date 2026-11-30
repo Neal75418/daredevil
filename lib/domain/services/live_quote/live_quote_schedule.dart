@@ -93,6 +93,83 @@ abstract final class LiveQuoteSchedule {
     return inWindow < LiveQuoteParams.maxRequestsPerMinute;
   }
 
+  /// 登記了上一輪沒抓的代號時,能不能不等輪詢間隔、現在就開一輪 [batchCount]
+  /// 批([sent] 是先前請求的送出時刻,[earlyStarts] 是先前提前開始的輪次的
+  /// 時刻)。提前的一輪之後,正常節奏從它起算。條件:
+  ///
+  /// - 只有一輪 1 批時提前。2 批以上的節奏本來就接近每分鐘上限。
+  /// - 提前的次數有上限,連續切換頁面時多出來的請求有限:紀錄上 61 秒(同
+  ///   [canSendRequest])的窗口內,已提前的輪數、這一輪、每 15 秒一輪的
+  ///   正常節奏最多的輪數(⌈61 ÷ 15⌉ = 5)加起來不超過每分鐘上限,也就是
+  ///   窗口內最多提前 3 輪。
+  /// - 不擠到之後的正常節奏(正常的一輪被每分鐘上限擋住時會延後,擋得夠久
+  ///   時暫停的計時也會累積):把這一個請求加進已送的請求,往後推算到這一輪
+  ///   開始後 61 秒為止,每個請求都要過得了 [canSendRequest]。之後可能換頁,
+  ///   每一輪都可能是 1～8 批,所以列舉每一種批數的順序:下一輪的開始是上一輪
+  ///   的開始加上那一輪批數的 [pollInterval](時鐘只到整秒,進位到整秒),
+  ///   同一輪各批相隔 3 秒。只照現在的批數推算不夠:例如換到 3 批的畫面再換到
+  ///   2 批時,2 批那一輪會比一直是 2 批時早開始。
+  static bool canStartEarlyRound(
+    List<DateTime> sent,
+    Iterable<DateTime> earlyStarts,
+    DateTime now,
+    int batchCount,
+  ) {
+    if (batchCount > 1) return false;
+    final window =
+        LiveQuoteParams.requestWindow + LiveQuoteParams.clockResolution;
+    const poll = LiveQuoteParams.pollInterval;
+    final regularRounds =
+        (window.inMicroseconds + poll.inMicroseconds - 1) ~/
+        poll.inMicroseconds;
+    final early = earlyStarts.where((t) => now.difference(t) < window).length;
+    if (early + 1 + regularRounds > LiveQuoteParams.maxRequestsPerMinute) {
+      return false;
+    }
+    if (!canSendRequest(sent, now)) return false;
+
+    final gap = LiveQuoteParams.minRequestGap + LiveQuoteParams.clockResolution;
+    final resolution = LiveQuoteParams.clockResolution.inMicroseconds;
+    Duration roundedInterval(int batches) {
+      final micros = pollInterval(batches).inMicroseconds;
+      return Duration(
+        microseconds: (micros + resolution - 1) ~/ resolution * resolution,
+      );
+    }
+
+    // 上一輪在 [previousStart] 開始、最後一批在 [previousLast] 送出之後,每一
+    // 種下一輪連同再之後的都過得了。上一輪送完才會開下一輪,下一輪的第一批
+    // 也要和上一輪最後一批隔 3 秒
+    bool fits(
+      List<DateTime> projected,
+      DateTime previousStart,
+      DateTime previousLast,
+    ) {
+      for (
+        var batches = 1;
+        batches <= LiveQuoteParams.maxRequestsPerMinute;
+        batches++
+      ) {
+        final byInterval = previousStart.add(roundedInterval(batches));
+        final afterPrevious = previousLast.add(gap);
+        final start = byInterval.isAfter(afterPrevious)
+            ? byInterval
+            : afterPrevious;
+        if (start.difference(now) >= window) continue;
+        final next = [...projected];
+        for (var b = 0; b < batches; b++) {
+          final t = start.add(gap * b);
+          if (!canSendRequest(next, t)) return false;
+          next.add(t);
+        }
+        if (!fits(next, start, next.last)) return false;
+      }
+      return true;
+    }
+
+    return fits([...sent, now], now, now);
+  }
+
   /// 收盤報價:日期是今天、時間 ≥ 13:30:00、價格來自成交或鎖住。
   /// 不依賴非官方的 trade 物件。
   static bool isClosingQuote(IntradayQuote quote, DateTime today) {

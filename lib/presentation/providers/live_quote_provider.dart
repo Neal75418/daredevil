@@ -173,6 +173,17 @@ class LiveQuoteCenter extends Notifier<LiveQuoteState> {
   bool _inFlight = false;
   DateTime? _lastRoundStartedAt;
 
+  /// 最近開始的那一輪排定要抓的代號
+  Set<String> _lastRoundSymbols = const {};
+
+  /// 上一輪開始後新登記、上一輪沒抓的代號:要抓的有它們時,下一輪可以不等
+  /// 輪詢間隔(見 [_roundDue])
+  final Set<String> _newSinceLastRound = {};
+
+  /// 最近幾個提前開始的輪次的時刻(提前的次數上限用;只留最近
+  /// [LiveQuoteParams.maxRequestsPerMinute] 個,窗口內最多用到 3 個)
+  final List<DateTime> _earlyStartedAt = [];
+
   /// 上一拍的時刻(看不見時記拍子間隔用);計時器停著時為 null
   DateTime? _lastTickAt;
 
@@ -239,6 +250,15 @@ class LiveQuoteCenter extends Notifier<LiveQuoteState> {
     _book.forget(before.keys.toSet().difference(after.keys.toSet()));
     // 聯集真的變了才換版本:畫面重建時用同一份清單再登記不影響進行中的一輪
     if (!_sameUnion(before, after)) _registrationVersion++;
+    // 新增而上一輪沒抓的代號(例如熱力圖換市場):下一輪可以不等滿輪詢間隔。
+    // 同一份清單取消又登記(切走分頁、期間沒有別的清單跑過一輪)時新增的都在
+    // 上一輪裡,不算;切到登記別的代號的頁面、跑過一輪再切回來,回來那次算。
+    // 之後又離開登記的不必移除:只有要抓的清單裡有它們才提前
+    _newSinceLastRound.addAll(
+      after.keys.where(
+        (s) => !before.containsKey(s) && !_lastRoundSymbols.contains(s),
+      ),
+    );
     _syncTicker();
   }
 
@@ -352,8 +372,7 @@ class LiveQuoteCenter extends Notifier<LiveQuoteState> {
       _finishRound(current, now);
       return;
     }
-    if (_round == null &&
-        (plan.due.isEmpty || !_roundDue(now, _batchCount(plan.due.length)))) {
+    if (_round == null && (plan.due.isEmpty || !_roundDue(now, plan.due))) {
       return;
     }
     if (LiveQuoteSchedule.inCliAvoidWindow(now)) return;
@@ -449,14 +468,29 @@ class LiveQuoteCenter extends Notifier<LiveQuoteState> {
   static int _batchCount(int symbols) =>
       (symbols + ApiEndpoints.misBatchSize - 1) ~/ ApiEndpoints.misBatchSize;
 
-  bool _roundDue(DateTime now, int batchCount) {
+  /// 這一拍要不要開新的一輪([due] 是這一輪要抓的):正常節奏到了;或要抓的
+  /// 有新登記的代號,而且提前的次數與之後的正常節奏都容許(判為暫停時照退避,
+  /// 不提前)
+  bool _roundDue(DateTime now, Map<String, String> due) {
+    final batchCount = _batchCount(due.length);
     final last = _lastRoundStartedAt;
-    if (last == null) return true;
-    final interval = _stalled
-        ? LiveQuoteSchedule.backoffInterval(batchCount, _failuresSinceStall)
-        : LiveQuoteSchedule.pollInterval(batchCount);
-    return now.difference(last) >= interval;
+    if (last == null || now.difference(last) >= _regularInterval(batchCount)) {
+      return true;
+    }
+    return !_stalled &&
+        due.keys.any(_newSinceLastRound.contains) &&
+        LiveQuoteSchedule.canStartEarlyRound(
+          _sentAt,
+          _earlyStartedAt,
+          now,
+          batchCount,
+        );
   }
+
+  /// 正常節奏的間隔:判為暫停時是退避的間隔
+  Duration _regularInterval(int batchCount) => _stalled
+      ? LiveQuoteSchedule.backoffInterval(batchCount, _failuresSinceStall)
+      : LiveQuoteSchedule.pollInterval(batchCount);
 
   /// 換日(App 開著過夜):清掉記帳本與所有跟「今天」有關的狀態,回傳是否換了日。
   /// `_step` 與 `_finishRound` 都先呼叫——請求跨午夜時,回應可能比下一拍早到,
@@ -509,10 +543,21 @@ class LiveQuoteCenter extends Notifier<LiveQuoteState> {
       for (var i = 0; i < entries.length; i += ApiEndpoints.misBatchSize)
         Map.fromEntries(entries.skip(i).take(ApiEndpoints.misBatchSize)),
     ];
-    _lastRoundStartedAt = now;
     // 限流後的試探只送第一批
+    final planned = _probing ? batches.sublist(0, 1) : batches;
+    final last = _lastRoundStartedAt;
+    if (last != null &&
+        now.difference(last) < _regularInterval(batches.length)) {
+      _earlyStartedAt.add(now);
+      if (_earlyStartedAt.length > LiveQuoteParams.maxRequestsPerMinute) {
+        _earlyStartedAt.removeAt(0);
+      }
+    }
+    _newSinceLastRound.clear();
+    _lastRoundSymbols = {for (final b in planned) ...b.keys};
+    _lastRoundStartedAt = now;
     return _Round(
-      _probing ? batches.sublist(0, 1) : batches,
+      planned,
       version: _registrationVersion,
       probe: _probing,
       afterClose: afterClose,

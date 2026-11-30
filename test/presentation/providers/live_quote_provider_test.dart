@@ -270,6 +270,388 @@ void main() {
     });
   });
 
+  group('登記了上一輪沒抓的代號 → 提前開一輪', () {
+    const hon = LiveQuoteRegistration(symbol: '2317', market: MarketCode.twse);
+    const otcA = LiveQuoteRegistration(symbol: '6538', market: MarketCode.tpex);
+    const otcB = LiveQuoteRegistration(symbol: '6488', market: MarketCode.tpex);
+
+    test('🚨 下一個允許的拍子就開一輪;之後從它起算 15 秒', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 5)); // 第 1 秒一輪
+        h.center.register('A', const [tsmc, hon]);
+        h.elapse(const Duration(seconds: 17)); // 到第 22 秒
+        expect(h.sentAt, secs([1, 6, 21]));
+        expect(h.requests[1].exCh, ['tse_2330.tw', 'tse_2317.tw']);
+        h.dispose();
+      });
+    });
+
+    test('🚨 換成另一份清單(熱力圖換市場)→ 離上一個請求滿 5 秒就送', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('H', const [tsmc, hon]);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        h.center.register('H', const [otcA, otcB]);
+        h.elapse(const Duration(seconds: 5)); // 到第 7 秒
+        expect(
+          h.sentAt,
+          secs([1, 6]),
+          reason:
+              '第 3 秒離上一個請求不到 3 秒;第 4、5 秒只有 3、4 秒,提前的話,'
+              '之後先換到 3 批再換到 2 批時,那一輪 2 批會被每分鐘上限擋住',
+        );
+        expect(h.requests[1].exCh, ['otc_6538.tw', 'otc_6488.tw']);
+        h.dispose();
+      });
+    });
+
+    test('🚨 清單換走又換回上一輪那份 → 不提前(不白抓上一輪剛抓過的)', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        h.center.register('A', const [hon]);
+        h.elapse(const Duration(seconds: 1)); // 第 3 秒:離上一個請求不到 3 秒
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 13)); // 到第 16 秒
+        expect(h.sentAt, secs([1, 16]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 限流後的試探只送第一批:之後登記第二批裡的代號 → 提前抓', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.respond = (exCh, now) async {
+          if (h.requests.length == 1) {
+            return '<!doctype html><html>Too many requests</html>';
+          }
+          return _tradeEach(exCh, now);
+        };
+        h.center.register('A', [
+          for (var i = 0; i < 40; i++)
+            LiveQuoteRegistration(
+              symbol: '${2000 + i}',
+              market: MarketCode.twse,
+            ),
+        ]);
+        h.elapse(const Duration(seconds: 303)); // 第 301 秒試探 2000～2034
+        h.center.unregister('A');
+        h.center.register('B', const [
+          LiveQuoteRegistration(symbol: '2037', market: MarketCode.twse),
+        ]);
+        h.elapse(const Duration(seconds: 4)); // 到第 307 秒
+        expect(h.sentAt, secs([1, 301, 306]));
+        expect(h.requests.last.exCh, ['tse_2037.tw']);
+        h.dispose();
+      });
+    });
+
+    test('登記只少不多 → 不提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', const [tsmc, hon]);
+        h.elapse(const Duration(seconds: 5));
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 10)); // 到第 15 秒
+        expect(h.sentAt, secs([1]));
+        h.elapse(const Duration(seconds: 1));
+        expect(h.sentAt, secs([1, 16]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 判為暫停時登記新代號 → 照退避,不提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning)
+          ..respond = (_, _) async => throw const _NetworkDown();
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 63));
+        expect(h.state.stalled, isTrue);
+        h.center.register('A', const [tsmc, hon]);
+        h.elapse(const Duration(seconds: 14)); // 到第 77 秒
+        expect(h.sentAt, secs([1, 16, 31, 46, 61, 76]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 連續切換:提前會擠到之後的正常節奏時不提前,擠不到了才提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        const x = [tsmc];
+        const y = [hon];
+        h.center.register('A', x);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        for (final list in const [y, x, y, x]) {
+          h.center.register('A', list); // 第 2、5、8、11 秒
+          h.elapse(const Duration(seconds: 3));
+        }
+        h.elapse(const Duration(seconds: 51)); // 到第 65 秒
+        expect(
+          h.sentAt,
+          secs([1, 9, 14, 29, 44, 59]),
+          reason:
+              '第 3 秒離上一個請求不到 3 秒;第 4、5、12、13 秒只有 3、4 秒,提前會'
+              '擠到之後的正常節奏;第 6～8 秒的清單(2330)第 1 秒才抓過,不算新登記',
+        );
+        h.center.register('A', y);
+        h.elapse(const Duration(seconds: 17)); // 到第 82 秒
+        expect(h.sentAt, secs([1, 9, 14, 29, 44, 59, 66, 81]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 61 秒內最多提前 3 輪;最早那輪離開窗口後又可以提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        const x = [tsmc];
+        const y = [hon];
+        h.center.register('A', x);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        h.center.register('A', y);
+        h.elapse(const Duration(seconds: 11)); // 第 6 秒提前
+        h.center.register('A', x);
+        h.elapse(const Duration(seconds: 10)); // 第 14 秒提前
+        h.center.register('A', y);
+        h.elapse(const Duration(seconds: 10)); // 第 24 秒提前
+        h.center.register('A', x); // 第 33 秒:第 4 次,推算過得了但次數到了
+        h.elapse(const Duration(seconds: 33)); // 到第 66 秒
+        expect(h.sentAt, secs([1, 6, 14, 24, 39, 54]));
+        h.center.register('A', y); // 第 67 秒第 6 秒那輪離開窗口
+        h.elapse(const Duration(seconds: 17)); // 到第 83 秒
+        expect(h.sentAt, secs([1, 6, 14, 24, 39, 54, 67, 82]));
+        h.dispose();
+      });
+    });
+
+    List<LiveQuoteRegistration> forty() => [
+      for (var i = 0; i < 40; i++)
+        LiveQuoteRegistration(symbol: '${2000 + i}', market: MarketCode.twse),
+    ];
+
+    test('🚨 剛送過 2 批的節奏(自選)再連續換清單:不讓正常節奏被擋住', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', forty());
+        h.elapse(const Duration(seconds: 34)); // 1／4、16／19、31／34
+        for (final list in const [
+          [tsmc],
+          [hon],
+          [otcA],
+        ]) {
+          h.center.register('A', list); // 第 34、37、40 秒
+          h.elapse(const Duration(seconds: 3));
+        }
+        h.elapse(const Duration(seconds: 77)); // 到第 120 秒
+        expect(
+          h.sentAt,
+          secs([1, 4, 16, 19, 31, 34, 44, 59, 74, 89, 104, 119]),
+          reason: '第 44 秒才提前;第 39～43 秒提前的話,之後 2 批那一輪的第二批會被擋住',
+        );
+        expect(h.requests.last.exCh, ['otc_6538.tw']);
+        h.dispose();
+      });
+    });
+
+    test('🚨 提前之後換到 2 批的畫面(熱力圖 → 自選):只多出 2 批節奏本來就有的 1 秒', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        for (final list in const [
+          [hon],
+          [otcA],
+          [otcB],
+        ]) {
+          h.center.register('A', list); // 第 2、5、8 秒
+          h.elapse(const Duration(seconds: 3));
+        }
+        h.center.register('A', forty()); // 第 11 秒
+        h.elapse(const Duration(seconds: 109)); // 到第 120 秒
+        expect(
+          h.sentAt,
+          secs([
+            1,
+            6,
+            21,
+            24,
+            36,
+            39,
+            51,
+            54,
+            66,
+            69,
+            82,
+            85,
+            97,
+            100,
+            112,
+            115,
+          ]),
+          reason:
+              '只有第 6 秒提前;第 81 秒那一輪晚 1 秒,是 2 批每 15 秒一輪本來就'
+              '會碰到的上限',
+        );
+        h.dispose();
+      });
+    });
+
+    test('🚨 一輪 2 批:登記新代號也不提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        final forty = [
+          for (var i = 0; i < 40; i++)
+            LiveQuoteRegistration(
+              symbol: '${2000 + i}',
+              market: MarketCode.twse,
+            ),
+        ];
+        h.center.register('A', forty);
+        h.elapse(const Duration(seconds: 6)); // 第 1、4 秒兩批
+        h.center.register('A', [...forty, hon]);
+        h.elapse(const Duration(seconds: 14)); // 到第 20 秒
+        expect(h.sentAt, secs([1, 4, 16, 19]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 提前之後換到 3 批、再換回 2 批的頁面:正常的每一批都照時送出', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        List<LiveQuoteRegistration> stocks(int n, int base) => [
+          for (var i = 0; i < n; i++)
+            LiveQuoteRegistration(
+              symbol: '${base + i}',
+              market: MarketCode.twse,
+            ),
+        ];
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 2)); // 第 1 秒一輪
+        h.center.register('A', stocks(66, 3000)); // 2 批:不提前
+        h.elapse(const Duration(seconds: 2));
+        h.center.register('A', const [hon]); // 第 4 秒
+        h.elapse(const Duration(seconds: 6));
+        h.center.register('A', stocks(80, 4000)); // 第 10 秒:3 批
+        h.elapse(const Duration(seconds: 25));
+        h.center.register('A', stocks(66, 3000)); // 第 35 秒:回到 2 批
+        h.elapse(const Duration(seconds: 40)); // 到第 75 秒
+        expect(
+          h.sentAt,
+          secs([1, 6, 29, 32, 35, 44, 47, 59, 62, 74]),
+          reason:
+              '第 4 秒登記後,第 5 秒離第 1 秒只有 4 秒,不提前;只照同一種批數推算'
+              '時會在第 5 秒提前,第 61 秒那一批就被擋到第 62 秒。之後第 77 秒那一批'
+              '被擋到第 90 秒,是 3 批換回 2 批本來就會碰到的上限(第 6 秒那個請求'
+              '已離開窗口)',
+        );
+        h.dispose();
+      });
+    });
+
+    test('🚨 從 1 批的頁面換到 2 批的(進自選):不提前,照正常節奏', () {
+      fakeAsync((async) {
+        final h = _Harness(async, weekdayMorning);
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 10)); // 第 1 秒一輪
+        h.center.register('A', [
+          for (var i = 0; i < 40; i++)
+            LiveQuoteRegistration(
+              symbol: '${2000 + i}',
+              market: MarketCode.twse,
+            ),
+        ]);
+        h.elapse(const Duration(seconds: 10)); // 到第 20 秒
+        expect(h.sentAt, secs([1, 16, 19]));
+        h.dispose();
+      });
+    });
+
+    test('🚨 CLI 避讓窗口內登記新代號 → 窗口一過就送', () {
+      fakeAsync((async) {
+        final h = _Harness(async, DateTime(2026, 10, 6, 10, 4, 57));
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 5)); // 10:04:58 一輪
+        h.center.register('A', const [tsmc, hon]); // 10:05:02
+        h.elapse(const Duration(seconds: 12)); // 到 10:05:14
+        expect(
+          [for (final r in h.requests) r.at],
+          [DateTime(2026, 10, 6, 10, 4, 58), DateTime(2026, 10, 6, 10, 5, 10)],
+          reason: '正常節奏是 10:05:13;窗口內不送',
+        );
+        h.dispose();
+      });
+    });
+
+    test('🚨 收盤後:登記還沒有收盤報價的代號 → 提前抓', () {
+      fakeAsync((async) {
+        final h = _Harness(async, afterCloseStart);
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 5)); // 第 1 秒拿到收盤報價
+        h.center.register('A', const [tsmc, hon]);
+        h.elapse(const Duration(seconds: 2)); // 到第 7 秒
+        expect(h.sentAt, secs([1, 6]));
+        expect(h.requests[1].exCh, ['tse_2317.tw'], reason: '已拿到的不再抓');
+        h.dispose();
+      });
+    });
+
+    for (final every in const [1, 2, 3, 5, 7]) {
+      test('🚨 每 $every 秒換一次清單、持續 4 分半:61 秒內 ≤ 8 個、相鄰 ≥ 2 秒、'
+          '不判暫停、兩輪間隔 ≤ 15 秒、真的有提前', () {
+        fakeAsync((async) {
+          // 10:00:10 起到 10:04:40:避開 CLI 的窗口
+          final h = _Harness(async, DateTime(2026, 10, 6, 10, 0, 10));
+          const lists = [
+            [tsmc, hon],
+            [otcA, otcB],
+          ];
+          var stalledSeen = false;
+          for (var second = 0; second < 270; second++) {
+            if (second % every == 0) {
+              h.center.register('H', lists[(second ~/ every) % 2]);
+            }
+            h.elapse(const Duration(seconds: 1));
+            stalledSeen |= h.state.stalled;
+          }
+          final at = h.sentAt;
+          for (var i = 0; i < at.length; i++) {
+            final inWindow = at
+                .where(
+                  (t) => t >= at[i] && t < at[i] + const Duration(seconds: 61),
+                )
+                .length;
+            expect(
+              inWindow,
+              lessThanOrEqualTo(LiveQuoteParams.maxRequestsPerMinute),
+              reason: '從 ${at[i]} 起的 61 秒',
+            );
+            if (i > 0) {
+              final gap = at[i] - at[i - 1];
+              expect(gap, greaterThanOrEqualTo(LiveQuoteParams.minRequestGap));
+              expect(
+                gap,
+                lessThanOrEqualTo(LiveQuoteParams.pollInterval),
+                reason: '${at[i - 1]} 到 ${at[i]}',
+              );
+            }
+          }
+          expect(stalledSeen, isFalse);
+          expect(
+            [
+              for (var i = 1; i < at.length; i++)
+                if (at[i] - at[i - 1] < LiveQuoteParams.pollInterval) i,
+            ],
+            isNotEmpty,
+            reason: '沒有任何一輪提前,這個測試沒有量到東西',
+          );
+          h.dispose();
+        });
+      });
+    }
+  });
+
   group('結果分類、暫停與退避', () {
     test('🚨 rtcode 非 0000 算失敗;距上一次有回應超過 60 秒才判暫停', () {
       fakeAsync((async) {
@@ -397,6 +779,66 @@ void main() {
           t: '13:29:40',
         ),
     ]);
+
+    test('🚨 同一份清單重新登記(畫面重畫)不提前:每檔照 1 分鐘重試、15 秒一輪', () {
+      fakeAsync((async) {
+        final h = _Harness(async, afterCloseStart)
+          ..respond = (exCh, now) async => notClosing(exCh, now);
+        const hon = LiveQuoteRegistration(
+          symbol: '2317',
+          market: MarketCode.twse,
+        );
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 5)); // 第 1 秒抓 2330
+        h.center.register('A', const [tsmc, hon]); // 新代號:第 6 秒提前抓
+        h.elapse(const Duration(seconds: 57)); // 到第 62 秒;第 61 秒 2330 重試
+        h.center.register('A', const [tsmc, hon]); // 畫面重畫,清單沒變
+        h.elapse(const Duration(seconds: 15)); // 到第 77 秒
+        expect(
+          h.sentAt,
+          secs([1, 6, 61, 76]),
+          reason: '2317 第 66 秒到期,上一輪第 61 秒開始,等到第 76 秒',
+        );
+        expect(
+          [for (final r in h.requests) r.exCh],
+          [
+            ['tse_2330.tw'],
+            ['tse_2317.tw'],
+            ['tse_2330.tw'],
+            ['tse_2317.tw'],
+          ],
+        );
+        h.dispose();
+      });
+    });
+
+    test('🚨 新登記的代號已有今天正式資料(不必抓)→ 不因它提前', () {
+      fakeAsync((async) {
+        final h = _Harness(async, afterCloseStart)
+          ..respond = (exCh, now) async => notClosing(exCh, now);
+        const hon = LiveQuoteRegistration(
+          symbol: '2317',
+          market: MarketCode.twse,
+        );
+        const official = LiveQuoteRegistration(
+          symbol: '2454',
+          market: MarketCode.twse,
+          hasOfficialToday: true,
+        );
+        h.center.register('A', const [tsmc]);
+        h.elapse(const Duration(seconds: 5)); // 第 1 秒抓 2330
+        h.center.register('A', const [tsmc, hon]); // 第 6 秒提前抓 2317
+        h.elapse(const Duration(seconds: 57)); // 到第 62 秒;第 61 秒 2330 重試
+        h.center.register('A', const [tsmc, hon, official]);
+        h.elapse(const Duration(seconds: 15)); // 到第 77 秒
+        expect(
+          h.sentAt,
+          secs([1, 6, 61, 76]),
+          reason: '2317 第 66 秒到期,照 15 秒一輪等到第 76 秒',
+        );
+        h.dispose();
+      });
+    });
 
     test('🚨 全部拿到收盤報價、不再發請求 → 不會變成暫停', () {
       fakeAsync((async) {

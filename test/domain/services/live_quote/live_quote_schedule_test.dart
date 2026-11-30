@@ -166,6 +166,75 @@ void main() {
     );
   });
 
+  group('canStartEarlyRound', () {
+    final now = DateTime(2026, 10, 6, 10, 2);
+    List<DateTime> ago(List<num> seconds) => [
+      for (final x in seconds) now.subtract(s(x)),
+    ];
+    bool can(
+      List<DateTime> sent, {
+      List<DateTime> early = const [],
+      int batches = 1,
+    }) => LiveQuoteSchedule.canStartEarlyRound(sent, early, now, batches);
+
+    test('🚨 一輪 1 批:沒有先前請求,或先前是每 15 秒 1 批的節奏 → 可以', () {
+      expect(can(const []), isTrue);
+      expect(can(ago([5, 20, 35, 50])), isTrue);
+    });
+
+    test('🚨 離上一個請求不到 3 秒、或窗口內已有 8 個 → 不行(同 canSendRequest)', () {
+      expect(can(ago([2])), isFalse);
+      expect(
+        can(ago([60, 57, 54, 51, 48, 45, 42, 39])),
+        isFalse,
+        reason: '只看之後的推算會過:最早那幾個在第一輪之前就離開窗口',
+      );
+    });
+
+    test('🚨 次數上限:61 秒內已提前 0～2 輪 → 可以;3 輪 → 不行', () {
+      expect(can(const [], early: ago([10, 20])), isTrue);
+      expect(
+        can(const [], early: ago([10, 20, 30])),
+        isFalse,
+        reason: '正常節奏 61 秒內最多 5 輪,加上提前的 4 輪超過 8 個',
+      );
+    });
+
+    test('🚨 61 秒(60 秒加時鐘解析度)以前提前的不算', () {
+      expect(
+        can(const [], early: ago([10, 20, 60])),
+        isFalse,
+        reason: '紀錄 60 秒前的,實際可能只差 59 秒多',
+      );
+      expect(can(const [], early: ago([10, 20, 61])), isTrue);
+    });
+
+    test('🚨 一輪 2 批以上:不提前', () {
+      for (final batches in const [2, 3, 10]) {
+        expect(can(const [], batches: batches), isFalse, reason: '$batches 批');
+      }
+    });
+
+    test('🚨 之後換頁時每一輪的批數可能不同:只照同一種批數推算會過也要擋下', () {
+      // 4 秒前有請求時提前:之後 2 批、3 批、2 批的順序下,第 15／18、38／
+      // 41／44、53／56 秒送出,第 56 秒窗口內已有 8 個(每輪都是同一種批數時
+      // 都過得了)。5 秒前的就已離開那個窗口
+      expect(can(ago([4])), isFalse);
+      expect(can(ago([5])), isTrue);
+    });
+
+    test('🚨 剛送過 2 批的節奏(自選)→ 提前會擠到之後的正常節奏 → 不行', () {
+      // 1／4、16／19、31／34 秒送出,現在是第 37 秒:提前的話,推算第 52、55 秒
+      // 那一輪時,第 55 秒窗口內已有 8 個
+      expect(can(ago([36, 33, 21, 18, 6, 3])), isFalse);
+      expect(
+        can(ago([61, 58, 46, 43, 31, 28])),
+        isTrue,
+        reason: '同樣的節奏晚 25 秒:最早兩個已離開窗口',
+      );
+    });
+  });
+
   group('isClosingQuote', () {
     final today = DateTime(2026, 10, 6);
     IntradayQuote q(Map<String, Object?> extra) => IntradayQuote.parseResponse({
