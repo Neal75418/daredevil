@@ -257,3 +257,11 @@ Expected: 成功產出，沒有錯誤
   - 收盤後、晚上九點前：融資、外資持股、當沖、估值中還沒更新的會標；法人與頁頭同一天不標。
   - 任何時候：集保「M/D 資料・每週」、董監「M/D 公布・每月」、獲利能力「2026 Q3」。
   - 結果補寫在本計畫檔尾。
+
+## 實作後的修正（與本計畫不同的地方）
+
+- 工作目錄是 `.superpowers/sdd/2026-12-09-data-as-of-labels-plan/`（Task 1 Step 10、11 寫的是 `…-labels/`）。
+- Task 1：`MergedPrice.showsLivePrice` 只判斷 `kind == live`（Interfaces 寫四個子條件）。即時報價的價格與昨收都不會是 null，`kind == live` 時一定帶著那一筆報價，其餘三個條件走不到。
+- Task 3：估值日期用 `DateTime.tryParse`（Step 4 寫 `DateTime.parse`）：日期解析不了時不標、分頁照常顯示。
+- Task 3：獲利能力卡只剩 ROE（三個比率都沒畫）時，標題標 ROE 那一季、那一格不另標；ROE 季別的位置是名稱下面另起一行。設計文件已同步。
+- 總審查：`watchStockDetailAsOf` 另外 watch `liveQuoteBoundaryProvider`（Interfaces 只寫基準日與民國年）。基準日沒變時跨過午夜也要重讀「現在」，開高低收卡的「今日交易」才不會過期；原本只靠個股頁本身 watch 這個 provider 帶著分頁重建。

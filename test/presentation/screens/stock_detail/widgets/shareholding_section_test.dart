@@ -215,9 +215,11 @@ void main() {
         tester,
         ShareholdingSection(
           asOf: asOfWithBasis(DateTime(2026, 2, 12)),
+          // 最新一筆放中間：取第一筆或最後一筆都會取錯
           history: [
-            createEntry(date: DateTime(2026, 2, 14)),
             createEntry(date: DateTime(2026, 2, 12)),
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 13)),
           ],
         ),
       );
@@ -233,9 +235,11 @@ void main() {
         tester,
         ShareholdingSection(
           asOf: asOfWithBasis(DateTime(2026, 2, 14)),
+          // 最新一筆放中間：取第一筆或最後一筆都會取錯
           history: [
-            createEntry(date: DateTime(2026, 2, 14)),
             createEntry(date: DateTime(2026, 2, 12)),
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 13)),
           ],
         ),
       );

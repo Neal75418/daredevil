@@ -539,19 +539,22 @@ void main() {
       (
         OfficialPrice(date: DateTime(2026, 10, 5), close: 100, priceChange: 1),
         today,
+        true,
       ),
       // 正式資料是今天
       (
         OfficialPrice(date: DateTime(2026, 10, 6), close: 98, priceChange: -2),
         today,
+        false,
       ),
       // 都沒有今天的
       (
         OfficialPrice(date: DateTime(2026, 10, 5), close: 100, priceChange: 1),
         null,
+        false,
       ),
     ];
-    for (final (official, live) in cases) {
+    for (final (official, live, expected) in cases) {
       final merged = LiveQuoteMerge.merge(
         official: official,
         live: live,
@@ -563,7 +566,8 @@ void main() {
         flashEnabled: false,
         now: morning,
       );
-      expect(header != null, merged.showsLivePrice, reason: '${merged.kind}');
+      expect(merged.showsLivePrice, expected, reason: '${merged.kind}');
+      expect(header != null, expected, reason: '${merged.kind}');
     }
   });
 }

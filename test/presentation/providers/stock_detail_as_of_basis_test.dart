@@ -11,7 +11,7 @@ import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 
 class _Clock implements AppClock {
   _Clock(this.value);
-  final DateTime value;
+  DateTime value;
   @override
   DateTime now() => value;
 }
@@ -67,14 +67,15 @@ void main() {
     isClosingQuote: false,
   );
 
-  ({ProviderContainer c, _FixedCenter center}) setup(
+  ({ProviderContainer c, _FixedCenter center, _Clock clock}) setup(
     StockDetailState state,
     LiveQuoteState live,
   ) {
     final center = _FixedCenter(live);
+    final clock = _Clock(morning);
     final c = ProviderContainer(
       overrides: [
-        appClockProvider.overrideWithValue(_Clock(morning)),
+        appClockProvider.overrideWithValue(clock),
         liveQuoteCenterProvider.overrideWith(() => center),
         stockDetailProvider.overrideWith2(
           (symbol) => _FakeStockDetail(symbol, state),
@@ -82,7 +83,7 @@ void main() {
       ],
     );
     addTearDown(c.dispose);
-    return (c: c, center: center);
+    return (c: c, center: center, clock: clock);
   }
 
   test('沒有今天的即時報價 → 頁面的資料日期', () {
@@ -116,5 +117,18 @@ void main() {
 
     s.center.emit(LiveQuoteState(entries: {'2330': todayQuote}));
     expect(sub.read(), DateTime(2026, 12, 9));
+  });
+
+  test('頁面開著跨過午夜，前一天的即時報價不再是今天 → 基準日退回頁面的資料日期', () {
+    final s = setup(
+      stateWith(yesterday),
+      LiveQuoteState(entries: {'2330': todayQuote}),
+    );
+    final sub = s.c.listen(stockDetailAsOfBasisProvider('2330'), (_, _) {});
+    expect(sub.read(), DateTime(2026, 12, 9));
+
+    s.clock.value = DateTime(2026, 12, 10, 8);
+    s.c.invalidate(liveQuoteBoundaryProvider);
+    expect(sub.read(), yesterday);
   });
 }

@@ -9,7 +9,6 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
-import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -120,9 +119,9 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
     // 只取正負號:build 刻意只 watch 少數欄位,watch 整個合併結果會讓
     // 整頁每輪報價(15 秒)都重建
     final liveSign = ref.watch(
-      stockDetailLivePriceProvider(_symbol).select(
-        (m) => m.kind == MergedPriceKind.live ? m.changePercent?.sign : null,
-      ),
+      stockDetailLivePriceProvider(
+        _symbol,
+      ).select((m) => m.showsLivePrice ? m.changePercent?.sign : null),
     );
     final market = ref.watch(provider.select((s) => s.stockMarket));
     // 登記的「是否已有今天正式資料」跟現在有關:跨過午夜等邊界時重算
