@@ -645,6 +645,23 @@
     "limitUpLocked": "漲停鎖",
     "limitDownLocked": "跌停鎖"
   },
+  "marketStatus": {
+    "preOpen": "開盤前 · 距開盤 {left}",
+    "open": "盤中 · 距收盤 {left}",
+    "afterClose": "已收盤 · 下個交易日 {day}",
+    "holiday": "休市 · 下個交易日 {day}",
+    "hoursMinutes": "{hours} 小時 {minutes} 分",
+    "hours": "{hours} 小時",
+    "minutes": "{minutes} 分",
+    "day": "{month}/{date}（{weekday}）",
+    "weekday1": "一",
+    "weekday2": "二",
+    "weekday3": "三",
+    "weekday4": "四",
+    "weekday5": "五",
+    "weekday6": "六",
+    "weekday7": "日"
+  },
   "liveQuote": {
     "pausedRateLimit": "報價暫停（證交所限流，{time} 再試）",
     "pausedNetwork": "報價暫停（網路）・最後更新 {time}",

@@ -28,6 +28,7 @@ import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
+import 'package:daredevil/presentation/widgets/market_status_bar.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
 void main() async {
@@ -314,6 +315,9 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
       // `upcoming_events_section` 自己包了一層 ScrollConfiguration ——
       // 修一處等於留七個同樣的坑。設在這裡一次涵蓋全部。
       scrollBehavior: const DesktopDragScrollBehavior(),
+      // 市場狀態列包住導覽器：三個分頁之外另外開的頁面也看得到
+      builder: (context, child) =>
+          MarketStatusFrame(child: child ?? const SizedBox.shrink()),
       debugShowCheckedModeBanner: false,
     );
   }

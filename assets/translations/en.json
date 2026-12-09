@@ -645,6 +645,23 @@
     "limitUpLocked": "Locked Limit Up",
     "limitDownLocked": "Locked Limit Down"
   },
+  "marketStatus": {
+    "preOpen": "Pre-open · opens in {left}",
+    "open": "Market open · closes in {left}",
+    "afterClose": "Closed · next session {day}",
+    "holiday": "Market holiday · next session {day}",
+    "hoursMinutes": "{hours}h {minutes}m",
+    "hours": "{hours}h",
+    "minutes": "{minutes}m",
+    "day": "{weekday} {month}/{date}",
+    "weekday1": "Mon",
+    "weekday2": "Tue",
+    "weekday3": "Wed",
+    "weekday4": "Thu",
+    "weekday5": "Fri",
+    "weekday6": "Sat",
+    "weekday7": "Sun"
+  },
   "liveQuote": {
     "pausedRateLimit": "Quotes paused (exchange rate limit, retrying at {time})",
     "pausedNetwork": "Quotes paused (network) · last update {time}",
