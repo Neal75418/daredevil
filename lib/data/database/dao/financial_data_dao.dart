@@ -116,8 +116,10 @@ mixin FinancialDataDaoMixin on $AppDatabase {
     return result;
   }
 
-  /// 取得最新一季的完整財務指標（UI 用）
-  Future<Map<String, double>> getLatestQuarterMetrics(String symbol) async {
+  /// 取得最新一季的完整財務指標（UI 用）。[date] 是最新一筆損益表的日期，
+  /// 沒有損益表時為 null、[metrics] 為空
+  Future<({DateTime? date, Map<String, double> metrics})>
+  getLatestQuarterMetrics(String symbol) async {
     final latest =
         await (select(financialData)
               ..where((t) => t.symbol.equals(symbol))
@@ -126,7 +128,7 @@ mixin FinancialDataDaoMixin on $AppDatabase {
               ..limit(1))
             .getSingleOrNull();
 
-    if (latest == null) return {};
+    if (latest == null) return (date: null, metrics: <String, double>{});
 
     final entries =
         await (select(financialData)
@@ -134,10 +136,13 @@ mixin FinancialDataDaoMixin on $AppDatabase {
               ..where((t) => t.date.equals(latest.date)))
             .get();
 
-    return {
-      for (final e in entries)
-        if (e.value != null) e.dataType: e.value!,
-    };
+    return (
+      date: latest.date,
+      metrics: {
+        for (final e in entries)
+          if (e.value != null) e.dataType: e.value!,
+      },
+    );
   }
 
   /// 取得單檔股票的 Equity 歷史（最近 8 季，降序）

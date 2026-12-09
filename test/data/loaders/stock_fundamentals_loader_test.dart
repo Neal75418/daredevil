@@ -354,9 +354,10 @@ void main() {
       when(
         () => mockDb.getEPSHistory(any()),
       ).thenAnswer((_) async => [createEps()]);
-      when(
-        () => mockDb.getLatestQuarterMetrics(any()),
-      ).thenAnswer((_) async => {'IncomeAfterTaxes': 100.0});
+      when(() => mockDb.getLatestQuarterMetrics(any())).thenAnswer(
+        (_) async =>
+            (date: DateTime(2026, 9, 30), metrics: {'IncomeAfterTaxes': 100.0}),
+      );
       when(() => mockDb.getROEHistoryBatch(any())).thenAnswer(
         (_) async => {
           '2330': [
@@ -378,13 +379,44 @@ void main() {
       verifyNever(() => mockDb.getEquityHistory(any()));
     });
 
+    test('ROE 由 DAO 另算 → ROE 季別是那筆的日期，損益表季別另計', () async {
+      // 近四季 ROE 需要連續四季資料，最新一季不齊時會停在較舊的一季
+      when(
+        () => mockDb.getEPSHistory(any()),
+      ).thenAnswer((_) async => [createEps()]);
+      when(() => mockDb.getLatestQuarterMetrics(any())).thenAnswer(
+        (_) async =>
+            (date: DateTime(2026, 9, 30), metrics: {'IncomeAfterTaxes': 100.0}),
+      );
+      when(() => mockDb.getROEHistoryBatch(any())).thenAnswer(
+        (_) async => {
+          '2330': [
+            FinancialDataEntry(
+              symbol: '2330',
+              date: DateTime(2026, 6, 30),
+              statementType: 'ROE',
+              dataType: 'ROE',
+              value: 6.0,
+              originName: null,
+            ),
+          ],
+        },
+      );
+
+      final result = await loader.loadAll('2330');
+
+      expect(result.quarterDate, DateTime(2026, 9, 30));
+      expect(result.roeQuarterDate, DateTime(2026, 6, 30));
+    });
+
     test('DAO 算不出 ROE(資料不齊)→ 不顯示,不用可得資料湊 ×4 頂替', () async {
       when(
         () => mockDb.getEPSHistory(any()),
       ).thenAnswer((_) async => [createEps()]);
-      when(
-        () => mockDb.getLatestQuarterMetrics(any()),
-      ).thenAnswer((_) async => {'IncomeAfterTaxes': 100.0});
+      when(() => mockDb.getLatestQuarterMetrics(any())).thenAnswer(
+        (_) async =>
+            (date: DateTime(2026, 9, 30), metrics: {'IncomeAfterTaxes': 100.0}),
+      );
       when(
         () => mockDb.getROEHistoryBatch(any()),
       ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});
@@ -396,14 +428,17 @@ void main() {
         isFalse,
         reason: '「資料不齊不產生該季 ROE」正是新口徑的設計,不得回退舊公式',
       );
+      expect(result.quarterDate, DateTime(2026, 9, 30));
+      expect(result.roeQuarterDate, isNull);
     });
 
     test('loads EPS and quarter metrics', () async {
       final epsData = [createEps()];
       when(() => mockDb.getEPSHistory(any())).thenAnswer((_) async => epsData);
-      when(
-        () => mockDb.getLatestQuarterMetrics(any()),
-      ).thenAnswer((_) async => {'GrossMargin': 50.0});
+      when(() => mockDb.getLatestQuarterMetrics(any())).thenAnswer(
+        (_) async =>
+            (date: DateTime(2026, 9, 30), metrics: {'GrossMargin': 50.0}),
+      );
 
       final result = await loader.loadAll('2330');
 
@@ -421,6 +456,8 @@ void main() {
       expect(result.epsData, isEmpty);
       expect(result.quarterMetrics, isEmpty);
       verifyNever(() => mockDb.getLatestQuarterMetrics(any()));
+      expect(result.quarterDate, isNull);
+      expect(result.roeQuarterDate, isNull);
     });
 
     test('DB 已有 ROE 時不覆寫(getLatestQuarterMetrics 先行)', () async {
@@ -431,14 +468,19 @@ void main() {
       when(
         () => mockDb.getEPSHistory(any()),
       ).thenAnswer((_) async => [createEps(date: DateTime(2025, 11, 14))]);
-      when(
-        () => mockDb.getLatestQuarterMetrics(any()),
-      ).thenAnswer((_) async => {'ROE': 18.5, 'IncomeAfterTaxes': 50000.0});
+      when(() => mockDb.getLatestQuarterMetrics(any())).thenAnswer(
+        (_) async => (
+          date: DateTime(2026, 9, 30),
+          metrics: {'ROE': 18.5, 'IncomeAfterTaxes': 50000.0},
+        ),
+      );
 
       final result = await loader.loadAll('2330');
 
       expect(result.quarterMetrics['ROE'], 18.5);
       verifyNever(() => mockDb.getROEHistoryBatch(any()));
+      expect(result.quarterDate, DateTime(2026, 9, 30));
+      expect(result.roeQuarterDate, DateTime(2026, 9, 30));
     });
 
     test('handles EPS error gracefully', () async {

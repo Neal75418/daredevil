@@ -18,6 +18,14 @@ typedef FundamentalsResult = ({
   FinMindPER? latestPER,
   List<FinancialDataEntry> epsData,
   Map<String, double> quarterMetrics,
+
+  /// [quarterMetrics] 那一季損益表的日期；沒有損益表時為 null
+  DateTime? quarterDate,
+
+  /// ROE 所屬那一季的日期：[quarterMetrics] 本身帶 ROE 時同 [quarterDate]；
+  /// 否則 ROE 由近四季稅後淨利另算，是算到的那一季（例如最新一季還沒有稅後
+  /// 淨利時比 [quarterDate] 舊）；沒有 ROE 時為 null
+  DateTime? roeQuarterDate,
 });
 
 /// 基本面資料載入器
@@ -65,7 +73,8 @@ class StockFundamentalsLoader {
     final dividendSummary = await _loadDividendSummary(symbol, today);
 
     // 4. EPS 歷史與季度財務指標（含 ROE 計算）
-    final (:epsData, :quarterMetrics) = await _loadFinancialStatements(symbol);
+    final (:epsData, :quarterMetrics, :quarterDate, :roeQuarterDate) =
+        await _loadFinancialStatements(symbol);
 
     // 5. 若資料庫無估值資料，才用 FinMind API
     latestPER ??= await _loadValuationFromApi(symbol, today);
@@ -76,6 +85,8 @@ class StockFundamentalsLoader {
       latestPER: latestPER,
       epsData: epsData,
       quarterMetrics: quarterMetrics,
+      quarterDate: quarterDate,
+      roeQuarterDate: roeQuarterDate,
     );
   }
 
@@ -211,15 +222,25 @@ class StockFundamentalsLoader {
   /// 若有 IncomeAfterTaxes 但缺 ROE，則計算年化 ROE。
   /// **2026-06-20 修正**：原查 'NetIncome' 幻影字串（DB 0 筆）→ 個股頁 ROE 永遠空。
   Future<
-    ({List<FinancialDataEntry> epsData, Map<String, double> quarterMetrics})
+    ({
+      List<FinancialDataEntry> epsData,
+      Map<String, double> quarterMetrics,
+      DateTime? quarterDate,
+      DateTime? roeQuarterDate,
+    })
   >
   _loadFinancialStatements(String symbol) async {
     List<FinancialDataEntry> epsData = [];
     Map<String, double> quarterMetrics = {};
+    DateTime? quarterDate;
+    DateTime? roeQuarterDate;
     try {
       epsData = await _db.getEPSHistory(symbol);
       if (epsData.isNotEmpty) {
-        quarterMetrics = await _db.getLatestQuarterMetrics(symbol);
+        final latest = await _db.getLatestQuarterMetrics(symbol);
+        quarterMetrics = latest.metrics;
+        quarterDate = latest.date;
+        if (quarterMetrics.containsKey('ROE')) roeQuarterDate = quarterDate;
       }
       // ROE 一律走 [FinancialDataDaoMixin.getROEHistoryBatch]——那是全 app
       // 唯一的口徑(近四季淨利 ÷ 平均權益)。
@@ -238,12 +259,18 @@ class StockFundamentalsLoader {
         final roe = (await _db.getROEHistoryBatch([symbol]))[symbol];
         if (roe != null && roe.isNotEmpty && roe.first.value != null) {
           quarterMetrics['ROE'] = roe.first.value!;
+          roeQuarterDate = roe.first.date;
         }
       }
     } catch (e) {
       AppLogger.warning('StockFundamentalsLoader', '$symbol: 取得 EPS 歷史失敗', e);
     }
-    return (epsData: epsData, quarterMetrics: quarterMetrics);
+    return (
+      epsData: epsData,
+      quarterMetrics: quarterMetrics,
+      quarterDate: quarterDate,
+      roeQuarterDate: roeQuarterDate,
+    );
   }
 
   /// 從 FinMind API 取得估值資料（PER/PBR/殖利率）

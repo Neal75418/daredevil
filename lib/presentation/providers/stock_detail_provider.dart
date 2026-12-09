@@ -384,6 +384,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         latestPER: result.latestPER,
         epsHistory: result.epsData,
         latestQuarterMetrics: result.quarterMetrics,
+        latestQuarterDate: result.quarterDate,
+        roeQuarterDate: result.roeQuarterDate,
         isLoadingFundamentals: false,
         fundamentalsError: partialError,
       );

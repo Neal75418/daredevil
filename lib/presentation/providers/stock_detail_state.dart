@@ -54,6 +54,8 @@ class FundamentalsState {
     this.latestPER,
     this.latestQuarterMetrics = const {},
     this.epsHistory = const [],
+    this.latestQuarterDate,
+    this.roeQuarterDate,
   });
 
   final List<FinMindRevenue> revenueHistory;
@@ -64,12 +66,20 @@ class FundamentalsState {
   final Map<String, double> latestQuarterMetrics;
   final List<FinancialDataEntry> epsHistory;
 
+  /// [latestQuarterMetrics] 那一季損益表的日期
+  final DateTime? latestQuarterDate;
+
+  /// ROE 所屬那一季的日期；可能比 [latestQuarterDate] 舊
+  final DateTime? roeQuarterDate;
+
   FundamentalsState copyWith({
     List<FinMindRevenue>? revenueHistory,
     DividendSummary? dividendSummary,
     FinMindPER? latestPER,
     Map<String, double>? latestQuarterMetrics,
     List<FinancialDataEntry>? epsHistory,
+    DateTime? latestQuarterDate,
+    DateTime? roeQuarterDate,
   }) {
     return FundamentalsState(
       revenueHistory: revenueHistory ?? this.revenueHistory,
@@ -77,6 +87,8 @@ class FundamentalsState {
       latestPER: latestPER ?? this.latestPER,
       latestQuarterMetrics: latestQuarterMetrics ?? this.latestQuarterMetrics,
       epsHistory: epsHistory ?? this.epsHistory,
+      latestQuarterDate: latestQuarterDate ?? this.latestQuarterDate,
+      roeQuarterDate: roeQuarterDate ?? this.roeQuarterDate,
     );
   }
 }
@@ -222,6 +234,8 @@ class StockDetailState {
     FinMindPER? latestPER,
     Map<String, double>? latestQuarterMetrics,
     List<FinancialDataEntry>? epsHistory,
+    DateTime? latestQuarterDate,
+    DateTime? roeQuarterDate,
     // 籌碼欄位
     List<DailyInstitutionalEntry>? institutionalHistory,
     List<MarginTradingEntry>? marginTradingHistory,
@@ -259,7 +273,9 @@ class StockDetailState {
         dividendSummary != null ||
         latestPER != null ||
         latestQuarterMetrics != null ||
-        epsHistory != null;
+        epsHistory != null ||
+        latestQuarterDate != null ||
+        roeQuarterDate != null;
 
     final needsChipUpdate =
         institutionalHistory != null ||
@@ -293,6 +309,8 @@ class StockDetailState {
               latestPER: latestPER,
               latestQuarterMetrics: latestQuarterMetrics,
               epsHistory: epsHistory,
+              latestQuarterDate: latestQuarterDate,
+              roeQuarterDate: roeQuarterDate,
             )
           : fundamentals,
       chip: needsChipUpdate

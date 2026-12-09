@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/theme/semantic_colors.dart';
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/data/models/finmind/per.dart';
 import 'package:daredevil/data/models/finmind/revenue.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
+import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/dividend_summary_table.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_tab.dart';
+import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/profitability_card.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
@@ -99,6 +104,7 @@ void main() {
     SettingsState? settingsState,
     Brightness brightness = Brightness.light,
     String symbol = '2330',
+    DateTime? basis,
   }) {
     final stock = stockState ?? const StockDetailState();
     final settings = settingsState ?? const SettingsState();
@@ -115,6 +121,8 @@ void main() {
           n.initialState = settings;
           return n;
         }),
+        if (basis != null)
+          stockDetailAsOfBasisProvider.overrideWith((ref, symbol) => basis),
       ],
       brightness: brightness,
     );
@@ -378,6 +386,168 @@ void main() {
       expect(find.text('2.15%'), findsOneWidget);
       expect(find.text('5.00%'), findsNothing);
       expect(find.text('stockDetail.yieldLabel'), findsOneWidget);
+    });
+  });
+
+  group('FundamentalsTab 資料日期', () {
+    // 撥時間（DeviceTime）時日期跟著走
+    final today = DateContext.normalize(DeviceTime.now());
+    final twoDaysAgo = today.subtract(const Duration(days: 2));
+    const noRoc = SettingsState(showROCYear: false);
+
+    FinMindPER per(DateTime date) => FinMindPER(
+      stockId: '2330',
+      date: DateContext.formatYmd(date),
+      per: 20,
+      pbr: 5,
+      dividendYield: 2,
+    );
+
+    StockDetailState withValuation(DateTime date) =>
+        StockDetailState(fundamentals: FundamentalsState(latestPER: per(date)));
+
+    Finder dailyLabel() => find.byWidgetPredicate(
+      (w) => w is DataAsOfLabel && w.asOf.kind == DataAsOfKind.daily,
+    );
+
+    testWidgets('估值日期與基準日不同 → 估值那排上方、靠右標估值日期', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockState: withValuation(twoDaysAgo),
+          settingsState: noRoc,
+          basis: today,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      final expected = DataAsOfRule.daily(
+        twoDaysAgo,
+        AsOfContext(basis: today, now: DeviceTime.now(), showRocYear: false),
+      )!;
+      final label = find.byWidgetPredicate(
+        (w) => w is DataAsOfLabel && w.asOf == expected,
+      );
+      expect(label, findsOneWidget);
+      final labelRect = tester.getRect(label);
+      final firstCard = tester.getRect(find.byType(MetricCard).first);
+      final lastCard = tester.getRect(find.byType(MetricCard).last);
+      expect(labelRect.bottom, lessThanOrEqualTo(firstCard.top));
+      expect(firstCard.top - labelRect.bottom, lessThanOrEqualTo(8));
+      expect(labelRect.right, closeTo(lastCard.right, 0.5));
+    });
+
+    testWidgets('估值日期與基準日同一天 → 不標', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(stockState: withValuation(today), basis: today),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('20.0'), findsOneWidget);
+      expect(dailyLabel(), findsNothing);
+    });
+
+    testWidgets('ETF 有估值、日期不同 → 不標（殖利率不是來自估值資料）', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockState: withValuation(twoDaysAgo),
+          basis: today,
+          symbol: '0050',
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('20.0'), findsOneWidget);
+      expect(dailyLabel(), findsNothing);
+    });
+
+    testWidgets('估值日期解析不了 → 不標、指標照常顯示', (tester) async {
+      widenViewport(tester);
+      const bad = FinMindPER(
+        stockId: '2330',
+        date: '',
+        per: 20,
+        pbr: 5,
+        dividendYield: 2,
+      );
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockState: const StockDetailState(
+            fundamentals: FundamentalsState(latestPER: bad),
+          ),
+          basis: today,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('20.0'), findsOneWidget);
+      expect(dailyLabel(), findsNothing);
+    });
+
+    testWidgets('沒有估值資料 → 不標', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(buildTestWidget(basis: today));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(MetricCard), findsNWidgets(3));
+      expect(dailyLabel(), findsNothing);
+    });
+
+    StockDetailState withQuarters(DateTime incomeDate, DateTime roeDate) =>
+        StockDetailState(
+          fundamentals: FundamentalsState(
+            latestQuarterMetrics: const {
+              'Revenue': 1000,
+              'GrossProfit': 500,
+              'ROE': 15,
+            },
+            latestQuarterDate: incomeDate,
+            roeQuarterDate: roeDate,
+          ),
+        );
+
+    Future<ProfitabilityCard> pumpCard(
+      WidgetTester tester,
+      StockDetailState state,
+    ) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(stockState: state, settingsState: noRoc, basis: today),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      return tester.widget<ProfitabilityCard>(find.byType(ProfitabilityCard));
+    }
+
+    testWidgets('損益表與 ROE 同一季 → 只標損益表季別', (tester) async {
+      final card = await pumpCard(
+        tester,
+        withQuarters(DateTime(2026, 9, 30), DateTime(2026, 9, 30)),
+      );
+      expect(card.quarter, const DataAsOf(DataAsOfKind.quarterly, '2026 Q3'));
+      expect(card.roeQuarter, isNull);
+    });
+
+    testWidgets('日期差一兩天但同一季 → 仍算同一季', (tester) async {
+      final card = await pumpCard(
+        tester,
+        withQuarters(DateTime(2026, 9, 30), DateTime(2026, 9, 29)),
+      );
+      expect(card.roeQuarter, isNull);
+    });
+
+    testWidgets('ROE 停在較舊的一季 → ROE 另標它的季別', (tester) async {
+      final card = await pumpCard(
+        tester,
+        withQuarters(DateTime(2026, 9, 30), DateTime(2026, 6, 30)),
+      );
+      expect(card.quarter, const DataAsOf(DataAsOfKind.quarterly, '2026 Q3'));
+      expect(
+        card.roeQuarter,
+        const DataAsOf(DataAsOfKind.quarterly, '2026 Q2'),
+      );
     });
   });
 }

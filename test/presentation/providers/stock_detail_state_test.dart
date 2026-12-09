@@ -58,6 +58,8 @@ void main() {
       expect(state.latestPER, isNull);
       expect(state.latestQuarterMetrics, isEmpty);
       expect(state.epsHistory, isEmpty);
+      expect(state.latestQuarterDate, isNull);
+      expect(state.roeQuarterDate, isNull);
     });
   });
 
@@ -209,6 +211,20 @@ void main() {
         expect(identical(state.fundamentals, updated.fundamentals), isTrue);
       },
     );
+
+    test('copyWith 只帶損益表季別也會更新基本面狀態', () {
+      final state = const StockDetailState().copyWith(
+        latestQuarterDate: DateTime(2026, 9, 30),
+      );
+      expect(state.fundamentals.latestQuarterDate, DateTime(2026, 9, 30));
+    });
+
+    test('copyWith 只帶 ROE 季別也會更新基本面狀態', () {
+      final state = const StockDetailState().copyWith(
+        roeQuarterDate: DateTime(2026, 6, 30),
+      );
+      expect(state.fundamentals.roeQuarterDate, DateTime(2026, 6, 30));
+    });
 
     test('copyWith skips chip rebuild when no chip fields changed', () {
       final state = const StockDetailState().copyWith(institutionalHistory: []);

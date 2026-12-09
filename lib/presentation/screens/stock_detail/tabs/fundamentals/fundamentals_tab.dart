@@ -8,6 +8,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/dividend_summary_table.dart';
@@ -15,6 +16,7 @@ import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/ep
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/profitability_card.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/revenue_table.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
 
 /// 關鍵指標卡片的 accentColor（圖示＋裝飾邊框）。
@@ -78,6 +80,22 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
     final showROCYear = ref.watch(
       settingsProvider.select((s) => s.showROCYear),
     );
+    final asOf = watchStockDetailAsOf(ref, widget.symbol);
+    // ETF 的殖利率卡來自股利摘要（近一年配息）、不是估值資料，股利區另有
+    // 截至日期，所以 ETF 的估值那排不標
+    final per = fundamentals.latestPER;
+    final valuationAsOf = StockPatterns.isEtfCode(widget.symbol) || per == null
+        ? null
+        : DataAsOfRule.daily(DateTime.tryParse(per.date), asOf);
+    final quarter = DataAsOfRule.quarterly(
+      fundamentals.latestQuarterDate,
+      asOf,
+    );
+    // 比顯示出來的季別、不比日期：同一季只標一次
+    final roeQuarter = DataAsOfRule.quarterly(
+      fundamentals.roeQuarterDate,
+      asOf,
+    );
 
     return SingleChildScrollView(
       primary: false,
@@ -111,6 +129,13 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
             ),
 
           // 關鍵指標卡片
+          if (valuationAsOf != null) ...[
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: DataAsOfLabel(valuationAsOf),
+            ),
+            const SizedBox(height: DesignTokens.spacing4),
+          ],
           _buildMetricsRow(context, fundamentals),
           const SizedBox(height: DesignTokens.spacing24),
 
@@ -154,7 +179,11 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
           // 獲利能力卡片
           if (fundamentals.latestQuarterMetrics.isNotEmpty) ...[
             const SizedBox(height: DesignTokens.spacing16),
-            ProfitabilityCard(metrics: fundamentals.latestQuarterMetrics),
+            ProfitabilityCard(
+              metrics: fundamentals.latestQuarterMetrics,
+              quarter: quarter,
+              roeQuarter: roeQuarter == quarter ? null : roeQuarter,
+            ),
           ],
 
           const SizedBox(height: DesignTokens.spacing24),

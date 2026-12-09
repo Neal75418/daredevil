@@ -604,9 +604,9 @@ void main() {
           ),
         ],
       );
-      when(
-        () => mockDb.getLatestQuarterMetrics(_testSymbol),
-      ).thenAnswer((_) async => {'ROE': 20.0});
+      when(() => mockDb.getLatestQuarterMetrics(_testSymbol)).thenAnswer(
+        (_) async => (date: DateTime(2025, 9, 30), metrics: {'ROE': 20.0}),
+      );
       when(
         () => mockDb.getDividendDistributions(_testSymbol),
       ).thenAnswer((_) async => []);
@@ -655,6 +655,41 @@ void main() {
       final state = container.read(stockDetailProvider(_testSymbol));
       expect(state.fundamentals.dividendSummary!.allBuilding, isTrue);
       expect(state.fundamentalsError, isNull);
+    });
+
+    test('損益表與 ROE 的季別寫進狀態', () async {
+      setupLoadDataMocks();
+      stubFundamentalsReads();
+      // ROE 不在損益表那一季，由 DAO 另算到較舊的一季
+      when(() => mockDb.getLatestQuarterMetrics(_testSymbol)).thenAnswer(
+        (_) async =>
+            (date: DateTime(2025, 9, 30), metrics: {'IncomeAfterTaxes': 1.0}),
+      );
+      when(() => mockDb.getROEHistoryBatch([_testSymbol])).thenAnswer(
+        (_) async => {
+          _testSymbol: [
+            FinancialDataEntry(
+              symbol: _testSymbol,
+              date: DateTime(2025, 6, 30),
+              statementType: 'ROE',
+              dataType: 'ROE',
+              value: 12,
+            ),
+          ],
+        },
+      );
+
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      await notifier.loadFundamentals();
+
+      final fundamentals = container
+          .read(stockDetailProvider(_testSymbol))
+          .fundamentals;
+      expect(fundamentals.latestQuarterDate, DateTime(2025, 9, 30));
+      expect(fundamentals.roeQuarterDate, DateTime(2025, 6, 30));
     });
 
     test('股利讀取失敗：頁首錯誤含「股利」（可重試）', () async {
