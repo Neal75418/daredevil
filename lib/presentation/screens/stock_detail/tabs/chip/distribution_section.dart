@@ -3,24 +3,41 @@ import 'package:flutter/material.dart';
 
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 
-/// 以水平長條圖顯示持股分佈資料。
+/// 以水平長條圖顯示持股分佈資料；標題列標出報告日期與更新頻率（每週）。
 class DistributionSection extends StatelessWidget {
-  const DistributionSection({super.key, required this.distribution});
+  const DistributionSection({
+    super.key,
+    required this.asOf,
+    required this.distribution,
+  });
+
+  /// 頁面的基準日與日期格式
+  final AsOfContext asOf;
 
   final List<HoldingDistributionEntry> distribution;
 
   @override
   Widget build(BuildContext context) {
+    final dataAsOf = DataAsOfRule.weekly(
+      distribution.isEmpty
+          ? null
+          : distribution
+                .map((e) => e.date)
+                .reduce((a, b) => b.isAfter(a) ? b : a),
+      asOf,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
           title: 'chip.sectionDistribution'.tr(),
           icon: Icons.pie_chart_outline,
+          trailing: dataAsOf == null ? null : DataAsOfLabel(dataAsOf),
         ),
         const SizedBox(height: DesignTokens.spacing12),
         if (distribution.isEmpty)

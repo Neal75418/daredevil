@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/insider_tab.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
@@ -228,6 +232,79 @@ void main() {
 
       // Should only show 12 rows (not 15)
       expect(find.byType(InsiderTab), findsOneWidget);
+    });
+  });
+
+  group('InsiderTab 資料日期', () {
+    // 撥時間（DeviceTime）時日期跟著走；與「現在」同一年，標籤不帶年份
+    final today = DateContext.normalize(DeviceTime.now());
+    final recent = [
+      createHolding(date: today, insiderRatio: 25.0, pledgeRatio: 10.0),
+      createHolding(
+        date: today.subtract(const Duration(days: 5)),
+        insiderRatio: 24.0,
+        pledgeRatio: 10.0,
+      ),
+    ];
+    final expected = DataAsOf(
+      DataAsOfKind.monthlyPublished,
+      '${today.month}/${today.day}',
+    );
+    Finder label() =>
+        find.byWidgetPredicate((w) => w is DataAsOfLabel && w.asOf == expected);
+
+    testWidgets('有資料 → 指標卡那一排正上方、靠右標最新一次公布日', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          StockDetailState(chip: ChipAnalysisState(insiderHistory: recent)),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(label(), findsOneWidget);
+      final labelRect = tester.getRect(label());
+      final firstCard = tester.getRect(find.byType(MetricCard).first);
+      final lastCard = tester.getRect(find.byType(MetricCard).last);
+      // 在那一排上面、中間沒有別的東西
+      expect(labelRect.bottom, lessThanOrEqualTo(firstCard.top));
+      expect(
+        firstCard.top - labelRect.bottom,
+        lessThanOrEqualTo(DesignTokens.spacing8),
+      );
+      // 靠右：右緣對齊最後一張卡
+      expect(labelRect.right, closeTo(lastCard.right, 0.5));
+    });
+
+    testWidgets('載入失敗的提示在最上面，標籤在提示下面', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          StockDetailState(
+            chip: ChipAnalysisState(insiderHistory: recent),
+            insiderError: 'load failed',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        tester.getRect(label()).top,
+        greaterThanOrEqualTo(tester.getRect(find.text('load failed')).bottom),
+      );
+      expect(
+        tester.getRect(label()).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(MetricCard).first).top),
+      );
+    });
+
+    testWidgets('沒有資料 → 不標', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(buildTestWidget(const StockDetailState()));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(MetricCard), findsNWidgets(3));
+      expect(find.byType(DataAsOfLabel), findsNothing);
     });
   });
 }

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
+import 'package:daredevil/presentation/widgets/section_header.dart';
+
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -23,6 +26,26 @@ void main() {
   setUpAll(() async {
     await setupTestLocalization();
   });
+
+  // 預設基準日與測試資料的預設日期（2/14）同一天：每日資料不標
+  final asOf = AsOfContext(
+    basis: DateTime(2026, 2, 14),
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  AsOfContext asOfWithBasis(DateTime? basis) => AsOfContext(
+    basis: basis,
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  Finder headerLabel(DataAsOf expected) => find.descendant(
+    of: find.byType(SectionHeader),
+    matching: find.byWidgetPredicate(
+      (w) => w is DataAsOfLabel && w.asOf == expected,
+    ),
+  );
 
   DailyInstitutionalEntry createEntry({
     String symbol = '2330',
@@ -57,14 +80,17 @@ void main() {
   group('InstitutionalSection', () {
     testWidgets('displays business icon', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, InstitutionalSection(history: [createEntry()]));
+      await pumpSection(
+        tester,
+        InstitutionalSection(asOf: asOf, history: [createEntry()]),
+      );
 
       expect(find.byIcon(Icons.business), findsOneWidget);
     });
 
     testWidgets('shows empty state when history is empty', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, const InstitutionalSection(history: []));
+      await pumpSection(tester, InstitutionalSection(asOf: asOf, history: []));
 
       expect(find.byIcon(Icons.business), findsOneWidget);
     });
@@ -74,6 +100,7 @@ void main() {
       await pumpSection(
         tester,
         InstitutionalSection(
+          asOf: asOf,
           history: [
             createEntry(
               foreignNet: 1000,
@@ -108,6 +135,65 @@ void main() {
       expect(
         ColorContrast.ratio(CategoryColors.neutral, SemanticColors.darkSurface),
         greaterThanOrEqualTo(4.5),
+      );
+    });
+  });
+
+  group('InstitutionalSection 資料日期', () {
+    testWidgets('最新一筆與基準日不同 → 標題列標最新一筆的日期', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InstitutionalSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 12)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 12)),
+            createEntry(date: DateTime(2026, 2, 14)),
+          ],
+        ),
+      );
+      expect(
+        headerLabel(const DataAsOf(DataAsOfKind.daily, '2/14')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('最新一筆與基準日同一天 → 不標', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InstitutionalSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 14)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 12)),
+            createEntry(date: DateTime(2026, 2, 14)),
+          ],
+        ),
+      );
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
+    });
+
+    testWidgets('沒有資料 → 不標、不拋例外（頁面沒有日期也一樣）', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InstitutionalSection(asOf: asOfWithBasis(null), history: []),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
+    });
+
+    testWidgets('區塊標題在摘要卡上面', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InstitutionalSection(asOf: asOf, history: [createEntry()]),
+      );
+      expect(
+        tester.getTopLeft(find.byType(SectionHeader)).dy,
+        lessThan(tester.getTopLeft(find.byIcon(Icons.language)).dy),
       );
     });
   });

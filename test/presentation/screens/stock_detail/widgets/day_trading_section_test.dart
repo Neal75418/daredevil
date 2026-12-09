@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
+import 'package:daredevil/presentation/widgets/section_header.dart';
+
 import 'package:daredevil/core/constants/chip_scoring_params.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -12,6 +15,26 @@ void main() {
   setUpAll(() async {
     await setupTestLocalization();
   });
+
+  // 預設基準日與測試資料的預設日期（2/14）同一天：每日資料不標
+  final asOf = AsOfContext(
+    basis: DateTime(2026, 2, 14),
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  AsOfContext asOfWithBasis(DateTime? basis) => AsOfContext(
+    basis: basis,
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  Finder headerLabel(DataAsOf expected) => find.descendant(
+    of: find.byType(SectionHeader),
+    matching: find.byWidgetPredicate(
+      (w) => w is DataAsOfLabel && w.asOf == expected,
+    ),
+  );
 
   DayTradingEntry createEntry({
     String symbol = '2330',
@@ -45,6 +68,7 @@ void main() {
       await pumpSection(
         tester,
         DayTradingSection(
+          asOf: asOf,
           history: List.generate(
             5,
             (i) => createEntry(date: DateTime(2026, 2, 10 + i)),
@@ -57,7 +81,7 @@ void main() {
 
     testWidgets('shows empty state when history is empty', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, const DayTradingSection(history: []));
+      await pumpSection(tester, DayTradingSection(asOf: asOf, history: []));
 
       expect(find.byIcon(Icons.flash_on), findsOneWidget);
     });
@@ -67,6 +91,7 @@ void main() {
       await pumpSection(
         tester,
         DayTradingSection(
+          asOf: asOf,
           history: [
             createEntry(date: DateTime(2026, 2, 13), dayTradingRatio: 15.0),
             createEntry(date: DateTime(2026, 2, 14), dayTradingRatio: 22.5),
@@ -90,7 +115,10 @@ void main() {
       const high = threshold + 5; // 65.0
       await pumpSection(
         tester,
-        DayTradingSection(history: [createEntry(dayTradingRatio: high)]),
+        DayTradingSection(
+          asOf: asOf,
+          history: [createEntry(dayTradingRatio: high)],
+        ),
       );
 
       expect(find.text('${high.toStringAsFixed(1)}%'), findsWidgets);
@@ -104,11 +132,61 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        DayTradingSection(history: [createEntry(dayTradingRatio: 40.0)]),
+        DayTradingSection(
+          asOf: asOf,
+          history: [createEntry(dayTradingRatio: 40.0)],
+        ),
       );
 
       expect(find.text('40.0%'), findsWidgets);
       expect(ratioTextColor(tester, '40.0%'), isNot(AppTheme.downColor));
+    });
+  });
+
+  group('DayTradingSection 資料日期', () {
+    testWidgets('最新一筆與基準日不同 → 標題列標最新一筆的日期', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        DayTradingSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 12)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 12)),
+          ],
+        ),
+      );
+      expect(
+        headerLabel(const DataAsOf(DataAsOfKind.daily, '2/14')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('最新一筆與基準日同一天 → 不標', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        DayTradingSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 14)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 12)),
+          ],
+        ),
+      );
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
+    });
+
+    testWidgets('沒有資料 → 不標、不拋例外（頁面沒有日期也一樣）', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        DayTradingSection(asOf: asOfWithBasis(null), history: []),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
     });
   });
 }

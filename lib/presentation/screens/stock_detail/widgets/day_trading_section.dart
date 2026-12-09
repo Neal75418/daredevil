@@ -7,12 +7,20 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart'
     show buildEmptyState;
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
-/// 當沖區塊 - 比率卡片 + 趨勢圖
+/// 當沖區塊 - 比率卡片 + 趨勢圖；最新一筆與頁面基準日不同時，標題列標出日期
 class DayTradingSection extends StatelessWidget {
-  const DayTradingSection({super.key, required this.history});
+  const DayTradingSection({
+    super.key,
+    required this.asOf,
+    required this.history,
+  });
+
+  /// 頁面的基準日與日期格式
+  final AsOfContext asOf;
 
   final List<DayTradingEntry> history;
 
@@ -57,6 +65,7 @@ class DayTradingSection extends StatelessWidget {
     final chartData = sorted
         .map((e) => (e.dayTradingRatio ?? 0).toDouble())
         .toList();
+    final dataAsOf = DataAsOfRule.daily(latest.date, asOf);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,6 +73,7 @@ class DayTradingSection extends StatelessWidget {
         SectionHeader(
           title: 'chip.sectionDayTrading'.tr(),
           icon: Icons.flash_on,
+          trailing: dataAsOf == null ? null : DataAsOfLabel(dataAsOf),
         ),
         const SizedBox(height: DesignTokens.spacing12),
 

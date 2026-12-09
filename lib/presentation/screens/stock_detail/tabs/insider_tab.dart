@@ -9,6 +9,8 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
@@ -74,6 +76,11 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     final insiderError = ref.watch(
       stockDetailProvider(widget.symbol).select((s) => s.insiderError),
     );
+    // 與三張指標卡同一筆（insiderHistory 依日期降冪，第一筆最新）
+    final metricsAsOf = DataAsOfRule.monthlyPublished(
+      insiderHistory.isEmpty ? null : insiderHistory.first.date,
+      watchStockDetailAsOf(ref, widget.symbol),
+    );
 
     return SingleChildScrollView(
       primary: false,
@@ -106,6 +113,13 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
             ),
 
           // 關鍵指標卡片
+          if (metricsAsOf != null) ...[
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: DataAsOfLabel(metricsAsOf),
+            ),
+            const SizedBox(height: DesignTokens.spacing4),
+          ],
           _buildMetricsRow(context, insiderHistory),
           const SizedBox(height: DesignTokens.spacing24),
 

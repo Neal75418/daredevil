@@ -5,14 +5,23 @@ import 'package:daredevil/core/constants/chip_scoring_params.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
-/// 顯示融資融券資料：摘要卡片、趨勢圖與明細表。
+/// 顯示融資融券資料：摘要卡片、趨勢圖與明細表；最新一筆與頁面基準日不同時，
+/// 標題列標出日期。
 class MarginTradingSection extends StatelessWidget {
-  const MarginTradingSection({super.key, required this.history});
+  const MarginTradingSection({
+    super.key,
+    required this.asOf,
+    required this.history,
+  });
+
+  /// 頁面的基準日與日期格式
+  final AsOfContext asOf;
 
   final List<MarginTradingEntry> history;
 
@@ -22,19 +31,23 @@ class MarginTradingSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final latest = history.isEmpty ? null : _latest();
+    final dataAsOf = DataAsOfRule.daily(latest?.date, asOf);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (history.isNotEmpty) _buildSummary(context),
-
-        if (history.isNotEmpty) const SizedBox(height: DesignTokens.spacing12),
-
-        SectionHeader(title: 'chip.sectionMargin'.tr(), icon: Icons.swap_horiz),
+        SectionHeader(
+          title: 'chip.sectionMargin'.tr(),
+          icon: Icons.swap_horiz,
+          trailing: dataAsOf == null ? null : DataAsOfLabel(dataAsOf),
+        ),
         const SizedBox(height: DesignTokens.spacing12),
 
-        if (history.isEmpty)
+        if (latest == null)
           buildEmptyState(context, 'chip.noData'.tr())
         else ...[
+          _buildSummary(context, latest),
+          const SizedBox(height: DesignTokens.spacing12),
           _buildTrendChart(),
           const SizedBox(height: DesignTokens.spacing12),
           _buildTable(context),
@@ -43,12 +56,13 @@ class MarginTradingSection extends StatelessWidget {
     );
   }
 
-  Widget _buildSummary(BuildContext context) {
+  /// 日期最新的一筆（摘要卡與標題列的日期都用它）
+  MarginTradingEntry _latest() =>
+      history.reduce((a, b) => b.date.isAfter(a.date) ? b : a);
+
+  Widget _buildSummary(BuildContext context, MarginTradingEntry latest) {
     final theme = Theme.of(context);
 
-    final sorted = List<MarginTradingEntry>.from(history)
-      ..sort((a, b) => b.date.compareTo(a.date));
-    final latest = sorted.first;
     final marginBal = latest.marginBalance ?? 0;
     final shortBal = latest.shortBalance ?? 0;
 

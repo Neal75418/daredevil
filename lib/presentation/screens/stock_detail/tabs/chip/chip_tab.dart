@@ -6,6 +6,7 @@ import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/chip_strength_indicator.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/day_trading_section.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/shareholding_section.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/distribution_section.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/insider_section.dart';
@@ -42,6 +43,7 @@ class _ChipTabState extends ConsumerState<ChipTab> {
     final chipError = ref.watch(
       stockDetailProvider(widget.symbol).select((s) => s.chipError),
     );
+    final asOf = watchStockDetailAsOf(ref, widget.symbol);
 
     if (isLoadingChip && chip.chipStrength == null) {
       return const Center(
@@ -95,32 +97,41 @@ class _ChipTabState extends ConsumerState<ChipTab> {
             if (chip.chipStrength != null) const SizedBox(height: 20),
 
             // 2. Institutional flow section
-            InstitutionalSection(history: chip.institutionalHistory),
+            InstitutionalSection(
+              asOf: asOf,
+              history: chip.institutionalHistory,
+            ),
 
             const SizedBox(height: 24),
 
             // 3. Foreign shareholding section
-            ShareholdingSection(history: chip.shareholdingHistory),
+            ShareholdingSection(asOf: asOf, history: chip.shareholdingHistory),
 
             const SizedBox(height: 24),
 
             // 4. Margin trading section
-            MarginTradingSection(history: chip.marginTradingHistory),
+            MarginTradingSection(
+              asOf: asOf,
+              history: chip.marginTradingHistory,
+            ),
 
             const SizedBox(height: 24),
 
             // 5. Day trading section
-            DayTradingSection(history: chip.dayTradingHistory),
+            DayTradingSection(asOf: asOf, history: chip.dayTradingHistory),
 
             const SizedBox(height: 24),
 
             // 6. Holding distribution section
-            DistributionSection(distribution: chip.holdingDistribution),
+            DistributionSection(
+              asOf: asOf,
+              distribution: chip.holdingDistribution,
+            ),
 
             const SizedBox(height: 24),
 
             // 7. Insider holding section
-            InsiderSection(history: chip.insiderHistory),
+            InsiderSection(asOf: asOf, history: chip.insiderHistory),
 
             const SizedBox(height: 16),
           ],

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
+import 'package:daredevil/presentation/widgets/section_header.dart';
+
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -12,6 +15,26 @@ void main() {
   setUpAll(() async {
     await setupTestLocalization();
   });
+
+  // 預設基準日與測試資料的預設日期（2/14）同一天：每日資料不標
+  final asOf = AsOfContext(
+    basis: DateTime(2026, 2, 14),
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  AsOfContext asOfWithBasis(DateTime? basis) => AsOfContext(
+    basis: basis,
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  Finder headerLabel(DataAsOf expected) => find.descendant(
+    of: find.byType(SectionHeader),
+    matching: find.byWidgetPredicate(
+      (w) => w is DataAsOfLabel && w.asOf == expected,
+    ),
+  );
 
   ShareholdingEntry createEntry({
     String symbol = '2330',
@@ -45,6 +68,7 @@ void main() {
       await pumpSection(
         tester,
         ShareholdingSection(
+          asOf: asOf,
           history: List.generate(
             5,
             (i) => createEntry(date: DateTime(2026, 2, 10 + i)),
@@ -57,7 +81,7 @@ void main() {
 
     testWidgets('shows empty state when history is empty', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, const ShareholdingSection(history: []));
+      await pumpSection(tester, ShareholdingSection(asOf: asOf, history: []));
 
       expect(find.byIcon(Icons.language), findsOneWidget);
     });
@@ -66,7 +90,10 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        ShareholdingSection(history: [createEntry(foreignSharesRatio: 72.35)]),
+        ShareholdingSection(
+          asOf: asOf,
+          history: [createEntry(foreignSharesRatio: 72.35)],
+        ),
       );
 
       expect(find.text('72.35%'), findsOneWidget);
@@ -82,7 +109,10 @@ void main() {
         ),
       );
 
-      await pumpSection(tester, ShareholdingSection(history: entries));
+      await pumpSection(
+        tester,
+        ShareholdingSection(asOf: asOf, history: entries),
+      );
 
       expect(find.byType(ShareholdingSection), findsOneWidget);
     });
@@ -113,7 +143,7 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        ShareholdingSection(history: history),
+        ShareholdingSection(asOf: asOf, history: history),
         brightness: brightness,
       );
       final text = tester.widget<Text>(find.text(labelKey));
@@ -175,6 +205,53 @@ void main() {
         AppTheme.getPriceColor(1, Brightness.light),
         reason: '外資持股趨勢與漲跌屬同一語意軸，必須共用同一組色',
       );
+    });
+  });
+
+  group('ShareholdingSection 資料日期', () {
+    testWidgets('最新一筆與基準日不同 → 標題列標最新一筆的日期', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        ShareholdingSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 12)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 12)),
+          ],
+        ),
+      );
+      expect(
+        headerLabel(const DataAsOf(DataAsOfKind.daily, '2/14')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('最新一筆與基準日同一天 → 不標', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        ShareholdingSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 14)),
+          history: [
+            createEntry(date: DateTime(2026, 2, 14)),
+            createEntry(date: DateTime(2026, 2, 12)),
+          ],
+        ),
+      );
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
+    });
+
+    testWidgets('沒有資料 → 不標、不拋例外（頁面沒有日期也一樣）', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        ShareholdingSection(asOf: asOfWithBasis(null), history: []),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
     });
   });
 }

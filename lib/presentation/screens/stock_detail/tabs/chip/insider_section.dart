@@ -8,22 +8,35 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
-/// 顯示內部人持股資料：持股比例、持股變動與質押警示。
+/// 顯示內部人持股資料：持股比例、持股變動與質押警示；標題列標出最新一次
+/// 公布日與更新頻率（每月）。
 class InsiderSection extends StatelessWidget {
-  const InsiderSection({super.key, required this.history});
+  const InsiderSection({super.key, required this.asOf, required this.history});
+
+  /// 頁面的基準日與日期格式
+  final AsOfContext asOf;
 
   final List<InsiderHoldingEntry> history;
 
   @override
   Widget build(BuildContext context) {
+    // 與卡片同一筆（日期最新的一筆）
+    final dataAsOf = DataAsOfRule.monthlyPublished(
+      history.isEmpty
+          ? null
+          : history.map((e) => e.date).reduce((a, b) => b.isAfter(a) ? b : a),
+      asOf,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
           title: 'chip.sectionInsider'.tr(),
           icon: Icons.shield_outlined,
+          trailing: dataAsOf == null ? null : DataAsOfLabel(dataAsOf),
         ),
         const SizedBox(height: DesignTokens.spacing12),
         if (history.isEmpty)

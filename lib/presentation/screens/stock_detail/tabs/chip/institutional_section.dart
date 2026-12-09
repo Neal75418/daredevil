@@ -3,36 +3,48 @@ import 'package:flutter/material.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
-/// 顯示法人進出資料：摘要卡片、趨勢圖與明細表。
+/// 顯示法人進出資料：摘要卡片、趨勢圖與明細表；最新一筆與頁面基準日不同時，
+/// 標題列標出日期。
 class InstitutionalSection extends StatelessWidget {
-  const InstitutionalSection({super.key, required this.history});
+  const InstitutionalSection({
+    super.key,
+    required this.asOf,
+    required this.history,
+  });
+
+  /// 頁面的基準日與日期格式
+  final AsOfContext asOf;
 
   final List<DailyInstitutionalEntry> history;
 
   @override
   Widget build(BuildContext context) {
+    // 與摘要卡同一筆（history 依日期升冪，最後一筆最新）
+    final dataAsOf = DataAsOfRule.daily(
+      history.isEmpty ? null : history.last.date,
+      asOf,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 摘要卡片
-        if (history.isNotEmpty) _buildSummary(context),
-
-        if (history.isNotEmpty) const SizedBox(height: DesignTokens.spacing12),
-
         SectionHeader(
           title: 'chip.sectionInstitutional'.tr(),
           icon: Icons.business,
+          trailing: dataAsOf == null ? null : DataAsOfLabel(dataAsOf),
         ),
         const SizedBox(height: DesignTokens.spacing12),
 
         if (history.isEmpty)
           buildEmptyState(context, 'chip.noData'.tr())
         else ...[
+          _buildSummary(context),
+          const SizedBox(height: DesignTokens.spacing12),
           _buildTrendChart(context),
           const SizedBox(height: DesignTokens.spacing12),
           _buildTable(context),

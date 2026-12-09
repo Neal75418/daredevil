@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
+import 'package:daredevil/presentation/widgets/section_header.dart';
+
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/insider_section.dart';
 
@@ -10,6 +13,26 @@ void main() {
   setUpAll(() async {
     await setupTestLocalization();
   });
+
+  // 預設基準日與測試資料的預設日期（2/14）同一天；董監是每月資料，照樣會標
+  final asOf = AsOfContext(
+    basis: DateTime(2026, 2, 14),
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  AsOfContext asOfWithBasis(DateTime? basis) => AsOfContext(
+    basis: basis,
+    now: DateTime(2026, 2, 16, 10),
+    showRocYear: false,
+  );
+
+  Finder headerLabel(DataAsOf expected) => find.descendant(
+    of: find.byType(SectionHeader),
+    matching: find.byWidgetPredicate(
+      (w) => w is DataAsOfLabel && w.asOf == expected,
+    ),
+  );
 
   InsiderHoldingEntry createEntry({
     String symbol = '2330',
@@ -44,14 +67,17 @@ void main() {
   group('InsiderSection', () {
     testWidgets('displays shield_outlined icon', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, InsiderSection(history: [createEntry()]));
+      await pumpSection(
+        tester,
+        InsiderSection(asOf: asOf, history: [createEntry()]),
+      );
 
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     });
 
     testWidgets('shows empty state when history is empty', (tester) async {
       widenViewport(tester);
-      await pumpSection(tester, const InsiderSection(history: []));
+      await pumpSection(tester, InsiderSection(asOf: asOf, history: []));
 
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     });
@@ -60,7 +86,7 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        InsiderSection(history: [createEntry(insiderRatio: 15.0)]),
+        InsiderSection(asOf: asOf, history: [createEntry(insiderRatio: 15.0)]),
       );
 
       expect(find.text('15.00%'), findsOneWidget);
@@ -70,7 +96,7 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        InsiderSection(history: [createEntry(pledgeRatio: 75.0)]),
+        InsiderSection(asOf: asOf, history: [createEntry(pledgeRatio: 75.0)]),
       );
 
       expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
@@ -80,10 +106,41 @@ void main() {
       widenViewport(tester);
       await pumpSection(
         tester,
-        InsiderSection(history: [createEntry(pledgeRatio: 10.0)]),
+        InsiderSection(asOf: asOf, history: [createEntry(pledgeRatio: 10.0)]),
       );
 
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    });
+  });
+
+  group('InsiderSection 資料日期', () {
+    testWidgets('與基準日同一天也標，日期取最新一筆', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InsiderSection(
+          asOf: asOfWithBasis(DateTime(2026, 2, 14)),
+          history: [
+            createEntry(date: DateTime(2026, 1, 15)),
+            createEntry(date: DateTime(2026, 2, 14)),
+          ],
+        ),
+      );
+      expect(
+        headerLabel(const DataAsOf(DataAsOfKind.monthlyPublished, '2/14')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('沒有資料 → 不標、不拋例外', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InsiderSection(asOf: asOfWithBasis(null), history: []),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SectionHeader), findsOneWidget);
+      expect(find.byType(DataAsOfLabel), findsNothing);
     });
   });
 }
