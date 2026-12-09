@@ -4,22 +4,29 @@ import 'package:flutter/material.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart'
     show formatLots;
 
-/// 顯示今日 OHLCV（開盤、最高、最低、收盤、成交量）交易資料。
+/// 顯示對齊法人日期那一筆價格的 OHLCV（開盤、最高、最低、收盤、成交量）；不是今天的資料時，
+/// 標題寫出日期。
 class OhlcvCard extends StatelessWidget {
   const OhlcvCard({
     super.key,
     required this.latestPrice,
     required this.priceChange,
+    required this.asOf,
   });
 
   final DailyPriceEntry? latestPrice;
   final double? priceChange;
+
+  /// 標題的日期：價格是今天寫「今日交易」，否則寫那一天
+  final AsOfContext asOf;
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +132,18 @@ class OhlcvCard extends StatelessWidget {
     );
   }
 
+  /// 卡片顯示的是對齊法人日期的那筆價格，盤中、收盤後到法人公布前、週末
+  /// 假日都不是今天
+  String _title() {
+    final date = latestPrice?.date;
+    if (date == null || DateContext.isSameDay(date, asOf.now)) {
+      return 'stockDetail.todayTrading'.tr();
+    }
+    return 'stockDetail.tradingOn'.tr(
+      namedArgs: {'date': DataAsOfRule.formatDate(date, asOf)},
+    );
+  }
+
   Widget _buildHeader(
     BuildContext context,
     ThemeData theme,
@@ -144,7 +163,7 @@ class OhlcvCard extends StatelessWidget {
         ),
         const SizedBox(width: DesignTokens.spacing8),
         Text(
-          'stockDetail.todayTrading'.tr(),
+          _title(),
           style: theme.textTheme.titleMedium?.copyWith(
             fontWeight: FontWeight.bold,
           ),

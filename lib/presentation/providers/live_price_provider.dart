@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/market_session.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
@@ -115,4 +116,20 @@ final stockDetailLivePriceProvider = Provider.autoDispose
         live: live,
         now: ref.read(appClockProvider).now(),
       );
+    });
+
+/// 個股頁各區塊資料時間的基準日＝頁頭價格的日期：頁頭用即時報價時是那筆
+/// 報價的日期，否則是頁面的資料日期（價格與法人對齊後的那天）；都沒有時
+/// 為 null
+final stockDetailAsOfBasisProvider = Provider.autoDispose
+    .family<DateTime?, String>((ref, symbol) {
+      final merged = ref.watch(stockDetailLivePriceProvider(symbol));
+      final live = merged.live;
+      if (merged.showsLivePrice && live != null) {
+        return DateContext.normalize(live.date);
+      }
+      final dataDate = ref.watch(
+        stockDetailProvider(symbol).select((s) => s.dataDate),
+      );
+      return dataDate == null ? null : DateContext.normalize(dataDate);
     });

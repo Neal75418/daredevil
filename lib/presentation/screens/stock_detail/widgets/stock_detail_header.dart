@@ -207,7 +207,7 @@ class StockHeaderLive {
     final live = merged.live;
     final price = merged.price;
     final previous = merged.previousClose;
-    if (merged.kind != MergedPriceKind.live ||
+    if (!merged.showsLivePrice ||
         live == null ||
         price == null ||
         previous == null) {

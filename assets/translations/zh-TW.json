@@ -490,6 +490,7 @@
     "otcBadge": "櫃",
     "noTechnicalData": "暫無技術資料",
     "todayTrading": "今日交易",
+    "tradingOn": "{date} 交易",
     "open": "開盤",
     "high": "最高",
     "low": "最低",
@@ -644,6 +645,11 @@
     "limitDown": "跌停",
     "limitUpLocked": "漲停鎖",
     "limitDownLocked": "跌停鎖"
+  },
+  "dataAsOf": {
+    "daily": "{date} 資料",
+    "weekly": "{date} 資料・每週",
+    "monthlyPublished": "{date} 公布・每月"
   },
   "marketStatus": {
     "preOpen": "開盤前 · 距開盤 {left}",

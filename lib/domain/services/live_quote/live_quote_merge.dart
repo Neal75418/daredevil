@@ -81,6 +81,10 @@ class MergedPrice {
 
   String? get quoteTime => live?.quoteTime;
 
+  /// 畫面改用即時報價（價格、昨收都取自 [live]）。個股頁頭與各區塊資料
+  /// 時間的基準日都以它判斷
+  bool get showsLivePrice => kind == MergedPriceKind.live;
+
   /// 以 [previousClose] 計的漲跌幅(%);沒有昨收為 null
   double? get changePercent {
     final p = price;

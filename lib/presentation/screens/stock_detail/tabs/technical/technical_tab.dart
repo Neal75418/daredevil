@@ -12,6 +12,8 @@ import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/ohlcv
 import 'package:daredevil/presentation/screens/stock_detail/widgets/k_line_chart_widget.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/utils/responsive_helper.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
@@ -163,6 +165,7 @@ class _TechnicalTabState extends ConsumerState<TechnicalTab> {
         ? 0.0
         : 120.0 * _secondaryIndicators.length;
     final totalChartHeight = baseHeight + secondaryHeight;
+    final asOf = watchStockDetailAsOf(ref, widget.symbol);
 
     return SingleChildScrollView(
       primary: false,
@@ -215,6 +218,7 @@ class _TechnicalTabState extends ConsumerState<TechnicalTab> {
           OhlcvCard(
             latestPrice: priceState.latestPrice,
             priceChange: priceState.priceChange,
+            asOf: asOf,
           ),
 
           // 詳細指標數值
@@ -223,6 +227,13 @@ class _TechnicalTabState extends ConsumerState<TechnicalTab> {
             SectionHeader(
               title: 'stockDetail.indicatorValues'.tr(),
               icon: Icons.analytics,
+              trailing: switch (DataAsOfRule.daily(
+                priceState.priceHistory.last.date,
+                asOf,
+              )) {
+                final indicatorsAsOf? => DataAsOfLabel(indicatorsAsOf),
+                null => null,
+              },
             ),
             const SizedBox(height: DesignTokens.spacing12),
             IndicatorCardsSection(

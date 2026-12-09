@@ -141,4 +141,36 @@ void main() {
       isNot(official(DateTime(2026, 10, 5), 100, change: 2)),
     );
   });
+
+  group('showsLivePrice：頁頭是否改用即時報價（區塊資料時間的基準日跟著它）', () {
+    test('即時 → true', () {
+      final m = LiveQuoteMerge.merge(
+        official: official(DateTime(2026, 10, 5), 100, change: 1),
+        live: live(),
+        now: morning,
+      );
+      expect(m.kind, MergedPriceKind.live);
+      expect(m.showsLivePrice, isTrue);
+    });
+
+    test('正式資料 → false', () {
+      final m = LiveQuoteMerge.merge(
+        official: official(DateTime(2026, 10, 6), 98, change: -2),
+        live: live(),
+        now: afterClose,
+      );
+      expect(m.kind, MergedPriceKind.official);
+      expect(m.showsLivePrice, isFalse);
+    });
+
+    test('都沒有今天的 → false', () {
+      final m = LiveQuoteMerge.merge(
+        official: official(DateTime(2026, 10, 5), 100, change: 1),
+        live: live(date: DateTime(2026, 10, 5)),
+        now: morning,
+      );
+      expect(m.kind, MergedPriceKind.fallback);
+      expect(m.showsLivePrice, isFalse);
+    });
+  });
 }

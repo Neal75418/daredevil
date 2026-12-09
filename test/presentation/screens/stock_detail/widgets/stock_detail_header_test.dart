@@ -8,8 +8,10 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
+import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_state.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_header.dart';
 
@@ -518,6 +520,50 @@ void main() {
           greaterThanOrEqualTo(4.5),
         );
       });
+    }
+  });
+
+  test('頁頭改用即時報價的判斷與 MergedPrice.showsLivePrice 一致（區塊資料時間的基準日共用它）', () {
+    final morning = DateTime(2026, 10, 6, 10, 15);
+    final today = LiveQuoteEntry(
+      symbol: 'A',
+      date: DateTime(2026, 10, 6),
+      price: 101,
+      displaySource: LiveDisplaySource.trade,
+      previousClose: 100,
+      quoteTime: '10:14:50',
+      isClosingQuote: false,
+    );
+    final cases = [
+      // 即時
+      (
+        OfficialPrice(date: DateTime(2026, 10, 5), close: 100, priceChange: 1),
+        today,
+      ),
+      // 正式資料是今天
+      (
+        OfficialPrice(date: DateTime(2026, 10, 6), close: 98, priceChange: -2),
+        today,
+      ),
+      // 都沒有今天的
+      (
+        OfficialPrice(date: DateTime(2026, 10, 5), close: 100, priceChange: 1),
+        null,
+      ),
+    ];
+    for (final (official, live) in cases) {
+      final merged = LiveQuoteMerge.merge(
+        official: official,
+        live: live,
+        now: morning,
+      );
+      final header = StockHeaderLive.from(
+        merged: merged,
+        state: LiveQuoteState(entries: {'A': ?live}),
+        flashEnabled: false,
+        now: morning,
+      );
+      expect(header != null, merged.showsLivePrice, reason: '${merged.kind}');
     }
   });
 }

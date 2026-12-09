@@ -490,6 +490,7 @@
     "otcBadge": "OTC",
     "noTechnicalData": "No technical data available",
     "todayTrading": "Today's Trading",
+    "tradingOn": "Trading · {date}",
     "open": "Open",
     "high": "High",
     "low": "Low",
@@ -644,6 +645,11 @@
     "limitDown": "Limit Down",
     "limitUpLocked": "Locked Limit Up",
     "limitDownLocked": "Locked Limit Down"
+  },
+  "dataAsOf": {
+    "daily": "As of {date}",
+    "weekly": "As of {date} · weekly",
+    "monthlyPublished": "Published {date} · monthly"
   },
   "marketStatus": {
     "preOpen": "Pre-open · opens in {left}",
