@@ -1,0 +1,205 @@
+// 董監持股同步寫入（InsiderRepository.syncAllInsiderHoldings）：每個資料月
+// 一筆、寫入時算跟上個資料月比的增減。用真的 in-memory DB，client 用 mock。
+import 'package:drift/drift.dart' hide isNull;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/clock.dart';
+import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
+import 'package:daredevil/data/remote/twse_client.dart';
+import 'package:daredevil/data/repositories/insider_repository.dart';
+
+class MockTwseClient extends Mock implements TwseClient {}
+
+class MockTpexClient extends Mock implements TpexClient {}
+
+class _FixedClock implements AppClock {
+  const _FixedClock(this.fixed);
+  final DateTime fixed;
+  @override
+  DateTime now() => fixed;
+}
+
+TwseInsiderHolding _twse(
+  int dataMonth,
+  DateTime date, {
+  String code = '2330',
+  int dataYear = 2026,
+  double? insiderRatio = 10.0,
+  double? sharesIssued = 1000000,
+}) => TwseInsiderHolding(
+  date: date,
+  code: code,
+  dataYear: dataYear,
+  dataMonth: dataMonth,
+  insiderRatio: insiderRatio,
+  pledgeRatio: 1.0,
+  sharesIssued: sharesIssued,
+);
+
+void main() {
+  late AppDatabase db;
+  late MockTwseClient twse;
+  late MockTpexClient tpex;
+  late InsiderRepository repository;
+
+  setUp(() async {
+    db = AppDatabase.forTesting();
+    twse = MockTwseClient();
+    tpex = MockTpexClient();
+    repository = InsiderRepository(
+      database: db,
+      tpexClient: tpex,
+      twseClient: twse,
+      clock: _FixedClock(DateTime(2026, 11, 25)),
+    );
+    for (final symbol in const ['2330', '2331']) {
+      await db
+          .into(db.stockMaster)
+          .insert(
+            StockMasterCompanion.insert(
+              symbol: symbol,
+              name: 'S$symbol',
+              market: 'TWSE',
+            ),
+          );
+    }
+    when(() => tpex.getInsiderHoldings()).thenAnswer((_) async => []);
+  });
+
+  tearDown(() => db.close());
+
+  Future<void> seed(
+    int dataMonth,
+    DateTime date, {
+    String symbol = '2330',
+    double insiderRatio = 10.0,
+    double sharesIssued = 1000000,
+  }) => db
+      .into(db.insiderHolding)
+      .insert(
+        InsiderHoldingCompanion.insert(
+          symbol: symbol,
+          dataYear: 2026,
+          dataMonth: dataMonth,
+          date: date,
+          insiderRatio: Value(insiderRatio),
+          sharesIssued: Value(sharesIssued),
+        ),
+      );
+
+  Future<List<InsiderHoldingEntry>> rowsOf(String symbol) =>
+      (db.select(db.insiderHolding)
+            ..where((t) => t.symbol.equals(symbol))
+            ..orderBy([(t) => OrderingTerm.asc(t.dataMonth)]))
+          .get();
+
+  test('寫入時算出跟上個資料月比的增減', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(10, DateTime(2026, 11, 20), insiderRatio: 9.9)],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => r.dataMonth), [9, 10]);
+    // 99,000 − 100,000
+    expect(rows.last.sharesChange, -1000);
+  });
+
+  test('同月第二次出表蓋掉第一次、增減重算', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    await seed(10, DateTime(2026, 11, 16), insiderRatio: 9.9);
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [
+        _twse(
+          10,
+          DateTime(2026, 11, 20),
+          insiderRatio: 9.9,
+          sharesIssued: 1010000,
+        ),
+      ],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => r.dataMonth), [9, 10]);
+    expect(rows.last.date, DateTime(2026, 11, 20));
+    expect(rows.last.sharesIssued, 1010000);
+    // 9.9% × 1,010,000 = 99,990；− 100,000
+    expect(rows.last.sharesChange, -10);
+  });
+
+  test('既有列的出表日期比這次晚 → 這檔不寫', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    await seed(10, DateTime(2026, 11, 20), insiderRatio: 9.9);
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(10, DateTime(2026, 11, 16), insiderRatio: 8.0)],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.last.date, DateTime(2026, 11, 20));
+    expect(rows.last.insiderRatio, 9.9);
+    expect(rows.last.sharesChange, isNull);
+  });
+
+  test('上個資料月不存在 → 增減空值', () async {
+    await seed(8, DateTime(2026, 9, 15));
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(10, DateTime(2026, 11, 20), insiderRatio: 9.9)],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => r.dataMonth), [8, 10]);
+    expect(rows.last.sharesChange, isNull);
+  });
+
+  test('同一份資料同步兩次結果一樣', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(10, DateTime(2026, 11, 20), insiderRatio: 9.9)],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+    final first = await rowsOf('2330');
+    await repository.syncAllInsiderHoldings(force: true);
+    final second = await rowsOf('2330');
+
+    expect(second, first);
+    expect(second.last.sharesChange, -1000);
+  });
+
+  test('一個市場丟 ParseException → 另一個市場照寫', () async {
+    when(
+      () => twse.getInsiderHoldings(),
+    ).thenAnswer((_) async => throw const ParseException('x'));
+    when(() => tpex.getInsiderHoldings()).thenAnswer(
+      (_) async => [
+        TpexInsiderHolding(
+          date: DateTime(2026, 11, 20),
+          code: '2331',
+          dataYear: 2026,
+          dataMonth: 10,
+          insiderRatio: 10.0,
+          pledgeRatio: 1.0,
+          sharesIssued: 1000000,
+        ),
+      ],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2331');
+    expect(rows, hasLength(1));
+    expect(rows.single.dataMonth, 10);
+    expect(await rowsOf('2330'), isEmpty);
+  });
+}

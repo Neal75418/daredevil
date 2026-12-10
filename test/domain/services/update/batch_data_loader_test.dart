@@ -2,6 +2,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
+import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/domain/services/update/batch_data_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -11,6 +12,8 @@ class _MockDb extends Mock implements AppDatabase {}
 class _MockNewsRepo extends Mock implements NewsRepository {}
 
 class _MockInstRepo extends Mock implements InstitutionalRepository {}
+
+class _MockInsiderRepo extends Mock implements InsiderRepository {}
 
 void main() {
   late _MockDb db;
@@ -82,6 +85,34 @@ void main() {
         endDate: any(named: 'endDate'),
       ),
     ).thenAnswer((_) async => {});
+  });
+
+  test('董監連續減持與顯著增持以評分日為上界，不讀裝置現在', () async {
+    // 同一輪的「最新一筆董監持股」以評分日為上界（getLatestInsiderHoldingsBatch
+    // 的 asOf），訊號也必須用同一個時間，否則歷史重放會偷看未來的資料月。
+    final insiderRepo = _MockInsiderRepo();
+    when(
+      () => insiderRepo.calculateInsiderStatusBatch(
+        any(),
+        asOf: any(named: 'asOf'),
+      ),
+    ).thenAnswer((_) async => {});
+    final loader = BatchDataLoader(
+      database: db,
+      newsRepository: newsRepo,
+      insiderRepository: insiderRepo,
+    );
+    final date = DateTime(2026, 7, 9);
+
+    await loader.loadBatchData(date, ['2330']);
+
+    final captured = verify(
+      () => insiderRepo.calculateInsiderStatusBatch(
+        any(),
+        asOf: captureAny(named: 'asOf'),
+      ),
+    ).captured;
+    expect(captured.single, date);
   });
 
   test('價格載入窗口必須與 syncer 充足性判斷窗（historyRequiredDays）同源', () async {

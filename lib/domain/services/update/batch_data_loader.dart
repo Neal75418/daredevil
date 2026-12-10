@@ -241,6 +241,7 @@ class BatchDataLoader {
       insiderEntries,
       candidates,
       _insiderRepo,
+      asOf: date,
     );
 
     final dividendContexts = BatchDataBuilder.buildDividendContexts(

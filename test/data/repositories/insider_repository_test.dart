@@ -3,6 +3,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -30,589 +31,41 @@ void main() {
   });
 
   group('InsiderRepository', () {
-    // 2026-07-23 稽核：原 per-symbol 三方法是 batch 私有實作的死複本，
-    // 測試改打 production 實際使用的 calculateInsiderStatusBatch /
-    // getWatchlistHighPledgeStocks（行為斷言完整保留）
-    group('calculateInsiderStatusBatch — 連續減持', () {
-      test('returns true when >= 3 consecutive months of decrease', () async {
-        // 模擬連續 3 個月減持：30% -> 28% -> 26% -> 24%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: 28.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 24.0,
-          ),
-        ];
-
+    // 連續減持與顯著增持的判斷本身在 insider_signal_test；這裡只驗接線：
+    // 以評分日與訊號起始月序查 DAO、每檔交給 computeInsiderStatus
+    group('calculateInsiderStatusBatch', () {
+      test('以 asOf 與訊號起始月序查 DAO，沒資料的檔回預設值', () async {
+        final asOf = DateTime(2026, 12, 10);
         when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
+          () => mockDb.getRecentInsiderHoldingsBatch(
+            ['2330', '2331'],
+            asOf: asOf,
+            fromDataMonthIndex: insiderSignalFromMonthIndex(asOf),
+          ),
+        ).thenAnswer(
+          (_) async => {
+            '2330': [
+              for (final month in const [9, 10, 11])
+                _createInsiderHolding(
+                  symbol: '2330',
+                  date: DateTime(2026, month, 15),
+                  sharesChange: -1000,
+                  sharesIssued: 1000000,
+                ),
+            ],
+          },
+        );
 
         final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isTrue);
-      });
-
-      test('returns false when < 3 consecutive months of decrease', () async {
-        // 僅 2 個月減持：30% -> 28% -> 26%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 28.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 26.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when ratio increases mid-streak', () async {
-        // 減持後增持：30% -> 28% -> 29% -> 27%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: 28.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 29.0, // 增持，重置計數
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 27.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      test('skips null values and continues streak', () async {
-        // 中間有 null 值：30% -> 28% -> null -> 26% -> 24%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 9, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: 28.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: null, // null 會被跳過
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 24.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isTrue);
-      });
-
-      test('returns false when insufficient data', () async {
-        // 資料不足
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 28.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      // ==========================================
-      // 邊界案例測試
-      // ==========================================
-
-      test('returns false when all values are null', () async {
-        // 全部為 null
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: null,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: null,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: null,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: null,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when values are equal (no change)', () async {
-        // 持平不算減持
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 30.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when history is empty', () async {
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': <InsiderHoldingEntry>[]});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isFalse);
-      });
-
-      test('skips zero values and continues streak', () async {
-        // 零值應被跳過（與 null 同樣處理）
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 9, 15),
-            insiderRatio: 30.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 10, 15),
-            insiderRatio: 28.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 11, 15),
-            insiderRatio: 0.0, // 零值會被跳過
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 24.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], months: 3);
-        final result = status['TEST']!.hasSellingStreak;
-
-        expect(result, isTrue);
-      });
-    });
-
-    group('calculateInsiderStatusBatch — 顯著增持', () {
-      test('returns true when buying change >= threshold', () async {
-        // 增持超過 5%：20% -> 26%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 20.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isTrue);
-      });
-
-      test('returns false when buying change < threshold', () async {
-        // 增持不到 5%：20% -> 23%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 23.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 20.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when decreasing', () async {
-        // 減持：26% -> 20%
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 20.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 26.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when insufficient data', () async {
-        // 僅一筆資料
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 26.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when previous ratio is 0', () async {
-        // 前期為 0（避免除以零）
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 0.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      // ==========================================
-      // 邊界案例測試
-      // ==========================================
-
-      test('returns true when change exactly equals threshold', () async {
-        // 剛好等於門檻：20% -> 25% (change = 5.0)
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 25.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 20.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isTrue);
-      });
-
-      test('returns false when both values are null', () async {
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: null,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: null,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when latest is null', () async {
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: null,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: 20.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
-      });
-
-      test('returns false when previous ratio is negative', () async {
-        // 前期為負值（無效資料）
-        final history = [
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2026, 1, 15),
-            insiderRatio: 26.0,
-          ),
-          _createInsiderHolding(
-            symbol: 'TEST',
-            date: DateTime(2025, 12, 15),
-            insiderRatio: -5.0,
-          ),
-        ];
-
-        when(
-          () => mockDb.getRecentInsiderHoldingsBatch([
-            'TEST',
-          ], months: any(named: 'months')),
-        ).thenAnswer((_) async => {'TEST': history});
-
-        final status = await repository.calculateInsiderStatusBatch([
-          'TEST',
-        ], buyingThreshold: 5.0);
-        final result = status['TEST']!.hasSignificantBuying;
-
-        expect(result, isFalse);
+          '2330',
+          '2331',
+        ], asOf: asOf);
+
+        expect(status['2330']!.hasSellingStreak, isTrue);
+        expect(status['2330']!.sellingStreakMonths, 3);
+        expect(status['2331']!.hasSellingStreak, isFalse);
+        expect(status['2331']!.sellingStreakMonths, 0);
+        expect(status['2331']!.buyingChange, isNull);
       });
     });
 
@@ -864,13 +317,19 @@ InsiderHoldingEntry _createInsiderHolding({
   required DateTime date,
   double? insiderRatio,
   double? pledgeRatio,
+  double? sharesChange,
   double? sharesIssued,
 }) {
+  // 資料月份＝出表月份減一個月（公司在 15 號前申報上個月）
+  final dataMonth = DateTime(date.year, date.month - 1);
   return InsiderHoldingEntry(
     symbol: symbol,
+    dataYear: dataMonth.year,
+    dataMonth: dataMonth.month,
     date: date,
     insiderRatio: insiderRatio,
     pledgeRatio: pledgeRatio,
+    sharesChange: sharesChange,
     sharesIssued: sharesIssued,
   );
 }

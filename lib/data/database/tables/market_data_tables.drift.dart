@@ -4931,6 +4931,8 @@ typedef $$TradingWarningTableProcessedTableManager =
 typedef $$InsiderHoldingTableCreateCompanionBuilder =
     i1.InsiderHoldingCompanion Function({
       required String symbol,
+      required int dataYear,
+      required int dataMonth,
       required DateTime date,
       i0.Value<double?> insiderRatio,
       i0.Value<double?> pledgeRatio,
@@ -4941,6 +4943,8 @@ typedef $$InsiderHoldingTableCreateCompanionBuilder =
 typedef $$InsiderHoldingTableUpdateCompanionBuilder =
     i1.InsiderHoldingCompanion Function({
       i0.Value<String> symbol,
+      i0.Value<int> dataYear,
+      i0.Value<int> dataMonth,
       i0.Value<DateTime> date,
       i0.Value<double?> insiderRatio,
       i0.Value<double?> pledgeRatio,
@@ -5004,6 +5008,16 @@ class $$InsiderHoldingTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  i0.ColumnFilters<int> get dataYear => $composableBuilder(
+    column: $table.dataYear,
+    builder: (column) => i0.ColumnFilters(column),
+  );
+
+  i0.ColumnFilters<int> get dataMonth => $composableBuilder(
+    column: $table.dataMonth,
+    builder: (column) => i0.ColumnFilters(column),
+  );
+
   i0.ColumnFilters<DateTime> get date => $composableBuilder(
     column: $table.date,
     builder: (column) => i0.ColumnFilters(column),
@@ -5066,6 +5080,16 @@ class $$InsiderHoldingTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  i0.ColumnOrderings<int> get dataYear => $composableBuilder(
+    column: $table.dataYear,
+    builder: (column) => i0.ColumnOrderings(column),
+  );
+
+  i0.ColumnOrderings<int> get dataMonth => $composableBuilder(
+    column: $table.dataMonth,
+    builder: (column) => i0.ColumnOrderings(column),
+  );
+
   i0.ColumnOrderings<DateTime> get date => $composableBuilder(
     column: $table.date,
     builder: (column) => i0.ColumnOrderings(column),
@@ -5128,6 +5152,12 @@ class $$InsiderHoldingTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  i0.GeneratedColumn<int> get dataYear =>
+      $composableBuilder(column: $table.dataYear, builder: (column) => column);
+
+  i0.GeneratedColumn<int> get dataMonth =>
+      $composableBuilder(column: $table.dataMonth, builder: (column) => column);
+
   i0.GeneratedColumn<DateTime> get date =>
       $composableBuilder(column: $table.date, builder: (column) => column);
 
@@ -5210,6 +5240,8 @@ class $$InsiderHoldingTableTableManager
           updateCompanionCallback:
               ({
                 i0.Value<String> symbol = const i0.Value.absent(),
+                i0.Value<int> dataYear = const i0.Value.absent(),
+                i0.Value<int> dataMonth = const i0.Value.absent(),
                 i0.Value<DateTime> date = const i0.Value.absent(),
                 i0.Value<double?> insiderRatio = const i0.Value.absent(),
                 i0.Value<double?> pledgeRatio = const i0.Value.absent(),
@@ -5218,6 +5250,8 @@ class $$InsiderHoldingTableTableManager
                 i0.Value<int> rowid = const i0.Value.absent(),
               }) => i1.InsiderHoldingCompanion(
                 symbol: symbol,
+                dataYear: dataYear,
+                dataMonth: dataMonth,
                 date: date,
                 insiderRatio: insiderRatio,
                 pledgeRatio: pledgeRatio,
@@ -5228,6 +5262,8 @@ class $$InsiderHoldingTableTableManager
           createCompanionCallback:
               ({
                 required String symbol,
+                required int dataYear,
+                required int dataMonth,
                 required DateTime date,
                 i0.Value<double?> insiderRatio = const i0.Value.absent(),
                 i0.Value<double?> pledgeRatio = const i0.Value.absent(),
@@ -5236,6 +5272,8 @@ class $$InsiderHoldingTableTableManager
                 i0.Value<int> rowid = const i0.Value.absent(),
               }) => i1.InsiderHoldingCompanion.insert(
                 symbol: symbol,
+                dataYear: dataYear,
+                dataMonth: dataMonth,
                 date: date,
                 insiderRatio: insiderRatio,
                 pledgeRatio: pledgeRatio,
@@ -12766,6 +12804,28 @@ class $InsiderHoldingTable extends i2.InsiderHolding
       'REFERENCES stock_master (symbol) ON DELETE CASCADE',
     ),
   );
+  static const i0.VerificationMeta _dataYearMeta = const i0.VerificationMeta(
+    'dataYear',
+  );
+  @override
+  late final i0.GeneratedColumn<int> dataYear = i0.GeneratedColumn<int>(
+    'data_year',
+    aliasedName,
+    false,
+    type: i0.DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const i0.VerificationMeta _dataMonthMeta = const i0.VerificationMeta(
+    'dataMonth',
+  );
+  @override
+  late final i0.GeneratedColumn<int> dataMonth = i0.GeneratedColumn<int>(
+    'data_month',
+    aliasedName,
+    false,
+    type: i0.DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
   static const i0.VerificationMeta _dateMeta = const i0.VerificationMeta(
     'date',
   );
@@ -12825,6 +12885,8 @@ class $InsiderHoldingTable extends i2.InsiderHolding
   @override
   List<i0.GeneratedColumn> get $columns => [
     symbol,
+    dataYear,
+    dataMonth,
     date,
     insiderRatio,
     pledgeRatio,
@@ -12850,6 +12912,22 @@ class $InsiderHoldingTable extends i2.InsiderHolding
       );
     } else if (isInserting) {
       context.missing(_symbolMeta);
+    }
+    if (data.containsKey('data_year')) {
+      context.handle(
+        _dataYearMeta,
+        dataYear.isAcceptableOrUnknown(data['data_year']!, _dataYearMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dataYearMeta);
+    }
+    if (data.containsKey('data_month')) {
+      context.handle(
+        _dataMonthMeta,
+        dataMonth.isAcceptableOrUnknown(data['data_month']!, _dataMonthMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dataMonthMeta);
     }
     if (data.containsKey('date')) {
       context.handle(
@@ -12899,7 +12977,7 @@ class $InsiderHoldingTable extends i2.InsiderHolding
   }
 
   @override
-  Set<i0.GeneratedColumn> get $primaryKey => {symbol, date};
+  Set<i0.GeneratedColumn> get $primaryKey => {symbol, dataYear, dataMonth};
   @override
   i1.InsiderHoldingEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -12907,6 +12985,14 @@ class $InsiderHoldingTable extends i2.InsiderHolding
       symbol: attachedDatabase.typeMapping.read(
         i0.DriftSqlType.string,
         data['${effectivePrefix}symbol'],
+      )!,
+      dataYear: attachedDatabase.typeMapping.read(
+        i0.DriftSqlType.int,
+        data['${effectivePrefix}data_year'],
+      )!,
+      dataMonth: attachedDatabase.typeMapping.read(
+        i0.DriftSqlType.int,
+        data['${effectivePrefix}data_month'],
       )!,
       date: attachedDatabase.typeMapping.read(
         i0.DriftSqlType.dateTime,
@@ -12942,7 +13028,13 @@ class InsiderHoldingEntry extends i0.DataClass
   /// 股票代碼
   final String symbol;
 
-  /// 報告日期（月報）
+  /// 資料年（西元）
+  final int dataYear;
+
+  /// 資料月（1～12）
+  final int dataMonth;
+
+  /// 出表日期（資料日期標籤、point-in-time 查詢、新鮮度檢查都讀它）
   final DateTime date;
 
   /// 董監持股比例（%）
@@ -12951,13 +13043,16 @@ class InsiderHoldingEntry extends i0.DataClass
   /// 質押比例（%）
   final double? pledgeRatio;
 
-  /// 持股變動（股）- 與前期比較
+  /// 董監合計持股跟上個資料月比的增減（股）；上個資料月不是剛好前一個月、
+  /// 任一個月的比例或發行股數是空值、任一個月合計 ≤ 0 時是空值
   final double? sharesChange;
 
   /// 已發行股數
   final double? sharesIssued;
   const InsiderHoldingEntry({
     required this.symbol,
+    required this.dataYear,
+    required this.dataMonth,
     required this.date,
     this.insiderRatio,
     this.pledgeRatio,
@@ -12968,6 +13063,8 @@ class InsiderHoldingEntry extends i0.DataClass
   Map<String, i0.Expression> toColumns(bool nullToAbsent) {
     final map = <String, i0.Expression>{};
     map['symbol'] = i0.Variable<String>(symbol);
+    map['data_year'] = i0.Variable<int>(dataYear);
+    map['data_month'] = i0.Variable<int>(dataMonth);
     map['date'] = i0.Variable<DateTime>(date);
     if (!nullToAbsent || insiderRatio != null) {
       map['insider_ratio'] = i0.Variable<double>(insiderRatio);
@@ -12987,6 +13084,8 @@ class InsiderHoldingEntry extends i0.DataClass
   i1.InsiderHoldingCompanion toCompanion(bool nullToAbsent) {
     return i1.InsiderHoldingCompanion(
       symbol: i0.Value(symbol),
+      dataYear: i0.Value(dataYear),
+      dataMonth: i0.Value(dataMonth),
       date: i0.Value(date),
       insiderRatio: insiderRatio == null && nullToAbsent
           ? const i0.Value.absent()
@@ -13010,6 +13109,8 @@ class InsiderHoldingEntry extends i0.DataClass
     serializer ??= i0.driftRuntimeOptions.defaultSerializer;
     return InsiderHoldingEntry(
       symbol: serializer.fromJson<String>(json['symbol']),
+      dataYear: serializer.fromJson<int>(json['dataYear']),
+      dataMonth: serializer.fromJson<int>(json['dataMonth']),
       date: serializer.fromJson<DateTime>(json['date']),
       insiderRatio: serializer.fromJson<double?>(json['insiderRatio']),
       pledgeRatio: serializer.fromJson<double?>(json['pledgeRatio']),
@@ -13022,6 +13123,8 @@ class InsiderHoldingEntry extends i0.DataClass
     serializer ??= i0.driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'symbol': serializer.toJson<String>(symbol),
+      'dataYear': serializer.toJson<int>(dataYear),
+      'dataMonth': serializer.toJson<int>(dataMonth),
       'date': serializer.toJson<DateTime>(date),
       'insiderRatio': serializer.toJson<double?>(insiderRatio),
       'pledgeRatio': serializer.toJson<double?>(pledgeRatio),
@@ -13032,6 +13135,8 @@ class InsiderHoldingEntry extends i0.DataClass
 
   i1.InsiderHoldingEntry copyWith({
     String? symbol,
+    int? dataYear,
+    int? dataMonth,
     DateTime? date,
     i0.Value<double?> insiderRatio = const i0.Value.absent(),
     i0.Value<double?> pledgeRatio = const i0.Value.absent(),
@@ -13039,6 +13144,8 @@ class InsiderHoldingEntry extends i0.DataClass
     i0.Value<double?> sharesIssued = const i0.Value.absent(),
   }) => i1.InsiderHoldingEntry(
     symbol: symbol ?? this.symbol,
+    dataYear: dataYear ?? this.dataYear,
+    dataMonth: dataMonth ?? this.dataMonth,
     date: date ?? this.date,
     insiderRatio: insiderRatio.present ? insiderRatio.value : this.insiderRatio,
     pledgeRatio: pledgeRatio.present ? pledgeRatio.value : this.pledgeRatio,
@@ -13048,6 +13155,8 @@ class InsiderHoldingEntry extends i0.DataClass
   InsiderHoldingEntry copyWithCompanion(i1.InsiderHoldingCompanion data) {
     return InsiderHoldingEntry(
       symbol: data.symbol.present ? data.symbol.value : this.symbol,
+      dataYear: data.dataYear.present ? data.dataYear.value : this.dataYear,
+      dataMonth: data.dataMonth.present ? data.dataMonth.value : this.dataMonth,
       date: data.date.present ? data.date.value : this.date,
       insiderRatio: data.insiderRatio.present
           ? data.insiderRatio.value
@@ -13068,6 +13177,8 @@ class InsiderHoldingEntry extends i0.DataClass
   String toString() {
     return (StringBuffer('InsiderHoldingEntry(')
           ..write('symbol: $symbol, ')
+          ..write('dataYear: $dataYear, ')
+          ..write('dataMonth: $dataMonth, ')
           ..write('date: $date, ')
           ..write('insiderRatio: $insiderRatio, ')
           ..write('pledgeRatio: $pledgeRatio, ')
@@ -13080,6 +13191,8 @@ class InsiderHoldingEntry extends i0.DataClass
   @override
   int get hashCode => Object.hash(
     symbol,
+    dataYear,
+    dataMonth,
     date,
     insiderRatio,
     pledgeRatio,
@@ -13091,6 +13204,8 @@ class InsiderHoldingEntry extends i0.DataClass
       identical(this, other) ||
       (other is i1.InsiderHoldingEntry &&
           other.symbol == this.symbol &&
+          other.dataYear == this.dataYear &&
+          other.dataMonth == this.dataMonth &&
           other.date == this.date &&
           other.insiderRatio == this.insiderRatio &&
           other.pledgeRatio == this.pledgeRatio &&
@@ -13101,6 +13216,8 @@ class InsiderHoldingEntry extends i0.DataClass
 class InsiderHoldingCompanion
     extends i0.UpdateCompanion<i1.InsiderHoldingEntry> {
   final i0.Value<String> symbol;
+  final i0.Value<int> dataYear;
+  final i0.Value<int> dataMonth;
   final i0.Value<DateTime> date;
   final i0.Value<double?> insiderRatio;
   final i0.Value<double?> pledgeRatio;
@@ -13109,6 +13226,8 @@ class InsiderHoldingCompanion
   final i0.Value<int> rowid;
   const InsiderHoldingCompanion({
     this.symbol = const i0.Value.absent(),
+    this.dataYear = const i0.Value.absent(),
+    this.dataMonth = const i0.Value.absent(),
     this.date = const i0.Value.absent(),
     this.insiderRatio = const i0.Value.absent(),
     this.pledgeRatio = const i0.Value.absent(),
@@ -13118,6 +13237,8 @@ class InsiderHoldingCompanion
   });
   InsiderHoldingCompanion.insert({
     required String symbol,
+    required int dataYear,
+    required int dataMonth,
     required DateTime date,
     this.insiderRatio = const i0.Value.absent(),
     this.pledgeRatio = const i0.Value.absent(),
@@ -13125,9 +13246,13 @@ class InsiderHoldingCompanion
     this.sharesIssued = const i0.Value.absent(),
     this.rowid = const i0.Value.absent(),
   }) : symbol = i0.Value(symbol),
+       dataYear = i0.Value(dataYear),
+       dataMonth = i0.Value(dataMonth),
        date = i0.Value(date);
   static i0.Insertable<i1.InsiderHoldingEntry> custom({
     i0.Expression<String>? symbol,
+    i0.Expression<int>? dataYear,
+    i0.Expression<int>? dataMonth,
     i0.Expression<DateTime>? date,
     i0.Expression<double>? insiderRatio,
     i0.Expression<double>? pledgeRatio,
@@ -13137,6 +13262,8 @@ class InsiderHoldingCompanion
   }) {
     return i0.RawValuesInsertable({
       if (symbol != null) 'symbol': symbol,
+      if (dataYear != null) 'data_year': dataYear,
+      if (dataMonth != null) 'data_month': dataMonth,
       if (date != null) 'date': date,
       if (insiderRatio != null) 'insider_ratio': insiderRatio,
       if (pledgeRatio != null) 'pledge_ratio': pledgeRatio,
@@ -13148,6 +13275,8 @@ class InsiderHoldingCompanion
 
   i1.InsiderHoldingCompanion copyWith({
     i0.Value<String>? symbol,
+    i0.Value<int>? dataYear,
+    i0.Value<int>? dataMonth,
     i0.Value<DateTime>? date,
     i0.Value<double?>? insiderRatio,
     i0.Value<double?>? pledgeRatio,
@@ -13157,6 +13286,8 @@ class InsiderHoldingCompanion
   }) {
     return i1.InsiderHoldingCompanion(
       symbol: symbol ?? this.symbol,
+      dataYear: dataYear ?? this.dataYear,
+      dataMonth: dataMonth ?? this.dataMonth,
       date: date ?? this.date,
       insiderRatio: insiderRatio ?? this.insiderRatio,
       pledgeRatio: pledgeRatio ?? this.pledgeRatio,
@@ -13171,6 +13302,12 @@ class InsiderHoldingCompanion
     final map = <String, i0.Expression>{};
     if (symbol.present) {
       map['symbol'] = i0.Variable<String>(symbol.value);
+    }
+    if (dataYear.present) {
+      map['data_year'] = i0.Variable<int>(dataYear.value);
+    }
+    if (dataMonth.present) {
+      map['data_month'] = i0.Variable<int>(dataMonth.value);
     }
     if (date.present) {
       map['date'] = i0.Variable<DateTime>(date.value);
@@ -13197,6 +13334,8 @@ class InsiderHoldingCompanion
   String toString() {
     return (StringBuffer('InsiderHoldingCompanion(')
           ..write('symbol: $symbol, ')
+          ..write('dataYear: $dataYear, ')
+          ..write('dataMonth: $dataMonth, ')
           ..write('date: $date, ')
           ..write('insiderRatio: $insiderRatio, ')
           ..write('pledgeRatio: $pledgeRatio, ')

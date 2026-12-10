@@ -1,31 +1,35 @@
-// 董監增持幅度的單位不變量 — P1-5
+// 董監增持幅度的單位不變量
 //
 // `InsiderSignificantBuyingRule` 拿 buyingChange 與
 // `FundamentalParams.insiderSignificantBuyingThreshold = 5.0` 比較，
-// 並格式化成「董監增持 X%」——這個值的單位是**百分點**，來自
-// `insider_repository.dart` 的 `latestRatio - previousRatio`
-// （insiderRatio 的欄位註解為「董監持股比例（%）」）。
+// 並格式化成「董監增持 X%」——這個值的單位是**百分點**：最新資料月的
+// 股數增減 ÷ 該月發行股數 × 100（`insider_signal.dart` 的
+// `computeInsiderStatus`）。
 //
-// 但 buildInsiderMap 曾寫成 `status?.buyingChange ?? v.sharesChange`，
-// 而 sharesChange 的欄位註解是「持股變動（股）」——完全不同的單位。
-// 一旦回退生效，「增持一萬股」會被當成「增持 10000 個百分點」，
-// 輕鬆越過 5.0 門檻並顯示「董監增持 10000.0%」。
-//
-// 目前這條回退實際上摸不到，因為閘門 hasSignificantBuying 在快照
-// 少於 2 筆時恆為 false，而 DB 裡 shares_change 1965 筆全是 NULL。
-// 正因為它「看起來像保險絲、其實雙重無效」，更該移除——留著只會讓
-// 下一個讀 code 的人以為有保護。此測試釘住單位不得混用。
+// sharesChange 本身的單位是「股」，不可拿來頂替：若 buildInsiderMap 寫成
+// `status?.buyingChange ?? v.sharesChange`，算不出百分點時就會借股數，
+// 「增持一萬股」被當成「增持 10000 個百分點」，輕鬆越過 5.0 門檻並
+// 顯示「董監增持 10000.0%」。此測試釘住單位不得混用：算不出來就是 null。
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/domain/services/update/batch_data_builder.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockInsiderRepository extends Mock implements InsiderRepository {}
 
 void main() {
+  setUpAll(() => registerFallbackValue(DateTime(2026)));
+
   test('🚨 無法計算增持幅度時必須是 null，不得回退成股數', () async {
     // 快照只有 1 筆 → 算不出與前期的比例差；此時 sharesChange 是「股」，
     // 借來當「百分點」用會製造假訊號。
     final entries = {
       'TEST': InsiderHoldingEntry(
         symbol: 'TEST',
+        dataYear: 2026,
+        dataMonth: 6,
         date: DateTime(2026, 7, 15),
         insiderRatio: 25.0, // %
         sharesChange: 50000, // 股 —— 絕不可被當成 50000 個百分點
@@ -33,9 +37,12 @@ void main() {
     };
 
     // insiderRepo 為 null → status 全缺，正是「算不出來」的情境
-    final result = await BatchDataBuilder.buildInsiderMap(entries, [
-      'TEST',
-    ], null);
+    final result = await BatchDataBuilder.buildInsiderMap(
+      entries,
+      ['TEST'],
+      null,
+      asOf: DateTime(2026, 7, 20),
+    );
 
     expect(
       result['TEST']!.buyingChange,
@@ -48,6 +55,8 @@ void main() {
     final entries = {
       'TEST': InsiderHoldingEntry(
         symbol: 'TEST',
+        dataYear: 2026,
+        dataMonth: 6,
         date: DateTime(2026, 7, 15),
         insiderRatio: 25.0,
         pledgeRatio: 3.5,
@@ -55,13 +64,54 @@ void main() {
       ),
     };
 
-    final result = await BatchDataBuilder.buildInsiderMap(entries, [
-      'TEST',
-    ], null);
+    final result = await BatchDataBuilder.buildInsiderMap(
+      entries,
+      ['TEST'],
+      null,
+      asOf: DateTime(2026, 7, 20),
+    );
 
     expect(result['TEST']!.insiderRatio, 25.0);
     expect(result['TEST']!.pledgeRatio, 3.5);
     expect(result['TEST']!.hasSignificantBuying, isFalse);
     expect(result['TEST']!.sellingStreakMonths, 0);
+  });
+
+  test('董監狀態以傳進來的評分日為上界', () async {
+    final repo = _MockInsiderRepository();
+    final asOf = DateTime(2026, 7, 20);
+    when(
+      () => repo.calculateInsiderStatusBatch(any(), asOf: any(named: 'asOf')),
+    ).thenAnswer(
+      (_) async => {
+        'TEST': const InsiderStatus(
+          hasSignificantBuying: true,
+          buyingChange: 5.5,
+        ),
+      },
+    );
+    final entries = {
+      'TEST': InsiderHoldingEntry(
+        symbol: 'TEST',
+        dataYear: 2026,
+        dataMonth: 6,
+        date: DateTime(2026, 7, 15),
+      ),
+    };
+
+    final result = await BatchDataBuilder.buildInsiderMap(
+      entries,
+      ['TEST'],
+      repo,
+      asOf: asOf,
+    );
+
+    final captured = verify(
+      () => repo.calculateInsiderStatusBatch([
+        'TEST',
+      ], asOf: captureAny(named: 'asOf')),
+    ).captured;
+    expect(captured.single, asOf);
+    expect(result['TEST']!.buyingChange, 5.5);
   });
 }

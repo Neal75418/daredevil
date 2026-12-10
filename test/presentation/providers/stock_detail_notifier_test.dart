@@ -723,6 +723,8 @@ void main() {
       final insiderData = <InsiderHoldingEntry>[
         InsiderHoldingEntry(
           symbol: _testSymbol,
+          dataYear: 2026,
+          dataMonth: 1,
           date: _defaultDate,
           pledgeRatio: 5.0,
         ),
@@ -756,6 +758,8 @@ void main() {
       final insiderData = <InsiderHoldingEntry>[
         InsiderHoldingEntry(
           symbol: _testSymbol,
+          dataYear: 2026,
+          dataMonth: 1,
           date: _defaultDate,
           pledgeRatio: 5.0,
         ),

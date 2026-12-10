@@ -46,8 +46,12 @@ InsiderHoldingEntry createHolding({
   double? supervisorShares,
   double? managerShares,
 }) {
+  // 資料月份＝出表月份減一個月
+  final dataMonth = DateTime(date.year, date.month - 1);
   return InsiderHoldingEntry(
     symbol: symbol,
+    dataYear: dataMonth.year,
+    dataMonth: dataMonth.month,
     date: date,
     insiderRatio: insiderRatio,
     pledgeRatio: pledgeRatio,

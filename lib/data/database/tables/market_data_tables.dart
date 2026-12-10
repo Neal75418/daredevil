@@ -494,6 +494,9 @@ class TradingWarning extends Table {
 
 /// 董監事持股餘額 Table
 ///
+/// 每檔每個資料月一筆。官方每月約 15 號、20 號各出表一次，內容是同一個
+/// 資料月；同月第二次出表寫入時蓋掉第一次那筆。
+///
 /// 用於內部人持股變化追蹤：
 /// - 連續減持為強賣訊號
 /// - 大量增持為買進訊號
@@ -505,7 +508,13 @@ class InsiderHolding extends Table {
   TextColumn get symbol =>
       text().references(StockMaster, #symbol, onDelete: KeyAction.cascade)();
 
-  /// 報告日期（月報）
+  /// 資料年（西元）
+  IntColumn get dataYear => integer()();
+
+  /// 資料月（1～12）
+  IntColumn get dataMonth => integer()();
+
+  /// 出表日期（資料日期標籤、point-in-time 查詢、新鮮度檢查都讀它）
   DateTimeColumn get date => dateTime()();
 
   /// 董監持股比例（%）
@@ -514,14 +523,15 @@ class InsiderHolding extends Table {
   /// 質押比例（%）
   RealColumn get pledgeRatio => real().nullable()();
 
-  /// 持股變動（股）- 與前期比較
+  /// 董監合計持股跟上個資料月比的增減（股）；上個資料月不是剛好前一個月、
+  /// 任一個月的比例或發行股數是空值、任一個月合計 ≤ 0 時是空值
   RealColumn get sharesChange => real().nullable()();
 
   /// 已發行股數
   RealColumn get sharesIssued => real().nullable()();
 
   @override
-  Set<Column> get primaryKey => {symbol, date};
+  Set<Column> get primaryKey => {symbol, dataYear, dataMonth};
 }
 
 /// 內部人股權轉讓申報 Table

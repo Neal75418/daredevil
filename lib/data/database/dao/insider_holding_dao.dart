@@ -2,7 +2,6 @@ import 'package:drift/drift.dart';
 
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/market_data_tables.drift.dart';
-import 'package:daredevil/core/utils/device_time.dart';
 
 /// 董監事持股操作
 mixin InsiderHoldingDaoMixin on $AppDatabase {
@@ -82,75 +81,61 @@ mixin InsiderHoldingDaoMixin on $AppDatabase {
 
     final result = <String, InsiderHoldingEntry>{};
     for (final row in results) {
-      final entry = InsiderHoldingEntry(
-        symbol: row.read<String>('symbol'),
-        date: row.read<DateTime>('date'),
-        insiderRatio: row.readNullable<double>('insider_ratio'),
-        pledgeRatio: row.readNullable<double>('pledge_ratio'),
-        sharesChange: row.readNullable<double>('shares_change'),
-        sharesIssued: row.readNullable<double>('shares_issued'),
-      );
+      final entry = insiderHolding.map(row.data);
       result[entry.symbol] = entry;
     }
 
     return result;
   }
 
-  /// 批次取得多檔股票近 N 月的董監持股歷史（批次查詢）
+  /// 批次取得多檔股票董監訊號要用的列（批次查詢）
   ///
-  /// 用於計算連續減持/增持狀態
+  /// 只回出表日期不晚於 [asOf]（point-in-time）、資料月序（`insiderMonthIndex`）
+  /// ≥ [fromDataMonthIndex] 的列，每檔依資料月升冪。
   Future<Map<String, List<InsiderHoldingEntry>>> getRecentInsiderHoldingsBatch(
     List<String> symbols, {
-    int months = 4,
-    DateTime? now,
+    required DateTime asOf,
+    required int fromDataMonthIndex,
   }) async {
     if (symbols.isEmpty) return {};
 
-    final placeholders = List.filled(symbols.length, '?').join(', ');
-
-    // 計算起始日期（Dart 側計算，避免 SQL 字串插值）
-    final effectiveNow = now ?? DeviceTime.now();
-    final startDate = DateTime(
-      effectiveNow.year,
-      effectiveNow.month - months,
-      effectiveNow.day,
-    );
-    final startDateStr =
-        '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}';
-
-    // 取得每個 symbol 最近 N 筆資料（按日期降序）
-    final query =
-        '''
-    SELECT ih.*
-    FROM insider_holding ih
-    WHERE ih.symbol IN ($placeholders)
-      AND ih.date >= ?
-    ORDER BY ih.symbol, ih.date DESC
-  ''';
-
-    final results = await customSelect(
-      query,
-      variables: [
-        ...symbols.map((s) => Variable.withString(s)),
-        Variable.withString(startDateStr),
-      ],
-      readsFrom: {insiderHolding},
-    ).get();
+    final rows =
+        await (select(insiderHolding)
+              ..where((t) => t.symbol.isIn(symbols))
+              ..where((t) => t.date.isSmallerOrEqualValue(asOf))
+              ..where(
+                (t) =>
+                    (t.dataYear * const Constant(12) +
+                            t.dataMonth -
+                            const Constant(1))
+                        .isBiggerOrEqualValue(fromDataMonthIndex),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.symbol),
+                (t) => OrderingTerm.asc(t.dataYear),
+                (t) => OrderingTerm.asc(t.dataMonth),
+              ]))
+            .get();
 
     final result = <String, List<InsiderHoldingEntry>>{};
-    for (final row in results) {
-      final entry = InsiderHoldingEntry(
-        symbol: row.read<String>('symbol'),
-        date: row.read<DateTime>('date'),
-        insiderRatio: row.readNullable<double>('insider_ratio'),
-        pledgeRatio: row.readNullable<double>('pledge_ratio'),
-        sharesChange: row.readNullable<double>('shares_change'),
-        sharesIssued: row.readNullable<double>('shares_issued'),
-      );
-      result.putIfAbsent(entry.symbol, () => []).add(entry);
+    for (final row in rows) {
+      result.putIfAbsent(row.symbol, () => []).add(row);
     }
-
     return result;
+  }
+
+  /// 資料月序（`insiderMonthIndex`）≥ [fromDataMonthIndex] 的全部列
+  Future<List<InsiderHoldingEntry>> getInsiderHoldingsSinceDataMonth(
+    int fromDataMonthIndex,
+  ) {
+    return (select(insiderHolding)..where(
+          (t) =>
+              (t.dataYear * const Constant(12) +
+                      t.dataMonth -
+                      const Constant(1))
+                  .isBiggerOrEqualValue(fromDataMonthIndex),
+        ))
+        .get();
   }
 
   /// 批次新增董監持股資料

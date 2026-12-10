@@ -58,6 +58,8 @@ void main() {
       db.insertInsiderHoldingData([
         InsiderHoldingCompanion.insert(
           symbol: symbol,
+          dataYear: 2026,
+          dataMonth: 9,
           date: date,
           sharesIssued: Value(shares),
         ),

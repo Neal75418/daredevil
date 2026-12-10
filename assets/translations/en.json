@@ -1114,7 +1114,7 @@
     "peUndervaluedBody": "PE below {value}x",
     "tradingWarningBody": "This stock has been flagged for trading caution",
     "tradingDisposalBody": "This stock is under trading disposal, trading restricted",
-    "insiderSellingBody": "Insider shareholding ratio declining",
+    "insiderSellingBody": "Insider shareholding declining",
     "insiderBuyingBody": "Insiders significantly increasing holdings",
     "highPledgeRatioBody": "High insider pledge ratio, exercise caution"
   },

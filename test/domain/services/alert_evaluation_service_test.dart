@@ -1,6 +1,7 @@
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/alert_evaluation_service.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/price_data_generators.dart';
@@ -249,6 +250,99 @@ void main() {
         volumeAboveAlert(10000),
       ], withLatestShares(12000000));
       expect(result.triggered, hasLength(1));
+    });
+  });
+
+  // 董監提醒讀 computeInsiderStatus 的判斷（跟今日頁兩條規則同一套），
+  // 不看最新一列股數增減的正負號
+  group('董監提醒讀 insiderStatusMap', () {
+    PriceAlertEntry insiderAlert(String type) => PriceAlertEntry(
+      id: 1,
+      symbol: '2330',
+      alertType: type,
+      targetValue: 0,
+      isActive: true,
+      createdAt: DateTime(2026, 9, 1),
+    );
+
+    AlertEvaluationContext insiderContext(Map<String, InsiderStatus> map) =>
+        AlertEvaluationContext(
+          currentPrices: const {'2330': 850},
+          priceChanges: const {},
+          volumeDataMap: const {},
+          priceHistoryMap: const {},
+          indicatorDataMap: const {},
+          warningSymbols: const {},
+          disposalSymbols: const {},
+          insiderStatusMap: map,
+        );
+
+    test('INSIDER_SELLING 只在連續減持成立時觸發', () {
+      final service = AlertEvaluationService();
+      final alerts = [insiderAlert(AlertParams.typeInsiderSelling)];
+
+      expect(
+        service
+            .evaluateAlerts(
+              alerts,
+              insiderContext({
+                '2330': const InsiderStatus(
+                  hasSellingStreak: true,
+                  sellingStreakMonths: 3,
+                ),
+              }),
+            )
+            .triggered,
+        hasLength(1),
+      );
+      expect(
+        service
+            .evaluateAlerts(
+              alerts,
+              insiderContext({
+                '2330': const InsiderStatus(sellingStreakMonths: 2),
+              }),
+            )
+            .triggered,
+        isEmpty,
+      );
+    });
+
+    test('INSIDER_BUYING 只在顯著增持成立時觸發', () {
+      final service = AlertEvaluationService();
+      final alerts = [insiderAlert(AlertParams.typeInsiderBuying)];
+
+      expect(
+        service
+            .evaluateAlerts(
+              alerts,
+              insiderContext({
+                '2330': const InsiderStatus(
+                  hasSignificantBuying: true,
+                  buyingChange: 5.0,
+                ),
+              }),
+            )
+            .triggered,
+        hasLength(1),
+      );
+      expect(
+        service
+            .evaluateAlerts(
+              alerts,
+              insiderContext({'2330': const InsiderStatus(buyingChange: 4.9)}),
+            )
+            .triggered,
+        isEmpty,
+      );
+    });
+
+    test('insiderStatusMap 沒有這檔 → 不觸發', () {
+      final result = AlertEvaluationService().evaluateAlerts([
+        insiderAlert(AlertParams.typeInsiderSelling),
+        insiderAlert(AlertParams.typeInsiderBuying),
+      ], insiderContext(const {}));
+      expect(result.triggered, isEmpty);
     });
   });
 }

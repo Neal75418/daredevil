@@ -2,6 +2,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/analysis/support_resistance_service.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/domain/services/ohlcv_data.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 
@@ -18,7 +19,7 @@ class AlertEvaluationContext {
     this.revenueYoyMap = const {},
     this.dividendYieldMap = const {},
     this.peRatioMap = const {},
-    this.insiderChangeMap = const {},
+    this.insiderStatusMap = const {},
     this.pledgeRatioMap = const {},
   });
 
@@ -39,8 +40,8 @@ class AlertEvaluationContext {
   /// 本益比
   final Map<String, double> peRatioMap;
 
-  /// 董監持股變動（正=增持，負=減持）
-  final Map<String, double> insiderChangeMap;
+  /// 董監連續減持／顯著增持狀態（見 `computeInsiderStatus`）
+  final Map<String, InsiderStatus> insiderStatusMap;
 
   /// 質押比例（%）
   final Map<String, double> pledgeRatioMap;
@@ -248,15 +249,12 @@ class AlertEvaluationService {
             shouldTrigger = pe <= alert.targetValue;
           }
         case AlertParams.typeInsiderSelling:
-          final change = context.insiderChangeMap[alert.symbol];
-          if (change != null) {
-            shouldTrigger = change < 0;
-          }
+          shouldTrigger =
+              context.insiderStatusMap[alert.symbol]?.hasSellingStreak ?? false;
         case AlertParams.typeInsiderBuying:
-          final change = context.insiderChangeMap[alert.symbol];
-          if (change != null) {
-            shouldTrigger = change > 0;
-          }
+          shouldTrigger =
+              context.insiderStatusMap[alert.symbol]?.hasSignificantBuying ??
+              false;
         case AlertParams.typeHighPledgeRatio:
           final ratio = context.pledgeRatioMap[alert.symbol];
           if (ratio != null) {

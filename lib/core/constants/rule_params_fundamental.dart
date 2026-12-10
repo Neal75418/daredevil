@@ -58,13 +58,32 @@ abstract final class FundamentalParams {
 
   /// 董監連續減持月數門檻
   ///
-  /// 連續 3 個月以上減持視為強賣訊號。
+  /// 最近這麼多個連續資料月的董監股數都減少、且合計達
+  /// [insiderMinChangePct] 個百分點以上，視為強賣訊號。
   static const int insiderSellingStreakMonths = 3;
 
-  /// 董監顯著增持門檻（%）
+  /// 董監顯著增持門檻（個百分點）
   ///
-  /// 單月持股比例增加 5% 以上視為買進訊號。
+  /// 最新資料月的董監股數增減 ÷ 發行股數 × 100 達到 5 以上視為買進訊號。
+  /// 用股數不用持股比例：發行股數變動（可轉債轉換、增資、減資）會讓比例
+  /// 自己變，董監一股沒動。這個數沒有用報酬驗證過，資料滿一年後再驗。
   static const double insiderSignificantBuyingThreshold = 5.0;
+
+  /// 董監持股增減的最小門檻（個百分點：股數增減 ÷ 發行股數 × 100）
+  ///
+  /// 連續減持要求那幾個月合計 ≤ −此值，擋掉零星幾張的變動。
+  ///
+  /// 依據：沿用外資持股的籌碼強度小門檻 `ChipScoringParams.foreignDiffSmallPct`
+  /// ——單位同樣是「占發行股數的百分點」。沒有用報酬驗證過，資料滿一年後
+  /// 再驗。
+  static const double insiderMinChangePct = 0.2;
+
+  /// 董監訊號的資料最多落後幾個月
+  ///
+  /// 這檔最新的資料月必須 ≥ 評分日所在月份 − 此值，否則沒有連續減持與
+  /// 顯著增持訊號，避免停在舊資料的股票（下市前、暫停交易）一直掛著風險
+  /// 警示。公司在每月 15 日前申報上個月，12/10 評分時最新可得的是 10 月。
+  static const int insiderMaxDataAgeMonths = 2;
 
   /// 高質押比例門檻（%）— v1 正式值（2026-07-15 定案，非 placeholder）
   ///

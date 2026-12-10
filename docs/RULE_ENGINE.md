@@ -187,9 +187,13 @@ flowchart LR
 
 | 規則                         | 基準分 | 條件             |
 |:---------------------------|----:|:---------------|
-| INSIDER_SELLING_STREAK     | -25 | 董監連續減持 >= 3 個月 |
-| INSIDER_SIGNIFICANT_BUYING | +20 | 董監增持 >= 5%     |
+| INSIDER_SELLING_STREAK     | -25 | 最近 3 個連續資料月的董監股數都減少，且合計減少 >= 發行股數的 0.2 個百分點 |
+| INSIDER_SIGNIFICANT_BUYING | +20 | 最新資料月的董監股數增加 >= 發行股數的 5 個百分點 |
 | HIGH_PLEDGE_RATIO          | -18 | 質押比例 >= 70%    |
+
+董監資料一個月一筆（資料月＝公告月的前一個月），增減用股數（持股比例 × 發行股數）算，不用持股比例相減——
+發行股數變動（可轉債轉換、增資、減資）會讓比例自己變，董監一股沒動。最新資料月比評分日所在月份落後超過 2 個月時，
+這兩條不觸發。
 
 ### 外資集中度
 
@@ -313,6 +317,9 @@ VOLUME／BREAKOUT 的組合加成。
 | breakoutBuffer              |  3% | 突破緩衝區      |
 | institutionalStreakDays     |   4 | 法人連續買賣天數   |
 | insiderSellingStreakMonths  |   3 | 董監連續減持月數   |
+| insiderMinChangePct         | 0.2 | 董監連續減持合計門檻（個百分點） |
+| insiderSignificantBuyingThreshold | 5.0 | 董監顯著增持門檻（個百分點） |
+| insiderMaxDataAgeMonths     |   2 | 董監資料最多落後幾個月 |
 | highPledgeRatioThreshold    | 70% | 高質押門檻      |
 | foreignConcentrationWarningThreshold | 60% | 外資集中警告（另有 Danger 70%） |
 | concentrationHighThreshold  | 60% | 籌碼集中度門檻    |

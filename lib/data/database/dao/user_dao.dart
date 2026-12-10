@@ -10,6 +10,7 @@ import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
 import 'package:daredevil/core/constants/rule_params_alert.dart';
 import 'package:daredevil/domain/services/alert_evaluation_service.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
 /// 自選股條目 + 其所屬分組名稱（未分組則 [groupName] 為 null）
@@ -571,7 +572,7 @@ mixin UserDaoMixin on $AppDatabase {
     final revenueYoyMap = <String, double>{};
     final dividendYieldMap = <String, double>{};
     final peRatioMap = <String, double>{};
-    final insiderChangeMap = <String, double>{};
+    final insiderStatusMap = <String, InsiderStatus>{};
     final pledgeRatioMap = <String, double>{};
 
     if (needsFundamental) {
@@ -585,7 +586,8 @@ mixin UserDaoMixin on $AppDatabase {
     if (needsInsider) {
       await _fetchInsiderDataForAlerts(
         symbols,
-        insiderChangeMap: insiderChangeMap,
+        now: now,
+        insiderStatusMap: insiderStatusMap,
         pledgeRatioMap: pledgeRatioMap,
       );
     }
@@ -605,7 +607,7 @@ mixin UserDaoMixin on $AppDatabase {
         revenueYoyMap: revenueYoyMap,
         dividendYieldMap: dividendYieldMap,
         peRatioMap: peRatioMap,
-        insiderChangeMap: insiderChangeMap,
+        insiderStatusMap: insiderStatusMap,
         pledgeRatioMap: pledgeRatioMap,
       ),
     );
@@ -782,14 +784,16 @@ mixin UserDaoMixin on $AppDatabase {
     }
   }
 
-  /// 批次查詢籌碼資料：董監持股變動、質押比例
+  /// 批次查詢籌碼資料：董監連續減持／顯著增持狀態、質押比例
   Future<void> _fetchInsiderDataForAlerts(
     List<String> symbols, {
-    required Map<String, double> insiderChangeMap,
+    required DateTime now,
+    required Map<String, InsiderStatus> insiderStatusMap,
     required Map<String, double> pledgeRatioMap,
   }) async {
-    // 董監持股：取最近 6 個月的資料（只需最新一筆的 sharesChange）
-    final holdingCutoff = DeviceTime.now().subtract(const Duration(days: 180));
+    // 董監持股：最近 6 個月的列，涵蓋連續減持要讀的月數（最新資料月最多
+    // 落後 2 個月，再往回 2 個月）
+    final holdingCutoff = now.subtract(const Duration(days: 180));
     final holdings =
         await (select(insiderHolding)
               ..where((t) => t.symbol.isIn(symbols))
@@ -797,16 +801,17 @@ mixin UserDaoMixin on $AppDatabase {
               ..orderBy([(t) => OrderingTerm.desc(t.date)]))
             .get();
 
-    // 按 symbol 分組，取最新一筆的既存 sharesChange
+    // 按 symbol 分組（每組依出表日期降冪），連續減持／顯著增持跟今日頁的
+    // 規則同一套判斷
     final grouped = <String, List<InsiderHoldingEntry>>{};
     for (final h in holdings) {
       (grouped[h.symbol] ??= []).add(h);
     }
     for (final entry in grouped.entries) {
-      final list = entry.value;
-      if (list.isNotEmpty && list[0].sharesChange != null) {
-        insiderChangeMap[entry.key] = list[0].sharesChange!;
-      }
+      insiderStatusMap[entry.key] = computeInsiderStatus(
+        entry.value,
+        asOf: now,
+      );
     }
 
     // 質押比例

@@ -90,6 +90,8 @@ void main() {
         .insert(
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 7,
             date: DateTime(2026, 8, 14),
             insiderRatio: const Value(12.3),
           ),

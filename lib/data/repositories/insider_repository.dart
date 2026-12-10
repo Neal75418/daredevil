@@ -1,14 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/insider_shares.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 
 /// 董監事持股資料 Repository
 ///
@@ -128,47 +132,97 @@ class InsiderRepository {
         final stockList = await _db.getAllActiveStocks();
         final validSymbols = stockList.map((s) => s.symbol).toSet();
 
-        final entries = <InsiderHoldingCompanion>[];
+        // 兩個市場合起來，只留主檔有的代號
+        final incoming = [
+          for (final item in twseData)
+            if (validSymbols.contains(item.code))
+              (
+                symbol: item.code,
+                dataYear: item.dataYear,
+                dataMonth: item.dataMonth,
+                date: DateContext.normalize(item.date),
+                insiderRatio: item.insiderRatio,
+                pledgeRatio: item.pledgeRatio,
+                sharesIssued: item.sharesIssued,
+              ),
+          for (final item in tpexData)
+            if (validSymbols.contains(item.code))
+              (
+                symbol: item.code,
+                dataYear: item.dataYear,
+                dataMonth: item.dataMonth,
+                date: DateContext.normalize(item.date),
+                insiderRatio: item.insiderRatio,
+                pledgeRatio: item.pledgeRatio,
+                sharesIssued: item.sharesIssued,
+              ),
+        ];
 
-        // 處理 TWSE（上市）資料
-        for (final item in twseData) {
-          if (!validSymbols.contains(item.code)) continue;
-          entries.add(
-            InsiderHoldingCompanion.insert(
-              symbol: item.code,
-              date: DateContext.normalize(item.date),
-              insiderRatio: Value(item.insiderRatio),
-              pledgeRatio: Value(item.pledgeRatio),
-              sharesIssued: Value(item.sharesIssued),
-            ),
-          );
-        }
-
-        // 處理 TPEX（上櫃）資料
-        for (final item in tpexData) {
-          if (!validSymbols.contains(item.code)) continue;
-          entries.add(
-            InsiderHoldingCompanion.insert(
-              symbol: item.code,
-              date: DateContext.normalize(item.date),
-              insiderRatio: Value(item.insiderRatio),
-              pledgeRatio: Value(item.pledgeRatio),
-              sharesIssued: Value(item.sharesIssued),
-            ),
-          );
-        }
-
-        if (entries.isEmpty) {
+        if (incoming.isEmpty) {
           AppLogger.warning('InsiderRepo', '無有效董監持股資料');
           return 0;
         }
 
-        // 寫入資料庫
+        // 這次的資料月與上個資料月的既有列：同月比出表日期、上個月算增減
+        final earliestMonth = incoming
+            .map((r) => insiderMonthIndex(r.dataYear, r.dataMonth))
+            .reduce(math.min);
+        final existing = await _db.getInsiderHoldingsSinceDataMonth(
+          earliestMonth - 1,
+        );
+        final existingByMonth = {
+          for (final e in existing)
+            (e.symbol, insiderMonthIndex(e.dataYear, e.dataMonth)): e,
+        };
+
+        final entries = <InsiderHoldingCompanion>[];
+        var skippedOlder = 0;
+        for (final r in incoming) {
+          final monthIndex = insiderMonthIndex(r.dataYear, r.dataMonth);
+          // 端點回到舊快取時，同月已存的出表日期比這次晚，不讓資料倒退
+          final sameMonth = existingByMonth[(r.symbol, monthIndex)];
+          if (sameMonth != null && sameMonth.date.isAfter(r.date)) {
+            skippedOlder++;
+            continue;
+          }
+          final previous = existingByMonth[(r.symbol, monthIndex - 1)];
+          final sharesChange = insiderSharesChange(
+            (
+              year: r.dataYear,
+              month: r.dataMonth,
+              insiderRatio: r.insiderRatio,
+              sharesIssued: r.sharesIssued,
+            ),
+            previous == null
+                ? null
+                : (
+                    year: previous.dataYear,
+                    month: previous.dataMonth,
+                    insiderRatio: previous.insiderRatio,
+                    sharesIssued: previous.sharesIssued,
+                  ),
+          );
+          entries.add(
+            InsiderHoldingCompanion.insert(
+              symbol: r.symbol,
+              dataYear: r.dataYear,
+              dataMonth: r.dataMonth,
+              date: r.date,
+              insiderRatio: Value(r.insiderRatio),
+              pledgeRatio: Value(r.pledgeRatio),
+              sharesChange: Value(sharesChange),
+              sharesIssued: Value(r.sharesIssued),
+            ),
+          );
+        }
+
+        // 寫入資料庫（同一個資料月的舊列被蓋掉）
         await _db.insertInsiderHoldingData(entries);
 
         AppLogger.info(
           'InsiderRepo',
-          '董監持股同步: ${entries.length} 筆 (上市 ${twseData.length}, 上櫃 ${tpexData.length})',
+          '董監持股同步: ${entries.length} 筆 (上市 ${twseData.length}, 上櫃 ${tpexData.length})'
+              '，略過較舊的出表 $skippedOlder 筆',
         );
 
         return entries.length;
@@ -205,120 +259,28 @@ class InsiderRepository {
     return result;
   }
 
-  /// 批次計算董監連續減持/增持狀態
+  /// 批次計算董監連續減持／顯著增持狀態（判斷見 [computeInsiderStatus]）
   ///
-  /// 回傳 Map: symbol -> InsiderStatus
-  /// 用於 UpdateService 批量分析時避免 N+1 問題
+  /// [asOf] 是評分日：只用那天已公布的資料。沒有資料的股票回預設值。
+  /// 用於 UpdateService 批量分析時避免 N+1 問題。
   Future<Map<String, InsiderStatus>> calculateInsiderStatusBatch(
     List<String> symbols, {
-    int months = 3,
-    double buyingThreshold = 5.0,
+    required DateTime asOf,
   }) async {
     if (symbols.isEmpty) return {};
 
-    // 批次取得所有股票的近期董監持股歷史
     final historyMap = await _db.getRecentInsiderHoldingsBatch(
       symbols,
-      months: months + 1,
+      asOf: asOf,
+      fromDataMonthIndex: insiderSignalFromMonthIndex(asOf),
     );
 
-    final result = <String, InsiderStatus>{};
-    for (final symbol in symbols) {
-      final history = historyMap[symbol];
-      if (history == null || history.isEmpty) {
-        result[symbol] = const InsiderStatus();
-        continue;
-      }
-
-      // 升冪排序一次，兩個計算共用
-      final sortedAsc = List<InsiderHoldingEntry>.from(history)
-        ..sort((a, b) => a.date.compareTo(b.date));
-
-      // 計算連續減持
-      final (hasStreak, streakMonths) = _calculateSellingStreak(
-        sortedAsc,
-        requiredMonths: months,
-      );
-
-      // 計算顯著增持
-      final (hasBuying, buyingChange) = _calculateSignificantBuying(
-        sortedAsc,
-        threshold: buyingThreshold,
-      );
-
-      result[symbol] = InsiderStatus(
-        hasSellingStreak: hasStreak,
-        sellingStreakMonths: streakMonths,
-        hasSignificantBuying: hasBuying,
-        buyingChange: buyingChange,
-      );
-    }
-
-    return result;
+    return {
+      for (final symbol in symbols)
+        symbol: computeInsiderStatus(
+          historyMap[symbol] ?? const [],
+          asOf: asOf,
+        ),
+    };
   }
-
-  /// 計算連續減持（內部方法，[sortedAsc] 須已按日期升冪排序）
-  (bool, int) _calculateSellingStreak(
-    List<InsiderHoldingEntry> sortedAsc, {
-    required int requiredMonths,
-  }) {
-    if (sortedAsc.length < requiredMonths) return (false, 0);
-
-    int consecutiveDecreaseCount = 0;
-    double? lastValidRatio;
-
-    for (final entry in sortedAsc) {
-      final currRatio = entry.insiderRatio;
-
-      // 跳過 null 或無效值
-      if (currRatio == null || currRatio <= 0) continue;
-
-      if (lastValidRatio != null) {
-        if (currRatio < lastValidRatio) {
-          consecutiveDecreaseCount++;
-        } else {
-          consecutiveDecreaseCount = 0;
-        }
-      }
-
-      lastValidRatio = currRatio;
-    }
-
-    return (
-      consecutiveDecreaseCount >= requiredMonths,
-      consecutiveDecreaseCount,
-    );
-  }
-
-  /// 計算顯著增持（內部方法，[sortedAsc] 須已按日期升冪排序）
-  (bool, double?) _calculateSignificantBuying(
-    List<InsiderHoldingEntry> sortedAsc, {
-    required double threshold,
-  }) {
-    if (sortedAsc.length < 2) return (false, null);
-
-    // 升冪排序末尾即最新兩筆
-    final latestRatio = sortedAsc.last.insiderRatio ?? 0;
-    final previousRatio = sortedAsc[sortedAsc.length - 2].insiderRatio ?? 0;
-
-    if (previousRatio <= 0) return (false, null);
-
-    final change = latestRatio - previousRatio;
-    return (change >= threshold, change);
-  }
-}
-
-/// 董監狀態資料類別
-class InsiderStatus {
-  const InsiderStatus({
-    this.hasSellingStreak = false,
-    this.sellingStreakMonths = 0,
-    this.hasSignificantBuying = false,
-    this.buyingChange,
-  });
-
-  final bool hasSellingStreak;
-  final int sellingStreakMonths;
-  final bool hasSignificantBuying;
-  final double? buyingChange;
 }

@@ -1114,7 +1114,7 @@
     "peUndervaluedBody": "PE 低於 {value} 倍",
     "tradingWarningBody": "該股票被列入注意股票，請注意風險",
     "tradingDisposalBody": "該股票被列入處置股票，交易受限，請立即檢視",
-    "insiderSellingBody": "董監事持股比例持續下降",
+    "insiderSellingBody": "董監事持股持續下降",
     "insiderBuyingBody": "董監事大量增持股票",
     "highPledgeRatioBody": "董監質押比例偏高，請注意風險"
   },

@@ -41,11 +41,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(65.0), // 前次 < 70
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(75.5), // 最新 >= 70
           ),
@@ -65,11 +69,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(20.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(45.0),
           ),
@@ -87,11 +95,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(60.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(75.5),
           ),
@@ -111,11 +123,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(30.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(80.0),
           ),
@@ -133,6 +149,8 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(75.5),
           ),
@@ -150,11 +168,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(75.0), // 前次已 >= 70
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(76.5), // Δ = 1.5pp < 5pp
           ),
@@ -172,11 +194,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(72.0), // 前次已 >= 70
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(78.0), // Δ = 6pp >= 5pp
           ),
@@ -194,11 +220,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(70.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(75.0), // Δ = 5.0pp
           ),
@@ -216,11 +246,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(69.9),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(70.1), // Δ 僅 0.2pp，但屬跨門檻
           ),
@@ -238,11 +272,15 @@ void main() {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(90.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(85.0),
           ),
@@ -764,22 +802,30 @@ void main() {
       test('TWSE 與 TPEx 異動分別歸入各自市場', () async {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
-            symbol: '2330', // TWSE
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9, // TWSE
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(50.0), // 前次 < 70（跨門檻情境，需前次快照才會被偵測）
           ),
           InsiderHoldingCompanion.insert(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(80.0),
           ),
           InsiderHoldingCompanion.insert(
-            symbol: '6488', // TPEx
+            symbol: '6488',
+            dataYear: 2026,
+            dataMonth: 9, // TPEx
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(50.0),
           ),
           InsiderHoldingCompanion.insert(
             symbol: '6488',
+            dataYear: 2026,
+            dataMonth: 10,
             date: today,
             pledgeRatio: const Value(75.0),
           ),

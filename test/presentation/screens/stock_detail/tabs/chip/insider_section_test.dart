@@ -41,9 +41,14 @@ void main() {
     double? sharesChange = 1000,
     DateTime? date,
   }) {
+    final publishedOn = date ?? DateTime(2026, 2, 14);
+    // 資料月份＝出表月份減一個月
+    final dataMonth = DateTime(publishedOn.year, publishedOn.month - 1);
     return InsiderHoldingEntry(
       symbol: symbol,
-      date: date ?? DateTime(2026, 2, 14),
+      dataYear: dataMonth.year,
+      dataMonth: dataMonth.month,
+      date: publishedOn,
       insiderRatio: insiderRatio,
       pledgeRatio: pledgeRatio,
       sharesChange: sharesChange,

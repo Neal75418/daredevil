@@ -321,6 +321,8 @@ void main() {
         insider: [
           InsiderHoldingEntry(
             symbol: '6104',
+            dataYear: 2026,
+            dataMonth: 7,
             date: DateTime(2026, 8, 20),
             sharesChange: 500,
             pledgeRatio: 0,
@@ -567,6 +569,8 @@ void main() {
         insiderHistory: [
           InsiderHoldingEntry(
             symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 7,
             date: DateTime(2026, 8, 24),
             sharesChange: 0,
             pledgeRatio: 0,

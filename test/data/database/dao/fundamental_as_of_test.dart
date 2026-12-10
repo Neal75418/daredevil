@@ -122,11 +122,15 @@ void main() {
     await db.insertInsiderHoldingData([
       InsiderHoldingCompanion.insert(
         symbol: '2330',
+        dataYear: 2026,
+        dataMonth: 5,
         date: past,
         insiderRatio: const Value(20),
       ),
       InsiderHoldingCompanion.insert(
         symbol: '2330',
+        dataYear: 2026,
+        dataMonth: 6,
         date: future,
         insiderRatio: const Value(99),
       ),

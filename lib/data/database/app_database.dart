@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 // `dart run`,不可引入 dart:ui 依賴鏈,見 forToolFile doc)
 import 'package:meta/meta.dart' show visibleForTesting;
 
+import 'package:daredevil/core/utils/insider_shares.dart';
 import 'package:daredevil/core/utils/logger.dart';
 
 import 'package:daredevil/data/database/tables/stock_master.dart';
@@ -70,6 +71,15 @@ import 'package:daredevil/data/database/dao/trading_warning_dao.dart';
 import 'package:daredevil/data/database/dao/thesis_dao.dart';
 import 'package:daredevil/data/database/dao/user_dao.dart';
 import 'package:daredevil/data/database/dao/valuation_dao.dart';
+
+/// [AppDatabase.debugInsiderHoldingMigrationHook] 被呼叫的時間點
+enum InsiderHoldingMigrationStage {
+  /// 確認要遷移之後、`BEGIN IMMEDIATE` 之前
+  beforeTransaction,
+
+  /// transaction 內刪掉舊表之後、新表改名之前
+  afterOldTableDropped,
+}
 
 @DriftDatabase(
   tables: [
@@ -237,6 +247,7 @@ class AppDatabase extends $AppDatabase
       await ensurePriceAlertManagedByColumn();
       await _ensureRetiredSchemaDropped();
       await ensureInsiderTransferPk();
+      await ensureInsiderHoldingMonthly();
       await _ensureIndexHygiene();
       // 歷史零價列收斂(2026-07-30):TWSE STOCK_DAY_ALL 對「無成交」
       // 用 0.00 表達,parser 修正(TwParseUtils.parsePrice)前已有 41 列
@@ -328,6 +339,153 @@ class AppDatabase extends $AppDatabase
     AppLogger.info(
       'AppDatabase',
       'insider_transfer PK 已補 transfer_method(idempotent 重建,資料保留)',
+    );
+  }
+
+  /// 董監持股遷移的測試切入點：在 [InsiderHoldingMigrationStage] 的時間點被
+  /// await，丟例外就是模擬那一步失敗
+  @visibleForTesting
+  static Future<void> Function(InsiderHoldingMigrationStage stage)?
+  debugInsiderHoldingMigrationHook;
+
+  /// 董監持股改成每個資料月一筆（idempotent）：主鍵 `{symbol, date}` 改成
+  /// `{symbol, data_year, data_month}`，既有資料去重、補資料月份與增減。
+  ///
+  /// 官方每月約 15、20 號各出表一次，內容是同一個資料月，舊表以出表日期當
+  /// 主鍵，同一個月存成兩筆。既有資料的出表日期都在 15～20 號，資料月份＝
+  /// 出表月份減一個月；同一檔同一個資料月留出表日期較晚的那筆。
+  ///
+  /// 跟 [ensureInsiderTransferPk] 一樣就地重建、不 bump [appSchemaFingerprint]，
+  /// 但整段包在同一個 transaction 裡：各步驟各自 autocommit 時，「刪舊表」
+  /// 成功、「改名」之前失敗，下次開 DB 表就不見了。transaction 用
+  /// `BEGIN IMMEDIATE` 自己開：Drift 的 `transaction()` 送 deferred `BEGIN`，
+  /// GUI 與兩支 CLI 同時開 DB 時，讀完主鍵再寫會直接 `database is locked`、
+  /// 不等 busy_timeout；`BEGIN IMMEDIATE` 一開始就拿寫鎖，等鎖走 busy_timeout。
+  /// 拿到鎖之後再查一次主鍵，另一個連線已經遷移完就不重做。
+  ///
+  /// transaction 裡只能用 `custom*`：`batch()`、`transaction()` 不知道已經在
+  /// transaction 裡，會再開一個而失敗。呼叫點在 `PRAGMA foreign_keys = ON`
+  /// 之前，`DROP TABLE` 不觸發 CASCADE。
+  @visibleForTesting
+  Future<void> ensureInsiderHoldingMonthly() async {
+    if (!await _insiderHoldingNeedsMonthlyPk()) return;
+    await debugInsiderHoldingMigrationHook?.call(
+      InsiderHoldingMigrationStage.beforeTransaction,
+    );
+    // 這裡失敗（等不到鎖）時沒有 transaction，不送 ROLLBACK
+    await customStatement('BEGIN IMMEDIATE');
+    try {
+      if (await _insiderHoldingNeedsMonthlyPk()) {
+        await _rebuildInsiderHoldingMonthly();
+      }
+      await customStatement('COMMIT');
+    } catch (_) {
+      try {
+        await customStatement('ROLLBACK');
+      } catch (_) {
+        // sqlite 遇到某些錯誤會自己 rollback，這時 ROLLBACK 會丟「no
+        // transaction is active」，蓋掉真正的錯誤，所以吞掉
+      }
+      rethrow;
+    }
+  }
+
+  /// `insider_holding` 存在、主鍵還沒有 `data_month`
+  Future<bool> _insiderHoldingNeedsMonthlyPk() async {
+    final info = await customSelect(
+      "PRAGMA table_info('insider_holding')",
+    ).get();
+    if (info.isEmpty) return false; // 表還不存在(createAll 尚未跑)
+    return !info.any(
+      (row) =>
+          row.read<int>('pk') > 0 && row.read<String>('name') == 'data_month',
+    );
+  }
+
+  /// 建新表、搬資料、換掉舊表；只在 [ensureInsiderHoldingMonthly] 開的
+  /// transaction 裡呼叫
+  Future<void> _rebuildInsiderHoldingMonthly() async {
+    // 上次中斷留下的暫存表(見 ensureInsiderTransferPk 的同一段說明)
+    await customStatement('DROP TABLE IF EXISTS insider_holding_new');
+    // 與全新安裝 createAll 建出的 DDL 一致，只有表名不同
+    await customStatement(
+      'CREATE TABLE "insider_holding_new" ('
+      '"symbol" TEXT NOT NULL REFERENCES stock_master (symbol) '
+      'ON DELETE CASCADE, '
+      '"data_year" INTEGER NOT NULL, "data_month" INTEGER NOT NULL, '
+      '"date" TEXT NOT NULL, "insider_ratio" REAL NULL, '
+      '"pledge_ratio" REAL NULL, "shares_change" REAL NULL, '
+      '"shares_issued" REAL NULL, '
+      'PRIMARY KEY ("symbol", "data_year", "data_month"))',
+    );
+
+    // 月份用 substr 取：date 是 `2026-11-20T00:00:00.000 +08:00` 這種文字，
+    // strftime 會先換成 UTC（11/1 +08:00 變成 10 月）。舊的 shares_change
+    // 從來沒寫過，不讀。
+    final legacy = await customSelect(
+      'SELECT symbol, date, CAST(substr(date, 1, 4) AS INTEGER) AS y, '
+      'CAST(substr(date, 6, 2) AS INTEGER) AS m, insider_ratio, '
+      'pledge_ratio, shares_issued FROM insider_holding ORDER BY symbol, date',
+    ).get();
+    // 同一檔同一個資料月留出表日期較晚的（ORDER BY date，後面的蓋掉前面的）
+    final latestByMonth = <String, Map<int, QueryRow>>{};
+    for (final row in legacy) {
+      final monthIndex =
+          insiderMonthIndex(row.read<int>('y'), row.read<int>('m')) - 1;
+      (latestByMonth[row.read<String>('symbol')] ??= {})[monthIndex] = row;
+    }
+
+    final values = <List<Object?>>[];
+    for (final MapEntry(key: symbol, value: byMonth) in latestByMonth.entries) {
+      InsiderMonthPoint? previous;
+      for (final monthIndex in byMonth.keys.toList()..sort()) {
+        final row = byMonth[monthIndex]!;
+        final current = (
+          year: monthIndex ~/ 12,
+          month: monthIndex % 12 + 1,
+          insiderRatio: row.readNullable<double>('insider_ratio'),
+          sharesIssued: row.readNullable<double>('shares_issued'),
+        );
+        values.add([
+          symbol,
+          current.year,
+          current.month,
+          row.read<String>('date'),
+          current.insiderRatio,
+          row.readNullable<double>('pledge_ratio'),
+          insiderSharesChange(current, previous),
+          current.sharesIssued,
+        ]);
+        previous = current;
+      }
+    }
+    const chunkSize = 100;
+    for (var start = 0; start < values.length; start += chunkSize) {
+      final chunk = values.skip(start).take(chunkSize).toList();
+      await customStatement(
+        'INSERT INTO insider_holding_new (symbol, data_year, data_month, '
+        'date, insider_ratio, pledge_ratio, shares_change, shares_issued) '
+        'VALUES ${List.filled(chunk.length, '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}',
+        [for (final v in chunk) ...v],
+      );
+    }
+
+    await customStatement('DROP TABLE insider_holding');
+    await debugInsiderHoldingMigrationHook?.call(
+      InsiderHoldingMigrationStage.afterOldTableDropped,
+    );
+    await customStatement(
+      'ALTER TABLE insider_holding_new RENAME TO insider_holding',
+    );
+    // index 隨著 DROP TABLE 一併消失,必須重建
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_insider_holding_date '
+      'ON insider_holding (date)',
+    );
+    AppLogger.info(
+      'AppDatabase',
+      'insider_holding 改成每個資料月一筆：舊表 ${legacy.length} 列，'
+          '去重後 ${values.length} 列',
     );
   }
 

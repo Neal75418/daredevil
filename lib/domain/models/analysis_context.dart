@@ -177,7 +177,7 @@ class InsiderDataContext {
   /// 是否有顯著增持
   final bool hasSignificantBuying;
 
-  /// 增持變化幅度（%）
+  /// 增持幅度（個百分點）：最新資料月的董監股數增減 ÷ 發行股數 × 100
   final double? buyingChange;
 
   Map<String, dynamic> toMap() => {

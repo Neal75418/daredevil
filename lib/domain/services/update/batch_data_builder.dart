@@ -3,6 +3,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/domain/models/analysis_context.dart';
 import 'package:daredevil/domain/models/scoring_batch_data.dart';
 import 'package:daredevil/domain/models/dividend_context.dart';
@@ -189,13 +190,17 @@ class BatchDataBuilder {
   }
 
   /// 建構董監持股狀態（含連續減持/增持判斷）
+  ///
+  /// [asOf] 是評分日：連續減持與顯著增持只用那天已公布的資料，跟
+  /// [insiderEntries]（以評分日為上界的最新一筆）同一個時間基準。
   static Future<Map<String, InsiderDataContext>> buildInsiderMap(
     Map<String, InsiderHoldingEntry> insiderEntries,
     List<String> candidates,
-    InsiderRepository? insiderRepo,
-  ) async {
+    InsiderRepository? insiderRepo, {
+    required DateTime asOf,
+  }) async {
     final insiderStatusMap = insiderRepo != null
-        ? await insiderRepo.calculateInsiderStatusBatch(candidates)
+        ? await insiderRepo.calculateInsiderStatusBatch(candidates, asOf: asOf)
         : <String, InsiderStatus>{};
 
     return insiderEntries.map((k, v) {
@@ -208,11 +213,10 @@ class BatchDataBuilder {
           hasSellingStreak: status?.hasSellingStreak ?? false,
           sellingStreakMonths: status?.sellingStreakMonths ?? 0,
           hasSignificantBuying: status?.hasSignificantBuying ?? false,
-          // 單位必須是「百分點」（insiderRatio 的期間差）。曾寫成
-          // `?? v.sharesChange` 回退，但 sharesChange 的單位是「股」——
-          // 借來頂替會讓「增持 5 萬股」被當成「增持 50000 個百分點」，
-          // 輕鬆越過 5.0 門檻並顯示「董監增持 50000.0%」。
-          // 算不出來就誠實留 null，讓規則自然不觸發。
+          // 單位是「個百分點」：最新資料月的股數增減 ÷ 發行股數 × 100。
+          // 不可用 `v.sharesChange` 頂替：它的單位是「股」，「增持 5 萬股」
+          // 會被當成「增持 50000 個百分點」，輕鬆越過 5.0 門檻並顯示
+          // 「董監增持 50000.0%」。算不出來就誠實留 null，讓規則自然不觸發。
           buyingChange: status?.buyingChange,
         ),
       );

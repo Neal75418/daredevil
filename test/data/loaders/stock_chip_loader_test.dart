@@ -55,11 +55,15 @@ void main() {
       final entries = [
         InsiderHoldingEntry(
           symbol: '2330',
+          dataYear: 2025,
+          dataMonth: 12,
           date: DateTime(2026, 1, 1),
           pledgeRatio: 0.0,
         ),
         InsiderHoldingEntry(
           symbol: '2330',
+          dataYear: 2026,
+          dataMonth: 1,
           date: DateTime(2026, 2, 1),
           pledgeRatio: 0.0,
         ),
@@ -158,6 +162,8 @@ void main() {
       final existingInsider = [
         InsiderHoldingEntry(
           symbol: '2330',
+          dataYear: 2026,
+          dataMonth: 1,
           date: DateTime(2026, 2, 1),
           pledgeRatio: 0.0,
         ),
@@ -229,7 +235,12 @@ void main() {
         '2330',
         existingInstitutional: [],
         existingInsider: [
-          InsiderHoldingEntry(symbol: '2330', date: DateTime(2026, 2, 1)),
+          InsiderHoldingEntry(
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 1,
+            date: DateTime(2026, 2, 1),
+          ),
         ],
       );
 
