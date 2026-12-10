@@ -55,7 +55,7 @@ class InsiderSection extends StatelessWidget {
 
     final insiderRatio = latest.insiderRatio ?? 0;
     final pledgeRatio = latest.pledgeRatio ?? 0;
-    final sharesChange = latest.sharesChange ?? 0;
+    final sharesChange = latest.sharesChange;
     final isHighPledge =
         pledgeRatio >= FundamentalParams.highPledgeRatioThreshold;
 
@@ -120,7 +120,7 @@ class InsiderSection extends StatelessWidget {
 
             const SizedBox(height: DesignTokens.spacing12),
 
-            // 持股變動
+            // 較上月的股數增減；算不出來（例如上個月缺資料）顯示 -
             Row(
               children: [
                 Text(
@@ -131,15 +131,22 @@ class InsiderSection extends StatelessWidget {
                 ),
                 const SizedBox(width: DesignTokens.spacing8),
                 Text(
-                  formatSharesChange(sharesChange),
+                  sharesChange == null
+                      ? '-'
+                      : formatSharesChange(
+                          sharesChange,
+                          Localizations.localeOf(context),
+                        ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,
-                    // canonical getPriceColor（2026-07-23 稽核修復：
-                    // 原三元手刻，淺色主題負值誤用深色版 downColor）
-                    color: AppTheme.getPriceColor(
-                      sharesChange,
-                      theme.brightness,
-                    ),
+                    // 有值走 canonical getPriceColor：淺色主題的負值才會拿到
+                    // 較深的下跌綠
+                    color: sharesChange == null
+                        ? theme.colorScheme.outline
+                        : AppTheme.getPriceColor(
+                            sharesChange,
+                            theme.brightness,
+                          ),
                   ),
                 ),
               ],

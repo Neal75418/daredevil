@@ -1,6 +1,8 @@
 import 'package:daredevil/core/constants/chip_scoring_params.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/constants/chip_strength.dart';
+import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/insider_shares.dart';
 
 /// 籌碼強度計算服務
 ///
@@ -324,12 +326,18 @@ class ChipAnalysisService {
       adj += ChipScoringParams.insiderPledgePenalty;
     }
 
-    // 持股變動
-    final change = latest.sharesChange ?? 0;
-    if (change > 0) {
-      adj += ChipScoringParams.insiderBuyBonus; // 內部人買進
-    } else if (change < 0) {
-      adj += ChipScoringParams.insiderSellPenalty; // 內部人賣出
+    // 持股變動：最新資料月的股數增減占發行股數的百分點，未達門檻或算不出
+    // 來不加減
+    final changePct = insiderChangePct(
+      latest.sharesChange,
+      latest.sharesIssued,
+    );
+    if (changePct != null) {
+      if (changePct >= FundamentalParams.insiderMinChangePct) {
+        adj += ChipScoringParams.insiderBuyBonus; // 內部人買進
+      } else if (changePct <= -FundamentalParams.insiderMinChangePct) {
+        adj += ChipScoringParams.insiderSellPenalty; // 內部人賣出
+      }
     }
 
     return adj;

@@ -183,12 +183,12 @@ String formatNet(double value, Locale locale) {
 /// 格式化餘額（已為張數單位）
 String formatBalance(double value, Locale locale) => formatLots(value, locale);
 
-/// 格式化持股變動（以千股為單位）。平盤（0）不帶 `+`。
-String formatSharesChange(double value) {
-  final prefix = value > 0 ? '+' : '';
-  final absValue = value.abs();
-  if (absValue >= 1000) {
-    return '$prefix${(value / 1000).toStringAsFixed(1)}${'stockDetail.unitThousand'.tr()}${'stockDetail.unitShares'.tr()}';
-  }
-  return '$prefix${value.toStringAsFixed(0)}${'stockDetail.unitShares'.tr()}';
+/// 格式化董監持股增減。[shares] 的單位是「股」：滿 1 張（1,000 股）換算成
+/// 張、依量級升階（同 [formatLots]），不到 1 張顯示股數。平盤（0）不帶 `+`。
+String formatSharesChange(double shares, Locale locale) {
+  final sign = shares > 0 ? '+' : (shares < 0 ? '-' : '');
+  final lots = shares.abs() / 1000;
+  if (lots >= 1) return '$sign${formatLots(lots, locale)}';
+  return '$sign${shares.abs().toStringAsFixed(0)}'
+      '${'stockDetail.unitOddShares'.tr()}';
 }

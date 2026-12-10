@@ -51,13 +51,35 @@ void main() {
     });
   });
 
-  group('formatSharesChange', () {
-    test('positive value keeps +', () {
-      expect(formatSharesChange(500), startsWith('+'));
+  group('formatSharesChange（輸入是股；測試未載翻譯，`.tr()` 回傳 key）', () {
+    const lots = 'stockDetail.unitShares';
+    const odd = 'stockDetail.unitOddShares';
+
+    test('−12,000 股 → 12 張', () {
+      expect(formatSharesChange(-12000, zh), '-12$lots');
+      expect(formatSharesChange(-12000, en), '-12$lots');
     });
 
-    test('zero has no + sign（平盤不帶 +）', () {
-      expect(formatSharesChange(0), isNot(startsWith('+')));
+    test('滿 1,000 張升一階：+5,505,803 股 → 5.5 千張／5.5K', () {
+      expect(formatSharesChange(5505803, zh), '+5.5千$lots');
+      expect(formatSharesChange(5505803, en), '+5.5K$lots');
+    });
+
+    test('滿 10,000 張再升一階（中文）：+12,345,678 股 → 1.2 萬張', () {
+      expect(formatSharesChange(12345678, zh), '+1.2萬$lots');
+    });
+
+    test('不到 1 張顯示股數：+500 股、−999 股', () {
+      expect(formatSharesChange(500, zh), '+500$odd');
+      expect(formatSharesChange(-999, en), '-999$odd');
+    });
+
+    test('剛好 1,000 股 → 1 張', () {
+      expect(formatSharesChange(1000, zh), '+1$lots');
+    });
+
+    test('平盤（0）不帶 +', () {
+      expect(formatSharesChange(0, zh), '0$odd');
     });
   });
 

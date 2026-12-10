@@ -6,9 +6,11 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
+import 'package:daredevil/core/utils/insider_shares.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
+import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
@@ -21,7 +23,7 @@ import 'package:daredevil/presentation/widgets/section_header.dart';
 /// 表格顯示的最大月數
 const _kMaxDisplayMonths = 12;
 
-/// 判定持股變化為「顯著」的門檻（百分點）
+/// 判定持股變化為「顯著」的門檻（個百分點：股數增減 ÷ 發行股數 × 100）
 const _kSignificantChangeThreshold = 1.0;
 
 /// 顏色常數
@@ -184,13 +186,8 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     List<InsiderHoldingEntry> insiderHistory,
   ) {
     final latest = insiderHistory.isNotEmpty ? insiderHistory.first : null;
-    final previous = insiderHistory.length >= 2 ? insiderHistory[1] : null;
-
-    // 計算變動
-    double? change;
-    if (latest?.insiderRatio != null && previous?.insiderRatio != null) {
-      change = latest!.insiderRatio! - previous!.insiderRatio!;
-    }
+    // 較上月的股數增減（最新一列）
+    final change = latest?.sharesChange;
 
     // 判斷質押比是否為高風險
     final pledgeRatio = latest?.pledgeRatio ?? 0;
@@ -231,7 +228,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
           child: MetricCard(
             label: 'stockDetail.insiderChange'.tr(),
             value: change != null
-                ? '${change > 0 ? '+' : ''}${change.toStringAsFixed(2)}%'
+                ? formatSharesChange(change, Localizations.localeOf(context))
                 : '-',
             icon: _getChangeIcon(change),
             accentColor: _getChangeColor(context, change),
@@ -342,15 +339,6 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
               final index = entry.key;
               final holding = entry.value;
 
-              // 計算與前一筆的變動
-              double? change;
-              if (index < displayData.length - 1) {
-                final prev = displayData[index + 1];
-                if (holding.insiderRatio != null && prev.insiderRatio != null) {
-                  change = holding.insiderRatio! - prev.insiderRatio!;
-                }
-              }
-
               final isHighPledge =
                   (holding.pledgeRatio ?? 0) >=
                   FundamentalParams.highPledgeRatioThreshold;
@@ -375,7 +363,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        _formatDate(holding.date),
+                        _formatDataMonth(holding),
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: index == 0
                               ? FontWeight.bold
@@ -410,7 +398,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     ),
                     Expanded(
                       flex: 2,
-                      child: _buildChangeBadge(context, change),
+                      child: _buildChangeBadge(context, holding),
                     ),
                   ],
                 ),
@@ -422,8 +410,11 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     );
   }
 
-  Widget _buildChangeBadge(BuildContext context, double? change) {
+  /// 該列較上月的股數增減；占發行股數達 [_kSignificantChangeThreshold]
+  /// 個百分點時加底色與粗體
+  Widget _buildChangeBadge(BuildContext context, InsiderHoldingEntry holding) {
     final theme = Theme.of(context);
+    final change = holding.sharesChange;
 
     if (change == null) {
       return Text(
@@ -437,8 +428,9 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
 
     // 使用與 _getChangeColor 一致的邏輯：0 為中性
     final color = _getChangeColor(context, change);
-    final prefix = change > 0 ? '+' : '';
-    final isSignificant = change.abs() >= _kSignificantChangeThreshold;
+    final changePct = insiderChangePct(change, holding.sharesIssued);
+    final isSignificant =
+        changePct != null && changePct.abs() >= _kSignificantChangeThreshold;
 
     return Align(
       alignment: Alignment.centerRight,
@@ -454,7 +446,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
           borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
         ),
         child: Text(
-          '$prefix${change.toStringAsFixed(2)}%',
+          formatSharesChange(change, Localizations.localeOf(context)),
           style: TextStyle(
             fontSize: DesignTokens.fontSizeSm,
             fontWeight: isSignificant ? FontWeight.bold : FontWeight.w500,
@@ -582,8 +574,9 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     );
   }
 
-  String _formatDate(DateTime date) {
-    return '${date.year}/${date.month.toString().padLeft(2, '0')}';
+  /// 資料月份（例 `2026/09`），不是出表日期
+  String _formatDataMonth(InsiderHoldingEntry holding) {
+    return '${holding.dataYear}/${holding.dataMonth.toString().padLeft(2, '0')}';
   }
 
   String _formatFullDate(DateTime date) {

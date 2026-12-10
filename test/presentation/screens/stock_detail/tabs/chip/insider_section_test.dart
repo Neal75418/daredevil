@@ -5,6 +5,7 @@ import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/insider_section.dart';
 
 import '../../../../../helpers/widget_test_helpers.dart';
@@ -115,6 +116,61 @@ void main() {
       );
 
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    });
+
+    testWidgets('較上月增減是空值 → 顯示 -（outline 色），不顯示 0 股', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InsiderSection(asOf: asOf, history: [createEntry(sharesChange: null)]),
+      );
+
+      expect(find.text('-'), findsOneWidget);
+      final dash = tester.widget<Text>(find.text('-'));
+      final outline = Theme.of(
+        tester.element(find.text('-')),
+      ).colorScheme.outline;
+      expect(dash.style?.color, outline);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data?.startsWith('0') ?? false),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('較上月增減 −12,000 股 → 照股數格式顯示', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InsiderSection(
+          asOf: asOf,
+          history: [createEntry(sharesChange: -12000)],
+        ),
+      );
+
+      expect(
+        find.text(formatSharesChange(-12000, const Locale('en', 'US'))),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('較上月顯示出表日期最新那一列的增減', (tester) async {
+      widenViewport(tester);
+      await pumpSection(
+        tester,
+        InsiderSection(
+          asOf: asOf,
+          history: [
+            createEntry(sharesChange: 3000, date: DateTime(2026, 2, 14)),
+            createEntry(sharesChange: -12000, date: DateTime(2026, 1, 15)),
+          ],
+        ),
+      );
+
+      const locale = Locale('en', 'US');
+      expect(find.text(formatSharesChange(3000, locale)), findsOneWidget);
+      expect(find.text(formatSharesChange(-12000, locale)), findsNothing);
     });
   });
 

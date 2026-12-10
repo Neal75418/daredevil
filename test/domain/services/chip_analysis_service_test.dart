@@ -325,6 +325,7 @@ void main() {
             dataMonth: 7,
             date: DateTime(2026, 8, 20),
             sharesChange: 500,
+            sharesIssued: 100000, // 0.5 個百分點，越過 0.2 的門檻
             pledgeRatio: 0,
           ),
         ],
@@ -686,6 +687,96 @@ void main() {
 
     test('5 日前餘額為 0 不判定（無從計算增幅）', () {
       expect(adjOf([0, 100, 200, 300, 400, 500]), 0);
+    });
+  });
+
+  group('董監持股增減（占發行股數的百分點）', () {
+    const service = ChipAnalysisService();
+
+    int insiderAdjOf({double? sharesChange, double? sharesIssued = 1000000}) {
+      final r = service.compute(
+        institutionalHistory: const [],
+        shareholdingHistory: const [],
+        marginHistory: const [],
+        dayTradingHistory: const [],
+        holdingDistribution: const [],
+        insiderHistory: [
+          InsiderHoldingEntry(
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
+            date: DateTime(2026, 11, 18),
+            sharesChange: sharesChange,
+            sharesIssued: sharesIssued,
+            pledgeRatio: 0,
+          ),
+        ],
+      );
+      return r.score - ChipScoringParams.baselineScore;
+    }
+
+    test('+2,000 股／發行 1,000,000 股（剛好 0.2 個百分點）→ 加分', () {
+      expect(
+        insiderAdjOf(sharesChange: 2000),
+        ChipScoringParams.insiderBuyBonus,
+      );
+    });
+
+    test('−2,000 股（剛好 −0.2 個百分點）→ 扣分', () {
+      expect(
+        insiderAdjOf(sharesChange: -2000),
+        ChipScoringParams.insiderSellPenalty,
+      );
+    });
+
+    test('+1,900 股（0.19 個百分點）→ 不加減', () {
+      expect(insiderAdjOf(sharesChange: 1900), 0);
+    });
+
+    test('−1,900 股 → 不加減', () {
+      expect(insiderAdjOf(sharesChange: -1900), 0);
+    });
+
+    test('增減是空值 → 不加減', () {
+      expect(insiderAdjOf(sharesChange: null), 0);
+    });
+
+    test('看出表日期最新那一列：上個月大增、這個月 −0.2 個百分點 → 扣分', () {
+      final r = service.compute(
+        institutionalHistory: const [],
+        shareholdingHistory: const [],
+        marginHistory: const [],
+        dayTradingHistory: const [],
+        holdingDistribution: const [],
+        insiderHistory: [
+          InsiderHoldingEntry(
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 10,
+            date: DateTime(2026, 11, 18),
+            sharesChange: -2000,
+            sharesIssued: 1000000,
+            pledgeRatio: 0,
+          ),
+          InsiderHoldingEntry(
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 9,
+            date: DateTime(2026, 10, 20),
+            sharesChange: 50000,
+            sharesIssued: 1000000,
+            pledgeRatio: 0,
+          ),
+        ],
+      );
+      expect(
+        r.score - ChipScoringParams.baselineScore,
+        ChipScoringParams.insiderSellPenalty,
+      );
+    });
+
+    test('發行股數是空值 → 不加減', () {
+      expect(insiderAdjOf(sharesChange: 50000, sharesIssued: null), 0);
     });
   });
 }
