@@ -86,6 +86,17 @@ void main() {
       expect(result.containsKey('2331'), isTrue);
     });
 
+    test('各列資料年月月份相同、年份不同 → 整家跳過', () {
+      final result = _aggregate([
+        _row(),
+        _row(name: '乙', dataMonth: '11410'),
+        _row(code: '2331'),
+      ]);
+
+      expect(result.containsKey('2330'), isFalse);
+      expect(result.containsKey('2331'), isTrue);
+    });
+
     test('資料年月不早於出表月份 → 整家跳過', () {
       final result = _aggregate([_row(dataMonth: '11511'), _row(code: '2331')]);
 

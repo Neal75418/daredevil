@@ -46,17 +46,15 @@ InsiderHoldingEntry createHolding({
   double? directorShares,
   double? supervisorShares,
   double? managerShares,
-  int? dataYear,
-  int? dataMonth,
+  int dataYear = 2026,
+  int dataMonth = 1,
   double? sharesChange,
   double? sharesIssued = 1000000,
 }) {
-  // 沒指定資料月份時用出表月份減一個月
-  final previousMonth = DateTime(date.year, date.month - 1);
   return InsiderHoldingEntry(
     symbol: symbol,
-    dataYear: dataYear ?? previousMonth.year,
-    dataMonth: dataMonth ?? previousMonth.month,
+    dataYear: dataYear,
+    dataMonth: dataMonth,
     date: date,
     insiderRatio: insiderRatio,
     pledgeRatio: pledgeRatio,
@@ -269,8 +267,14 @@ void main() {
         find.descendant(of: find.byType(MetricCard), matching: find.text('-')),
         findsOneWidget,
       );
-      // 另一個在持股歷史表最新那一列的變化欄
-      expect(find.text('-'), findsNWidgets(2));
+      // 持股歷史表最新那一列（2026/02）的變化欄
+      final latestRow = find
+          .ancestor(of: find.text('2026/02'), matching: find.byType(Row))
+          .first;
+      expect(
+        find.descendant(of: latestRow, matching: find.text('-')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows dash when no data', (tester) async {
@@ -422,23 +426,28 @@ void main() {
       expect(find.text('75.0%'), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('limits display to 12 months', (tester) async {
+    testWidgets('持股歷史只列最新 12 個資料月', (tester) async {
       widenViewport(tester);
-      final manyHoldings = List.generate(
-        15,
-        (i) => createHolding(
-          date: DateTime(2026, 2 - i),
+      // 資料月 2026/01 往前 15 個月（到 2024/11），出表日是下個月 15 號
+      final manyHoldings = List.generate(15, (i) {
+        final month = DateTime(2026, 1 - i);
+        return createHolding(
+          dataYear: month.year,
+          dataMonth: month.month,
+          date: DateTime(month.year, month.month + 1, 15),
           insiderRatio: 20.0 + i * 0.5,
-        ),
-      );
+        );
+      });
       final state = const StockDetailState().copyWith(
         insiderHistory: manyHoldings,
       );
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      // Should only show 12 rows (not 15)
-      expect(find.byType(InsiderTab), findsOneWidget);
+      expect(find.text('2026/01'), findsOneWidget);
+      expect(find.text('2025/02'), findsOneWidget);
+      expect(find.text('2025/01'), findsNothing);
+      expect(find.text('2024/11'), findsNothing);
     });
   });
 

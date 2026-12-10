@@ -176,6 +176,7 @@ class InsiderRepository {
         };
 
         final entries = <InsiderHoldingCompanion>[];
+        final recomputedNext = <InsiderHoldingCompanion>[];
         var skippedOlder = 0;
         for (final r in incoming) {
           final monthIndex = insiderMonthIndex(r.dataYear, r.dataMonth);
@@ -214,15 +215,44 @@ class InsiderRepository {
               sharesIssued: Value(r.sharesIssued),
             ),
           );
+
+          // 已存的下個月增減是拿改寫前的這個月算的，跟著重算
+          final next = existingByMonth[(r.symbol, monthIndex + 1)];
+          if (next != null) {
+            recomputedNext.add(
+              next
+                  .copyWith(
+                    sharesChange: Value(
+                      insiderSharesChange(
+                        (
+                          year: next.dataYear,
+                          month: next.dataMonth,
+                          insiderRatio: next.insiderRatio,
+                          sharesIssued: next.sharesIssued,
+                        ),
+                        (
+                          year: r.dataYear,
+                          month: r.dataMonth,
+                          insiderRatio: r.insiderRatio,
+                          sharesIssued: r.sharesIssued,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toCompanion(false),
+            );
+          }
         }
 
-        // 寫入資料庫（同一個資料月的舊列被蓋掉）
-        await _db.insertInsiderHoldingData(entries);
+        // 寫入資料庫（同一個資料月的舊列被蓋掉）。這次帶進來的列放後面：
+        // 同一次也帶進下個月時，不讓重算的舊列蓋回去
+        await _db.insertInsiderHoldingData([...recomputedNext, ...entries]);
 
         AppLogger.info(
           'InsiderRepo',
           '董監持股同步: ${entries.length} 筆 (上市 ${twseData.length}, 上櫃 ${tpexData.length})'
-              '，略過較舊的出表 $skippedOlder 筆',
+              '，略過較舊的出表 $skippedOlder 筆'
+              '${recomputedNext.isEmpty ? '' : '，重算下個月增減 ${recomputedNext.length} 筆'}',
         );
 
         return entries.length;

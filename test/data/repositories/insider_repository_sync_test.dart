@@ -75,25 +75,31 @@ void main() {
     int dataMonth,
     DateTime date, {
     String symbol = '2330',
+    int dataYear = 2026,
     double insiderRatio = 10.0,
     double sharesIssued = 1000000,
+    double? sharesChange,
   }) => db
       .into(db.insiderHolding)
       .insert(
         InsiderHoldingCompanion.insert(
           symbol: symbol,
-          dataYear: 2026,
+          dataYear: dataYear,
           dataMonth: dataMonth,
           date: date,
           insiderRatio: Value(insiderRatio),
           sharesIssued: Value(sharesIssued),
+          sharesChange: Value(sharesChange),
         ),
       );
 
   Future<List<InsiderHoldingEntry>> rowsOf(String symbol) =>
       (db.select(db.insiderHolding)
             ..where((t) => t.symbol.equals(symbol))
-            ..orderBy([(t) => OrderingTerm.asc(t.dataMonth)]))
+            ..orderBy([
+              (t) => OrderingTerm.asc(t.dataYear),
+              (t) => OrderingTerm.asc(t.dataMonth),
+            ]))
           .get();
 
   test('寫入時算出跟上個資料月比的增減', () async {
@@ -147,6 +153,113 @@ void main() {
     expect(rows.last.date, DateTime(2026, 11, 20));
     expect(rows.last.insiderRatio, 9.9);
     expect(rows.last.sharesChange, isNull);
+  });
+
+  test('同月、出表日期相同 → 照寫（拿到這次的發行股數）', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    await seed(10, DateTime(2026, 11, 20), insiderRatio: 9.9);
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [
+        _twse(
+          10,
+          DateTime(2026, 11, 20),
+          insiderRatio: 9.9,
+          sharesIssued: 1010000,
+        ),
+      ],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.last.sharesIssued, 1010000);
+    // 9.9% × 1,010,000 = 99,990；− 100,000
+    expect(rows.last.sharesChange, -10);
+  });
+
+  test('1 月的資料接前一年 12 月算增減', () async {
+    await seed(12, DateTime(2026, 12, 15));
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [
+        _twse(1, DateTime(2027, 2, 16), dataYear: 2027, insiderRatio: 9.9),
+      ],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => (r.dataYear, r.dataMonth)), [(2026, 12), (2027, 1)]);
+    // 99,000 − 100,000
+    expect(rows.last.sharesChange, -1000);
+  });
+
+  test('改寫這個月時，已存的下個月增減跟著重算', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    await seed(
+      10,
+      DateTime(2026, 11, 16),
+      insiderRatio: 9.9,
+      sharesChange: -1000,
+    );
+    // 端點回到 9 月較晚那次出表（10/20），9 月合計從 100,000 變 105,000
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(9, DateTime(2026, 10, 20), insiderRatio: 10.5)],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => r.dataMonth), [9, 10]);
+    expect(rows.first.date, DateTime(2026, 10, 20));
+    expect(rows.first.insiderRatio, 10.5);
+    // 10 月其他欄位不動；增減改成 99,000 − 105,000
+    expect(rows.last.date, DateTime(2026, 11, 16));
+    expect(rows.last.insiderRatio, 9.9);
+    expect(rows.last.sharesChange, -6000);
+  });
+
+  test('同一次同步帶進這個月與下個月 → 下個月寫這次的資料，不被重算的舊列蓋回', () async {
+    await seed(9, DateTime(2026, 10, 15));
+    await seed(
+      10,
+      DateTime(2026, 11, 16),
+      insiderRatio: 9.9,
+      sharesChange: -1000,
+    );
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(9, DateTime(2026, 10, 20), insiderRatio: 10.5)],
+    );
+    when(() => tpex.getInsiderHoldings()).thenAnswer(
+      (_) async => [
+        TpexInsiderHolding(
+          date: DateTime(2026, 11, 20),
+          code: '2330',
+          dataYear: 2026,
+          dataMonth: 10,
+          insiderRatio: 9.8,
+          pledgeRatio: 1.0,
+          sharesIssued: 1000000,
+        ),
+      ],
+    );
+
+    await repository.syncAllInsiderHoldings(force: true);
+
+    final rows = await rowsOf('2330');
+    expect(rows.map((r) => r.dataMonth), [9, 10]);
+    expect(rows.last.date, DateTime(2026, 11, 20));
+    expect(rows.last.insiderRatio, 9.8);
+  });
+
+  test('代號都不在股票清單 → 回 0、不寫入、不丟例外', () async {
+    when(() => twse.getInsiderHoldings()).thenAnswer(
+      (_) async => [_twse(10, DateTime(2026, 11, 20), code: '9999')],
+    );
+
+    final written = await repository.syncAllInsiderHoldings(force: true);
+
+    expect(written, 0);
+    expect(await db.select(db.insiderHolding).get(), isEmpty);
   });
 
   test('上個資料月不存在 → 增減空值', () async {

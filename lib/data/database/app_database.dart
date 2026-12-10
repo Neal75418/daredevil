@@ -405,7 +405,8 @@ class AppDatabase extends $AppDatabase
   /// 建新表、搬資料、換掉舊表；只在 [ensureInsiderHoldingMonthly] 開的
   /// transaction 裡呼叫
   Future<void> _rebuildInsiderHoldingMonthly() async {
-    // 上次中斷留下的暫存表(見 ensureInsiderTransferPk 的同一段說明)
+    // 中斷時整段 rollback，這段遷移不會留下暫存表；先刪是防同名表已經存在時
+    // CREATE 失敗、每次開 DB 都卡在這裡
     await customStatement('DROP TABLE IF EXISTS insider_holding_new');
     // 與全新安裝 createAll 建出的 DDL 一致，只有表名不同
     await customStatement(

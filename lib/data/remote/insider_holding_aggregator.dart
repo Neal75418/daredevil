@@ -1,4 +1,5 @@
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/insider_shares.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
 import 'package:daredevil/data/models/tpex/insider_aggregation.dart';
@@ -92,7 +93,8 @@ abstract final class InsiderHoldingAggregator {
       final isValid =
           date != null &&
           dataMonth != null &&
-          dataMonth.year * 12 + dataMonth.month < date.year * 12 + date.month &&
+          insiderMonthIndex(dataMonth.year, dataMonth.month) <
+              insiderMonthIndex(date.year, date.month) &&
           (existing == null ||
               (existing.dataYear == dataMonth.year &&
                   existing.dataMonth == dataMonth.month));
@@ -119,7 +121,10 @@ abstract final class InsiderHoldingAggregator {
     }
 
     if (countedRows > 0 && companyData.isEmpty) {
-      throw ParseException('董監持股：$countedRows 列董監資料的出表日期或資料年月全部解析不到');
+      throw ParseException(
+        '董監持股：$countedRows 列董監資料所屬的公司全部被跳過'
+        '（出表日期或資料年月解析不到、資料年月不早於出表月份，或同一家各列的資料年月不一致）',
+      );
     }
     if (skippedCodes.isNotEmpty) {
       AppLogger.warning(

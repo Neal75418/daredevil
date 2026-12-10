@@ -40,16 +40,15 @@ void main() {
     double? insiderRatio = 15.0,
     double? pledgeRatio = 5.0,
     double? sharesChange = 1000,
+    int dataYear = 2026,
+    int dataMonth = 1,
     DateTime? date,
   }) {
-    final publishedOn = date ?? DateTime(2026, 2, 14);
-    // 資料月份＝出表月份減一個月
-    final dataMonth = DateTime(publishedOn.year, publishedOn.month - 1);
     return InsiderHoldingEntry(
       symbol: symbol,
-      dataYear: dataMonth.year,
-      dataMonth: dataMonth.month,
-      date: publishedOn,
+      dataYear: dataYear,
+      dataMonth: dataMonth,
+      date: date ?? DateTime(2026, 2, 14),
       insiderRatio: insiderRatio,
       pledgeRatio: pledgeRatio,
       sharesChange: sharesChange,
@@ -162,8 +161,17 @@ void main() {
         InsiderSection(
           asOf: asOf,
           history: [
-            createEntry(sharesChange: 3000, date: DateTime(2026, 2, 14)),
-            createEntry(sharesChange: -12000, date: DateTime(2026, 1, 15)),
+            createEntry(
+              sharesChange: 3000,
+              dataMonth: 1,
+              date: DateTime(2026, 2, 14),
+            ),
+            createEntry(
+              sharesChange: -12000,
+              dataYear: 2025,
+              dataMonth: 12,
+              date: DateTime(2026, 1, 15),
+            ),
           ],
         ),
       );
@@ -183,9 +191,17 @@ void main() {
           asOf: asOfWithBasis(DateTime(2026, 2, 14)),
           // 最新一筆放中間：取第一筆或最後一筆都會取錯
           history: [
-            createEntry(date: DateTime(2026, 1, 15)),
-            createEntry(date: DateTime(2026, 2, 14)),
-            createEntry(date: DateTime(2026, 1, 20)),
+            createEntry(
+              dataYear: 2025,
+              dataMonth: 11,
+              date: DateTime(2025, 12, 15),
+            ),
+            createEntry(dataMonth: 1, date: DateTime(2026, 2, 14)),
+            createEntry(
+              dataYear: 2025,
+              dataMonth: 12,
+              date: DateTime(2026, 1, 20),
+            ),
           ],
         ),
       );

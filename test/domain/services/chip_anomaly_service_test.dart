@@ -802,9 +802,9 @@ void main() {
       test('TWSE 與 TPEx 異動分別歸入各自市場', () async {
         await db.insertInsiderHoldingData([
           InsiderHoldingCompanion.insert(
-            symbol: '2330',
+            symbol: '2330', // TWSE
             dataYear: 2026,
-            dataMonth: 9, // TWSE
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(50.0), // 前次 < 70（跨門檻情境，需前次快照才會被偵測）
           ),
@@ -816,9 +816,9 @@ void main() {
             pledgeRatio: const Value(80.0),
           ),
           InsiderHoldingCompanion.insert(
-            symbol: '6488',
+            symbol: '6488', // TPEx
             dataYear: 2026,
-            dataMonth: 9, // TPEx
+            dataMonth: 9,
             date: today.subtract(const Duration(days: 30)),
             pledgeRatio: const Value(50.0),
           ),

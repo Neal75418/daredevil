@@ -45,10 +45,12 @@ void main() {
         ).thenAnswer(
           (_) async => {
             '2330': [
-              for (final month in const [9, 10, 11])
+              for (final dataMonth in const [8, 9, 10])
                 _createInsiderHolding(
                   symbol: '2330',
-                  date: DateTime(2026, month, 15),
+                  dataYear: 2026,
+                  dataMonth: dataMonth,
+                  date: DateTime(2026, dataMonth + 1, 15),
                   sharesChange: -1000,
                   sharesIssued: 1000000,
                 ),
@@ -315,17 +317,17 @@ void main() {
 InsiderHoldingEntry _createInsiderHolding({
   required String symbol,
   required DateTime date,
+  int dataYear = 2026,
+  int dataMonth = 1,
   double? insiderRatio,
   double? pledgeRatio,
   double? sharesChange,
   double? sharesIssued,
 }) {
-  // 資料月份＝出表月份減一個月（公司在 15 號前申報上個月）
-  final dataMonth = DateTime(date.year, date.month - 1);
   return InsiderHoldingEntry(
     symbol: symbol,
-    dataYear: dataMonth.year,
-    dataMonth: dataMonth.month,
+    dataYear: dataYear,
+    dataMonth: dataMonth,
     date: date,
     insiderRatio: insiderRatio,
     pledgeRatio: pledgeRatio,

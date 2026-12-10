@@ -23,8 +23,8 @@ void main() {
   setUpAll(() => registerFallbackValue(DateTime(2026)));
 
   test('🚨 無法計算增持幅度時必須是 null，不得回退成股數', () async {
-    // 快照只有 1 筆 → 算不出與前期的比例差；此時 sharesChange 是「股」，
-    // 借來當「百分點」用會製造假訊號。
+    // 算不出百分點時，手上的 sharesChange 是「股」，借來當「百分點」用會製造
+    // 假訊號。
     final entries = {
       'TEST': InsiderHoldingEntry(
         symbol: 'TEST',

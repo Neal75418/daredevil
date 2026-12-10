@@ -236,6 +236,11 @@ void main() {
           year: 2026,
           month: 1,
         ));
+        // 比出表晚的資料年月也照解析，由 aggregator 判斷要不要跳過
+        expect(TwParseUtils.parseCompactRocYearMonth('11601'), (
+          year: 2027,
+          month: 1,
+        ));
       });
 
       for (final bad in const [

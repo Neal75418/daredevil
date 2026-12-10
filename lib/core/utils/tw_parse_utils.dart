@@ -7,6 +7,8 @@ import 'package:daredevil/core/utils/device_time.dart';
 /// 提供 TWSE 與 TPEX API 回應中常見的日期與數字格式解析。
 /// 統一由 [TwseClient] 和 [TpexClient] 使用，避免重複邏輯。
 abstract final class TwParseUtils {
+  static final _fiveDigits = RegExp(r'^\d{5}$');
+
   /// [parseFormattedDouble] 的整數版——千分位、哨兵(`--`/`X`/`---`)、
   /// 前後空白一併處理。
   ///
@@ -113,7 +115,7 @@ abstract final class TwParseUtils {
   /// 必須剛好 5 位數字、民國年大於 0、月份 1～12，否則回傳 null。
   static ({int year, int month})? parseCompactRocYearMonth(String? value) {
     if (value == null || value.length != 5) return null;
-    if (!RegExp(r'^\d{5}$').hasMatch(value)) return null;
+    if (!_fiveDigits.hasMatch(value)) return null;
 
     final rocYear = int.parse(value.substring(0, 3));
     final month = int.parse(value.substring(3, 5));
