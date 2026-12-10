@@ -39,6 +39,7 @@ void main() {
 - **`MockAppDatabase` 的 transaction**：要在 mock 上 stub 的 transaction 呼叫，生產碼必須寫明型別參數（例如 `transaction<void>(...)`）——mocktail 用 `==` 比對 type arguments，沒寫時推論出的型別對不上 `<void>` stub。stub 寫 `when(() => mockDb.transaction<void>(any())).thenAnswer((inv) async { await (inv.positionalArguments[0] as Future<void> Function())(); });`。有回傳值的照型別 stub，例如 `transaction<int>`（見 `warning_repository_test.dart`）。
 - **`thenThrow` 是同步拋出**：被測程式先啟動多個 Future 再一起等（`awaitPairSettled` 等）時，同步拋出會在掛上 handler 之前就被外層 catch 接走，測不到配對邏輯、還可能剛好綠。模擬 client 失敗用 `thenAnswer((_) async => throw e)`（真的 client 是 async，錯誤走 Future）。
 - **Drift 日期欄**存成 ISO 文字（`build.yaml` 的 `store_date_time_values_as_text`）：本地 DateTime 附裝置 offset（台北機器上是 `+08:00`，CI runner 上是 `+00:00`），讀回是本地時間；`DateTime.utc` 存成 `Z`，讀回仍是 UTC。`DateContext.normalize` 是**裝置本地午夜**，不是 UTC。用真 in-memory DB 比對日期時兩邊都先 normalize，不要寫死 offset 字串。
+- **跨連線等鎖（busy_timeout）**：握鎖的連線開在另一個 isolate（同一個 isolate 會卡住 event loop）。Linux 的 flutter_tester 開著 VM profiler，SIGPROF 打斷 SQLite busy handler 的 usleep，busy_timeout 5 秒實際約 80ms 就放棄（`dart --profiler` 可重現），這類測試在 Linux 跳過（見 `insider_holding_monthly_migration_test` 的 `_skipLockWaitOnLinux`）。
 
 ## 時間（DeviceTime 與撥時間）
 

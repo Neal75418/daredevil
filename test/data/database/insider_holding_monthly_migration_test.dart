@@ -37,6 +37,16 @@ _LegacyRow _row(
   sharesIssued: sharesIssued,
 );
 
+/// Linux 上的 flutter_tester 開著 Dart VM 的 profiler，SIGPROF 約每 1ms 打斷
+/// SQLite busy handler 的 usleep；busy handler 照預定的睡眠時間累計，所以
+/// busy_timeout 5 秒實際約 80ms 就放棄（`dart --profiler` 量到一樣的結果，
+/// 不開 profiler 時正常等）。正式環境的 GUI 與 CLI 都在 macOS，那裡的
+/// profiler 不用訊號，等鎖的測試只在 macOS 跑。
+final _skipLockWaitOnLinux = Platform.isLinux
+    ? 'Linux 的 flutter_tester 裡 busy_timeout 實際只等約 80ms（VM profiler '
+          '的 SIGPROF 打斷 SQLite busy handler 的 usleep）'
+    : null;
+
 /// 握鎖 isolate：拿到寫鎖、回 ack、握 300ms 後 commit、回 committed
 void _holdWriteLock((SendPort, String) args) {
   final (reply, path) = args;
@@ -517,5 +527,5 @@ void main() {
     } finally {
       await db.close();
     }
-  });
+  }, skip: _skipLockWaitOnLinux);
 }
