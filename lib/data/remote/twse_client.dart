@@ -2161,6 +2161,8 @@ class TwseClient {
           (r) => TwseInsiderHolding(
             date: r.date,
             code: r.code,
+            dataYear: r.dataYear,
+            dataMonth: r.dataMonth,
             insiderRatio: r.insiderRatio,
             pledgeRatio: r.pledgeRatio,
             sharesIssued: r.sharesIssued,

@@ -226,6 +226,34 @@ void main() {
       });
     });
 
+    group('parseCompactRocYearMonth（董監持股的資料年月 yyyMM）', () {
+      test('民國 yyyMM 轉成西元年月', () {
+        expect(TwParseUtils.parseCompactRocYearMonth('11510'), (
+          year: 2026,
+          month: 10,
+        ));
+        expect(TwParseUtils.parseCompactRocYearMonth('11501'), (
+          year: 2026,
+          month: 1,
+        ));
+      });
+
+      for (final bad in const [
+        null,
+        '',
+        '1151',
+        '115100',
+        '11513',
+        '11500',
+        'abcde',
+        '00010',
+      ]) {
+        test('解析不到回 null：$bad', () {
+          expect(TwParseUtils.parseCompactRocYearMonth(bad), isNull);
+        });
+      }
+    });
+
     group('parseRocDateWithUnits（TWT49U「114年03月18日」）', () {
       test('解析帶年月日單位的民國日期', () {
         expect(

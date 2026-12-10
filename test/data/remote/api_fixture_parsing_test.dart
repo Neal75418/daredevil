@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:daredevil/core/constants/api_endpoints.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
@@ -364,6 +365,8 @@ void main() {
       expect(h.insiderRatio, closeTo(8.3527, 0.001));
       expect(h.pledgeRatio, closeTo(0.6525, 0.001));
       expect(h.sharesIssued, 7523181742);
+      expect(h.dataYear, 2026);
+      expect(h.dataMonth, 5);
     });
 
     test('TPEx：同一套業務規則產出一致口徑', () async {
@@ -384,6 +387,62 @@ void main() {
       expect(h.insiderRatio, closeTo(7.3377, 0.001));
       expect(h.pledgeRatio, 0.0);
       expect(h.sharesIssued, 686595508);
+      expect(h.dataYear, 2026);
+      expect(h.dataMonth, 5);
+    });
+
+    /// fixture 每列拿掉「資料年月」——模擬官方改欄位名稱
+    List<dynamic> withoutDataMonth(String fixture) =>
+        (jsonDecode(_fixture(fixture)) as List)
+            .map((row) => Map<String, dynamic>.from(row as Map)..remove('資料年月'))
+            .toList();
+
+    test('TWSE：資料年月整個解析不到 → 丟 ParseException（不是網路錯誤）', () async {
+      when(
+        () => mockDio.get<dynamic>(
+          ApiEndpoints.twseStockInfo,
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => _response(jsonDecode(_fixture('twse_stock_info.json'))),
+      );
+      when(
+        () => mockDio.get<dynamic>(
+          ApiEndpoints.twseInsiderHolding,
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => _response(withoutDataMonth('twse_insider_holding.json')),
+      );
+
+      await expectLater(
+        TwseClient(dio: mockDio).getInsiderHoldings(),
+        throwsA(isA<ParseException>()),
+      );
+    });
+
+    test('TPEx：資料年月整個解析不到 → 丟 ParseException（不是網路錯誤）', () async {
+      when(
+        () => mockDio.get<dynamic>(
+          ApiEndpoints.tpexStockInfo,
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => _response(jsonDecode(_fixture('tpex_stock_info.json'))),
+      );
+      when(
+        () => mockDio.get<dynamic>(
+          ApiEndpoints.tpexInsiderHolding,
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => _response(withoutDataMonth('tpex_insider_holding.json')),
+      );
+
+      await expectLater(
+        TpexClient(dio: mockDio).getInsiderHoldings(),
+        throwsA(isA<ParseException>()),
+      );
     });
   });
 

@@ -1,3 +1,5 @@
+import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
 import 'package:daredevil/data/models/tpex/insider_aggregation.dart';
 
@@ -5,6 +7,8 @@ import 'package:daredevil/data/models/tpex/insider_aggregation.dart';
 typedef InsiderHoldingRatios = ({
   DateTime date,
   String code,
+  int dataYear,
+  int dataMonth,
   double insiderRatio,
   double pledgeRatio,
   double sharesIssued,
@@ -48,11 +52,19 @@ abstract final class InsiderHoldingAggregator {
   ///   「法人代表人」（法人持股已在法人本人記錄中，重複計算會灌水）、
   ///   總經理/副總/財務會計主管等非董監職稱
   /// - 以姓名去重（同一人可能有多個職稱但持股相同）
+  /// - 會被計入的列要解析得到「出表日期」與「資料年月」，且資料年月早於出表
+  ///   日期所在月份；一家公司只要有一列不符、或各列資料年月不一致，**整家跳過**
+  ///   ——只跳過那幾列會讓合計股數變少，這個月假減持、下個月假增持
+  ///
+  /// 有會被計入的列、但每一家都被跳過（例如官方改了欄位名稱）時丟
+  /// [ParseException]：回空結果會讓呼叫端以為這個市場沒有資料。
   static Map<String, InsiderAggregation> aggregateRecords(
     List<dynamic> data, {
     required bool Function(String code) codeFilter,
   }) {
     final companyData = <String, InsiderAggregation>{};
+    final skippedCodes = <String>{};
+    var countedRows = 0;
 
     for (final item in data) {
       if (item is! Map<String, dynamic>) continue;
@@ -69,18 +81,52 @@ abstract final class InsiderHoldingAggregator {
           position.endsWith('本人');
       if (!isDirectorOrSupervisor) continue;
 
-      final dateStr = item['出表日期']?.toString();
-      final date = TwParseUtils.parseCompactRocDate(dateStr);
-      if (date == null) continue;
+      countedRows++;
+      if (skippedCodes.contains(code)) continue;
+
+      final date = TwParseUtils.parseCompactRocDate(item['出表日期']?.toString());
+      final dataMonth = TwParseUtils.parseCompactRocYearMonth(
+        item['資料年月']?.toString(),
+      );
+      final existing = companyData[code];
+      final isValid =
+          date != null &&
+          dataMonth != null &&
+          dataMonth.year * 12 + dataMonth.month < date.year * 12 + date.month &&
+          (existing == null ||
+              (existing.dataYear == dataMonth.year &&
+                  existing.dataMonth == dataMonth.month));
+      if (!isValid) {
+        skippedCodes.add(code);
+        companyData.remove(code);
+        continue;
+      }
 
       final shares = TwParseUtils.parseFormattedDouble(item['目前持股']) ?? 0;
       final pledged = TwParseUtils.parseFormattedDouble(item['設質股數']) ?? 0;
 
       companyData.putIfAbsent(
         code,
-        () => InsiderAggregation(code: code, name: companyName, date: date),
+        () => InsiderAggregation(
+          code: code,
+          name: companyName,
+          date: date,
+          dataYear: dataMonth.year,
+          dataMonth: dataMonth.month,
+        ),
       );
       companyData[code]!.addHoldingIfNew(personName, shares, pledged);
+    }
+
+    if (countedRows > 0 && companyData.isEmpty) {
+      throw ParseException('董監持股：$countedRows 列董監資料的出表日期或資料年月全部解析不到');
+    }
+    if (skippedCodes.isNotEmpty) {
+      AppLogger.warning(
+        'InsiderHoldingAggregator',
+        '董監持股：${skippedCodes.length} 家公司的出表日期或資料年月解析不到、'
+            '不早於出表月份或各列不一致，整家跳過',
+      );
     }
 
     return companyData;
@@ -104,6 +150,8 @@ abstract final class InsiderHoldingAggregator {
       results.add((
         date: agg.date,
         code: agg.code,
+        dataYear: agg.dataYear,
+        dataMonth: agg.dataMonth,
         insiderRatio: insiderRatio,
         pledgeRatio: pledgeRatio,
         sharesIssued: issuedShares,

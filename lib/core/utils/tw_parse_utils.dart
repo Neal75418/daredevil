@@ -108,6 +108,20 @@ abstract final class TwParseUtils {
     return date;
   }
 
+  /// 解析緊湊格式民國年月（例如 "11510" → 2026 年 10 月；董監持股的「資料年月」）
+  ///
+  /// 必須剛好 5 位數字、民國年大於 0、月份 1～12，否則回傳 null。
+  static ({int year, int month})? parseCompactRocYearMonth(String? value) {
+    if (value == null || value.length != 5) return null;
+    if (!RegExp(r'^\d{5}$').hasMatch(value)) return null;
+
+    final rocYear = int.parse(value.substring(0, 3));
+    final month = int.parse(value.substring(3, 5));
+    if (rocYear <= 0 || month < 1 || month > 12) return null;
+
+    return (year: rocYear + ApiConfig.rocYearOffset, month: month);
+  }
+
   /// 解析緊湊格式民國日期（例如 "1150120" → 民國 115 年 01 月 20 日）
   ///
   /// 包含完整日期驗證。無效日期時回傳 null。

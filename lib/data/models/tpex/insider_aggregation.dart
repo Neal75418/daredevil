@@ -4,11 +4,21 @@ class InsiderAggregation {
     required this.code,
     required this.name,
     required this.date,
+    required this.dataYear,
+    required this.dataMonth,
   });
 
   final String code;
   final String name;
+
+  /// 出表日期
   final DateTime date;
+
+  /// 資料年（西元）
+  final int dataYear;
+
+  /// 資料月（1～12）
+  final int dataMonth;
   double totalShares = 0;
   double totalPledged = 0;
 
