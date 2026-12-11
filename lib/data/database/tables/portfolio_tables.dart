@@ -41,8 +41,12 @@ class PortfolioPosition extends Table {
 
 /// 交易紀錄 Table
 ///
-/// 記錄每筆買賣與配息。
-/// 類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK
+/// 記錄每筆買賣、配息與股數調整。
+/// 類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK, ADJUST
+/// - DIVIDEND_CASH：`quantity` 是股利金額（元）
+/// - DIVIDEND_STOCK：`quantity` 是配發的股數
+/// - ADJUST（分割、面額變更、減資）：`quantity` 是調整後的股數（整個持股），
+///   `price` 是退還股款總額（元）
 @DataClassName('PortfolioTransactionEntry')
 @TableIndex(name: 'idx_portfolio_tx_symbol', columns: {#symbol})
 @TableIndex(name: 'idx_portfolio_tx_date', columns: {#date})
@@ -54,7 +58,7 @@ class PortfolioTransaction extends Table {
   TextColumn get symbol =>
       text().references(StockMaster, #symbol, onDelete: KeyAction.cascade)();
 
-  /// 交易類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK
+  /// 交易類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK, ADJUST
   TextColumn get txType => text()();
 
   /// 交易日期
@@ -63,7 +67,7 @@ class PortfolioTransaction extends Table {
   /// 數量（股）
   RealColumn get quantity => real()();
 
-  /// 單價（元/股）
+  /// 單價（元/股）；ADJUST 存退還股款總額（元），見類別說明
   RealColumn get price => real()();
 
   /// 手續費（元）

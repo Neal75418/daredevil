@@ -1780,7 +1780,7 @@ class PortfolioTransactionEntry extends i0.DataClass
   /// 股票代碼
   final String symbol;
 
-  /// 交易類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK
+  /// 交易類型：BUY, SELL, DIVIDEND_CASH, DIVIDEND_STOCK, ADJUST
   final String txType;
 
   /// 交易日期
@@ -1789,7 +1789,7 @@ class PortfolioTransactionEntry extends i0.DataClass
   /// 數量（股）
   final double quantity;
 
-  /// 單價（元/股）
+  /// 單價（元/股）；ADJUST 存退還股款總額（元），見類別說明
   final double price;
 
   /// 手續費（元）
