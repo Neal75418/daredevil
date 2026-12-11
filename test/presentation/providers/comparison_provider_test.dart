@@ -395,9 +395,21 @@ void main() {
           stocks: {
             '2330': stock('2330', 'TWSE'),
             '2331': stock('2331', 'TPEx'),
+            '2332': stock('2332', 'TPEx'),
           },
           latestPrices: <String, DailyPriceEntry>{},
-          analyses: <String, DailyAnalysisEntry>{},
+          // 有分析才產生摘要
+          analyses: {
+            '2332': DailyAnalysisEntry(
+              symbol: '2332',
+              date: t,
+              trendState: 'UP',
+              reversalState: 'NONE',
+              scoreShort: 0,
+              scoreLong: 0,
+              computedAt: t,
+            ),
+          },
           reasons: <String, List<DailyReasonEntry>>{},
           priceHistories: {
             '2330': [
@@ -410,6 +422,12 @@ void main() {
               price('2330', t),
             ],
             '2331': [price('2331', daysBefore(4)), price('2331', t)],
+            '2332': [
+              price('2332', daysBefore(4)),
+              price('2332', daysBefore(3)),
+              price('2332', daysBefore(2)),
+              price('2332', daysBefore(1)),
+            ],
           },
         ),
       );
@@ -426,6 +444,11 @@ void main() {
         (_) async => {
           '2330': [inst('2330', daysBefore(4)), inst('2330', daysBefore(1))],
           '2331': [inst('2331', daysBefore(4))],
+          '2332': [
+            inst('2332', daysBefore(4)),
+            inst('2332', daysBefore(2)),
+            inst('2332', daysBefore(1)),
+          ],
         },
       );
       when(
@@ -442,7 +465,13 @@ void main() {
             daysBefore(2),
             daysBefore(1),
           },
-          'TPEx': {daysBefore(4), t},
+          'TPEx': {
+            daysBefore(4),
+            daysBefore(3),
+            daysBefore(2),
+            daysBefore(1),
+            t,
+          },
         },
       );
       when(
@@ -458,6 +487,7 @@ void main() {
       await container.read(comparisonProvider.notifier).addStocks([
         '2330',
         '2331',
+        '2332',
       ]);
 
       final state = container.read(comparisonProvider);
@@ -474,6 +504,9 @@ void main() {
         daysBefore(4),
         t,
       ]);
+      // 摘要也用補過的清單：T−3 補 0 後連買只剩 2 天，沒有「連續買超」那條，
+      // 只剩最新一天的法人動向（原始列 T−4、T−2、T−1 會數成連 3 天）
+      expect(state.summariesMap['2332']!.supportingData, hasLength(1));
       verify(
         () => mockDb.getInstitutionalMarketDates(
           startDate: daysBefore(10),

@@ -40,9 +40,10 @@ void main() {
   });
 
   /// S001～S005 同產業、每天收盤 100；T 那列明給漲跌（今日報酬直接用它）。
-  /// S002 每天都有法人列（三方 0），讓上市每天都有法人資料。
+  /// S002 每天都有法人列（外資、投信 0），讓那個市場每天都有法人資料。
   /// S001 的法人列在 T−3、T−2、T，外資各 +1000。
   Future<void> seed({
+    String market = 'TWSE',
     Set<DateTime> nullCloseForS001 = const {},
     Set<DateTime> s002Skips = const {},
   }) async {
@@ -51,7 +52,7 @@ void main() {
         StockMasterCompanion.insert(
           symbol: s,
           name: s,
-          market: 'TWSE',
+          market: market,
           industry: const Value('半導體'),
         ),
     ]);
@@ -119,6 +120,13 @@ void main() {
 
     // S001 的 T−1 不補，3 日是 T、T−2、T−3
     expect(await semiconductorNet(), 3000);
+  });
+
+  test('上櫃股照上櫃的日期補', () async {
+    await seed(market: 'TPEx');
+
+    // 全是上櫃股：S002 讓上櫃每天都有法人資料，S001 的 T−1 補 0
+    expect(await semiconductorNet(), 2000);
   });
 
   test('收盤價空值的日子不補', () async {

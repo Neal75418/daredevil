@@ -1439,6 +1439,26 @@ void main() {
       expect(instDates(), [daysBefore(2), daysBefore(1)]);
     });
 
+    test('上櫃股只有上櫃到了：補今天', () async {
+      setupLoadDataMocks(
+        stock: createStock(market: 'TPEx'),
+        priceHistory: [price(daysBefore(1)), price(t)],
+        recentPrices: [price(t), price(daysBefore(1))],
+        instHistory: [createInstitutional(date: daysBefore(1))],
+        marketDates: {
+          'TWSE': {daysBefore(1)},
+          'TPEx': {daysBefore(1), t},
+        },
+      );
+
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      expect(instDates(), [daysBefore(1), t]);
+      expect(state.dataDate, t);
+      expect(state.hasDataMismatch, isFalse);
+    });
+
     test('今天沒成交：退回最後有成交的日子；收盤價空值的日子不補', () async {
       setupLoadDataMocks(
         stock: createStock(market: 'TWSE'),

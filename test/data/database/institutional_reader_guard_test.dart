@@ -7,8 +7,10 @@
 //
 // 掃 lib/ 與 tool/ 的 .dart（排除產生的 .drift.dart、.g.dart），三類樣式：
 // - 方法呼叫：回傳原始列的 DAO 方法名稱接 `(`，名稱由登記表推導；
-// - Drift：select／selectOnly／alias／join／managers 接 dailyInstitutional；
-// - raw SQL：FROM／JOIN 接 daily_institutional（DELETE FROM 是寫入，不算）。
+// - Drift：select（可帶型別參數）／selectOnly／alias／join／managers 接
+//   dailyInstitutional，或 dailyInstitutional 接 .select／.selectOnly／.all／.count；
+// - raw SQL：FROM／JOIN 接 daily_institutional，可帶 schema 前綴（DELETE FROM 是
+//   寫入，不算）。
 // 命中點歸到「最外層宣告」：class／mixin／extension／enum 的成員，或頂層宣告；
 // 局部函式算在包住它的宣告裡。判定在去掉註解與字串內容後，用大括號深度做。
 //
@@ -17,6 +19,9 @@
 //   補 0）；這類動態表名抓不到。
 // - 不接 `(` 的方法參照（把 dao.getInstitutionalHistory 當函式傳出去）。
 // - 逗號隱式 join（FROM a, daily_institutional）。
+// - 相鄰字串在 FROM 與表名之間斷開（'... FROM ' 'daily_institutional'）。
+// - 表先放進變數再 select(t)。
+// - 登記以宣告為單位：已登記的宣告裡再多一次沒補 0 的讀取，不會紅。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -110,7 +115,9 @@ RegExp _methodCallPattern(Map<String, Map<String, _Kind>> registry) => RegExp(
 final _methodCall = _methodCallPattern(_registry);
 
 final _drift = [
-  RegExp(r'(?:select|selectOnly|alias)\(\s*(?:\w+\.)*dailyInstitutional\b'),
+  RegExp(
+    r'(?:select|selectOnly|alias)\s*(?:<[^>]*>)?\(\s*(?:\w+\.)*dailyInstitutional\b',
+  ),
   RegExp(r'dailyInstitutional\s*\.\s*(?:select|selectOnly|all|count)\('),
   RegExp(
     r'(?:innerJoin|leftOuterJoin|crossJoin)\(\s*(?:\w+\.)*dailyInstitutional\b',
@@ -119,7 +126,7 @@ final _drift = [
 ];
 
 final _rawSql = RegExp(
-  r'(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+(?:["`\[]?daily_institutional\b|\$\{\s*dailyInstitutional\b)',
+  r'(?<!\bDELETE\s+)\b(?:FROM|JOIN)\s+(?:(?:\w+\.)?["`\[]?daily_institutional\b|\$\{\s*(?:\w+\.)*dailyInstitutional\b)',
   caseSensitive: false,
 );
 
@@ -318,15 +325,15 @@ int _skipAnnotations(String s, int i, int end) {
 }
 
 /// 宣告前面的修飾字：後面接 record 型別時看起來像「識別字(」，不是名稱。
+/// 只列可能出現在有命中點的宣告上的（`abstract` 欄位沒有初始值、`var` 後面
+/// 不能接型別）。
 const _modifiers = {
-  'abstract',
   'const',
   'covariant',
   'external',
   'final',
   'late',
   'static',
-  'var',
 };
 
 /// 宣告名：依文字裡最先出現的那一個決定——括號深度 0 的 `get 識別字`、
@@ -396,14 +403,21 @@ String _nameOf(String s, int start, int end) {
   return '(無名)';
 }
 
-/// [k] 起（跳過空白）像下一個成員的開頭：識別字、`@`、`(`（record 回傳型別）。
-/// 到了範圍結尾回傳 false：宣告照樣在範圍結尾結束。
+/// [k] 起（跳過空白）像下一個成員的開頭：識別字（`as`／`is` 是運算式的延續，
+/// 不算）、`@`、`(`（record 回傳型別）。到了範圍結尾回傳 false：宣告照樣在範圍
+/// 結尾結束。
 bool _startsMember(String s, int k, int to) {
   while (k < to && s[k].trim().isEmpty) {
     k++;
   }
-  return k < to &&
-      (_isIdentChar(s.codeUnitAt(k)) || s[k] == '@' || s[k] == '(');
+  if (k >= to) return false;
+  if (s[k] == '@' || s[k] == '(') return true;
+  var e = k;
+  while (e < to && _isIdentChar(s.codeUnitAt(e))) {
+    e++;
+  }
+  final word = s.substring(k, e);
+  return word.isNotEmpty && word != 'as' && word != 'is';
 }
 
 /// 最外層宣告：class／mixin／extension／enum 往內一層找成員，其餘是頂層宣告。
@@ -456,9 +470,10 @@ List<_Decl> _declarations(String s) {
         } else if (c == '=' && paren == 0 && brace == 0 && !initializerList) {
           final next = j + 1 < to ? s[j + 1] : '';
           final prev = j > 0 ? s[j - 1] : '';
+          // `==`、`!=`、`<=`、`>=`、運算子宣告 `[]=` 都不是指派
           if (next == '=') {
             j++;
-          } else if (next == '>' || !'=!<>'.contains(prev)) {
+          } else if (next == '>' || !'=!<>]'.contains(prev)) {
             assigned = true;
           }
         }
@@ -556,6 +571,7 @@ void main() {
       '_db.select(_db.dailyInstitutional)',
       'selectOnly(dailyInstitutional)',
       "alias(dailyInstitutional, 'di')",
+      r'select<$DailyInstitutionalTable, DailyInstitutionalEntry>(dailyInstitutional)',
       'dailyInstitutional.select()',
       'dailyInstitutional.all()',
       'dailyInstitutional.count(where: (t) => t.date.equals(d))',
@@ -571,7 +587,9 @@ void main() {
       "customSelect('SELECT 1 FROM `daily_institutional`')",
       "customSelect('SELECT 1 FROM [daily_institutional]')",
       r"customSelect('SELECT 1 FROM ${dailyInstitutional.actualTableName}')",
+      r"customSelect('SELECT 1 FROM ${this.dailyInstitutional.actualTableName}')",
       "customSelect('select 1 from daily_institutional')",
+      "customSelect('SELECT 1 FROM main.daily_institutional')",
       "customSelect('''\n  SELECT 1\n  FROM\n    daily_institutional\n''')",
     ];
     for (final code in hits) {
@@ -584,6 +602,8 @@ void main() {
       "customSelect('SELECT 1 FROM daily_institutional_x')",
       "customSelect('SELECT 1 FROM stock_master WHERE note = 1')",
       'insertInstitutionalData(rows)',
+      "log('getInstitutionalHistory(symbol)')",
+      "log('select(dailyInstitutional)')",
     ];
     for (final code in misses) {
       expect(_hits(_views(code)), isEmpty, reason: '誤判: $code');
@@ -817,6 +837,90 @@ class Foo {
       );
     });
 
+    test('初始化列的 {…} 後面接 as／is', () {
+      expect(
+        declsOfHits('''
+class G {
+  G(this.db) : _m = <String, int>{} as Map<String, int> {
+    db.getInstitutionalHistory('x');
+  }
+
+  G.b(this.db)
+    : _s = {1} is Set<int>,
+      _f = db.getAllInstitutionalInRange(startDate: d);
+}
+'''),
+        ['G', 'b'],
+      );
+    });
+
+    test('extension 與 enum 的成員', () {
+      expect(
+        declsOfHits('''
+extension X on AppDatabase {
+  Future<void> a() async => getInstitutionalHistory('x');
+}
+
+enum E {
+  one;
+
+  Future<void> b(AppDatabase db) async =>
+      db.getAllInstitutionalInRange(startDate: d);
+}
+'''),
+        ['a', 'b'],
+      );
+    });
+
+    test('區塊本體的運算子宣告', () {
+      expect(
+        declsOfHits('''
+class P {
+  @override
+  bool operator ==(Object other) {
+    return other is P;
+  }
+
+  void a() {
+    db.getInstitutionalHistory('a');
+  }
+
+  bool operator >=(P other) {
+    return true;
+  }
+
+  void b() {
+    db.getInstitutionalHistory('b');
+  }
+
+  void operator []=(int i, int v) {
+    _v[i] = v;
+  }
+
+  void c() {
+    db.getInstitutionalHistory('c');
+  }
+
+  void after() => db.getInstitutionalHistory('x');
+}
+'''),
+        ['a', 'b', 'c', 'after'],
+      );
+    });
+
+    test('插值裡的 closure 與引號', () {
+      expect(
+        declsOfHits(r'''
+class S {
+  String f(List<int> xs) => '${xs.map((x) { return x; }).join("'")}';
+
+  void after() => db.getInstitutionalHistory('x');
+}
+'''),
+        ['after'],
+      );
+    });
+
     test('檔案最後是帶具名參數註解標記的 mixin', () {
       expect(
         declsOfHits('''
@@ -843,9 +947,17 @@ class C {
   late final ({int n}) rec = (n: db.getInstitutionalHistory('y').length);
 
   static ({int n}) get snap => (n: db.getInstitutionalHistory('z').length);
+
+  static const (String, int) q = ('SELECT 1 FROM daily_institutional', 0);
+
+  late (int, int) lt = (db.getInstitutionalHistory('l').length, 0);
+
+  covariant (int, int) cov = (db.getInstitutionalHistory('c').length, 0);
+
+  external (int, int) getInstitutionalHistory(String symbol);
 }
 '''),
-        ['a', 'b', 'rec', 'snap'],
+        ['a', 'b', 'rec', 'snap', 'q', 'lt', 'cov', 'getInstitutionalHistory'],
       );
     });
 

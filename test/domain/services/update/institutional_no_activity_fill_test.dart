@@ -184,8 +184,8 @@ void main() {
     });
   });
 
-  group('改用共用補零函式', () {
-    test('新版與舊判準在本地午夜資料上逐列相同', () {
+  group('與精確日期比對的對照實作相同', () {
+    test('本地午夜資料上逐列相同', () {
       final rng = Random(7);
       final days = [for (var i = 0; i < 60; i++) DateTime(2026, 3, 2 + i)];
       // 5% 的日子整個市場沒有法人列（同步窗外）
@@ -218,19 +218,22 @@ void main() {
         prices[symbol] = priceRows;
       }
 
-      final legacy = _legacyFill(inst, prices);
-      final legacyFilled =
-          legacy.values.fold<int>(0, (n, l) => n + l.length) -
+      final reference = _exactDateFill(inst, prices);
+      final fillCount =
+          reference.values.fold<int>(0, (n, l) => n + l.length) -
           inst.values.fold<int>(0, (n, l) => n + l.length);
-      expect(legacyFilled, greaterThan(0), reason: '資料要有缺口，否則比對空過');
+      expect(fillCount, greaterThan(0), reason: '資料要有缺口，否則比對空過');
 
-      expect(BatchDataBuilder.fillNoActivityDays(inst, prices), equals(legacy));
+      expect(
+        BatchDataBuilder.fillNoActivityDays(inst, prices),
+        equals(reference),
+      );
     });
   });
 }
 
-/// 改用共用函式之前的判準：只看有沒有價格列、兩市場合併、精確日期比對。
-Map<String, List<DailyInstitutionalEntry>> _legacyFill(
+/// 對照實作：只看有沒有價格列、兩市場合併、日期精確比對。
+Map<String, List<DailyInstitutionalEntry>> _exactDateFill(
   Map<String, List<DailyInstitutionalEntry>> institutionalMap,
   Map<String, List<DailyPriceEntry>> pricesMap,
 ) {

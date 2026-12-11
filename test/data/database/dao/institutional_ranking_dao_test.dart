@@ -8,7 +8,8 @@ import 'package:daredevil/data/database/app_database.dart';
 /// 口徑(與使用者定稿):
 /// - 排序鍵=**金額**(淨股數 × 當日收盤),張數並列顯示——跨價位可比
 ///   (實測 8/4:欣興 5,933 張 54.8 億 vs 川湖 233 張 22.2 億,張數會誤導)
-/// - **連買/連賣天數**:以「資料存在的交易日」連續同號計,含最新日
+/// - **連買/連賣天數**:以交易日連續同號計,含最新日;有成交、所屬市場當天有
+///   法人資料卻沒列的日子算 0(會中斷)
 /// - **雙買/雙賣**:外資與投信同日同向(買賣超榜的最強共識訊號)
 /// - 自營刻意不做榜(避險盤污染+持續性差,2026-08-05 設計討論)
 void main() {
@@ -167,7 +168,7 @@ void main() {
     final symbols = r.foreignBuy.map((e) => e.symbol).toSet();
     expect(symbols, {'3231', '6538'}, reason: '用 d2 完整日的資料,不是 d3 半套');
     // 2026-08-05 複審 High #4:streak 歷史查詢原本沒有 date <= 基準日
-    // 上界——上櫃股已進 DB 的 d3 列排在 DESC 首位,streak 從 d3 起算
+    // 上界——上櫃股已進 DB 的 d3 列成了最新一列,streak 從 d3 起算
     // 而榜單量是 d2 的(live 實測:榜上 8 檔上櫃股 5 檔錯)。6538 在
     // bug 下 streak=2(d3+d2),正確=1(僅 d2;d1 無資料)。
     final f6538 = r.foreignBuy.firstWhere((e) => e.symbol == '6538');
@@ -265,6 +266,28 @@ void main() {
       await seedDay('6538', d2, foreignNet: 300e3, close: 150);
 
       expect(await streak2330(), 2);
+    });
+
+    test('上櫃股照上櫃的日期補', () async {
+      await seedStocks();
+      await db.upsertStocks([
+        StockMasterCompanion.insert(symbol: '6538', name: '倉和', market: 'TPEx'),
+        StockMasterCompanion.insert(
+          symbol: '6999',
+          name: '上櫃股',
+          market: 'TPEx',
+        ),
+      ]);
+      // 基準日 d3（上市已到）；d2 只有上櫃有法人列
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+      await seedDay('6538', d1, foreignNet: 300e3, close: 150);
+      await seedPriceOnly('6538', d2, close: 151);
+      await seedDay('6538', d3, foreignNet: 300e3, close: 152);
+      await seedDay('6999', d2, foreignNet: 100e3, close: 50);
+
+      final r = await db.getInstitutionalRanking();
+      final f6538 = r!.foreignBuy.firstWhere((e) => e.symbol == '6538');
+      expect(f6538.streakDays, 1);
     });
   });
 

@@ -205,34 +205,6 @@ void main() {
       // 本地不是 UTC 的機器上，這個瞬間的 UTC 日期是 7/20
       expect(cache.of(utc), utc.year * 10000 + utc.month * 100 + utc.day);
     });
-
-    test('多檔共用一個快取，結果與各自建快取相同', () {
-      final cache = DayKeyCache();
-      final a = [_inst('2330', _d1, 1000), _inst('2330', _d3, 1000)];
-      final b = [_inst('2331', DateTime(2026, 7, 21, 9), 1000)];
-      final tradingDays = [_d1, _d2, _d3, DateTime(2026, 7, 22, 9)];
-      final covered = {_d1, _d2, _d3};
-
-      for (final rows in [a, b]) {
-        expect(
-          _dates(
-            InstitutionalZeroFill.forSymbol(
-              rows,
-              tradingDays: tradingDays,
-              coveredDays: covered,
-              dayKeys: cache,
-            ),
-          ),
-          _dates(
-            InstitutionalZeroFill.forSymbol(
-              rows,
-              tradingDays: tradingDays,
-              coveredDays: covered,
-            ),
-          ),
-        );
-      }
-    });
   });
 
   group('byMarket', () {

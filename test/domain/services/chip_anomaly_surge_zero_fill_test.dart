@@ -2,7 +2,8 @@
 // 有法人資料、這檔沒有列的日子補一列 0，再取最近 30 列當基準。
 //
 // SQL 版與 Dart 參考算法（surge_reference.dart，呼叫共用的補零函式）比對閘門
-// 前候選的倍率；其餘測試釘住參考算法比不到的部分（處置股、排序）。
+// 前候選的倍率；其餘測試直接寫出幾個情境的期望倍率（補出的 0 讓平均變低、
+// 淨額含自營），以及參考算法不處理的部分（處置股、排序）。
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 

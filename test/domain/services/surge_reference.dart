@@ -77,7 +77,9 @@ Map<String, double> surgeRatiosFromRows({
 /// 從資料庫讀資料後呼叫 [surgeRatiosFromRows]。
 ///
 /// 讀整個 `stock_master`（不分上下市狀態，與 SQL 版的 JOIN 相同）；法人與價格
-/// 讀 `[date − 60, date 隔天]`，窗外的列由 [surgeRatiosFromRows] 排除。
+/// 讀 `[date − 61, date + 2]`，比窗兩端各寬一天：drift 比的是時間點，UTC 資料
+/// 在負時差的時區裡，窗起點那天的列早於本地午夜，讀剛好的範圍會被排掉。窗外
+/// 的列由 [surgeRatiosFromRows] 排除。
 Future<Map<String, double>> surgeReferenceRatios(
   AppDatabase db,
   DateTime date,
@@ -87,15 +89,16 @@ Future<Map<String, double>> surgeReferenceRatios(
     date.month,
     date.day - ChipAnomalyParams.institutionalSurgeLookbackDays,
   );
-  final nextDay = DateTime(date.year, date.month, date.day + 1);
+  final readFrom = DateTime(from.year, from.month, from.day - 1);
+  final readTo = DateTime(date.year, date.month, date.day + 2);
   final stocks = await db.select(db.stockMaster).get();
   final institutional = await db.getAllInstitutionalInRange(
-    startDate: from,
-    endDate: nextDay,
+    startDate: readFrom,
+    endDate: readTo,
   );
   final prices = await db.getAllPricesInRange(
-    startDate: from,
-    endDate: nextDay,
+    startDate: readFrom,
+    endDate: readTo,
   );
   final marketDates = await db.getInstitutionalMarketDates(
     startDate: from,

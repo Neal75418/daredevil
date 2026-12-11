@@ -91,6 +91,22 @@ void main() {
     });
   });
 
+  test('日期照存的前 10 碼算，不先換成 UTC', () async {
+    await seedStocks();
+    // 直接寫台北機器存的文字：CI 跑在 UTC，用 DateTime 寫入的是 +00:00，
+    // 測不到「先換成 UTC 再取日期」（date()／strftime）的回歸
+    await db.customStatement(
+      'INSERT INTO daily_institutional (symbol, date, foreign_net) '
+      "VALUES ('2330', '2026-07-21T00:00:00.000 +08:00', 1000)",
+    );
+
+    final dates = await db.getInstitutionalMarketDates(startDate: d1);
+
+    expect(dates, {
+      'TWSE': {d2},
+    });
+  });
+
   test('沒給 endDate 就沒有上界', () async {
     await seedStocks();
     await seedInst('2330', d1);
