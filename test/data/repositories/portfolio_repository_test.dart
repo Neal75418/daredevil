@@ -670,6 +670,19 @@ void main() {
   // ==========================================
   group('deleteTransaction', () {
     test('deletes transaction and recalculates position', () async {
+      when(() => mockDb.getTransactionById(1)).thenAnswer(
+        (_) async => PortfolioTransactionEntry(
+          id: 1,
+          symbol: '2330',
+          txType: 'BUY',
+          date: DateTime(2025, 1, 10),
+          quantity: 100,
+          price: 400,
+          fee: 0,
+          tax: 0,
+          createdAt: DateTime(2025, 1, 10),
+        ),
+      );
       when(() => mockDb.deleteTransaction(1)).thenAnswer((_) async {});
       when(
         () => mockDb.getTransactionsForSymbol('2330'),
@@ -681,6 +694,23 @@ void main() {
       await repository.deleteTransaction(1, '2330');
 
       verify(() => mockDb.deleteTransaction(1)).called(1);
+    });
+
+    test('RangeError／IndexError 是程式內部錯誤：照舊包成 DatabaseException', () async {
+      for (final error in <Error>[
+        RangeError.range(5, 0, 1),
+        IndexError.withLength(5, 1),
+      ]) {
+        when(
+          () => mockDb.getTransactionById(1),
+        ).thenAnswer((_) async => throw error);
+
+        await expectLater(
+          () => repository.deleteTransaction(1, '2330'),
+          throwsA(isA<DatabaseException>()),
+          reason: '$error',
+        );
+      }
     });
   });
 
@@ -736,6 +766,19 @@ void main() {
           // 用 deleteTransaction 觸發 _recalculatePosition 路徑（FIFO 守衛位置
           // 是共用 helper，updateTransaction 與 deleteTransaction 都會走到）。
           // 避開 update().write() chain 在 mocktail 內無法 stub 的限制。
+          when(() => mockDb.getTransactionById(99)).thenAnswer(
+            (_) async => PortfolioTransactionEntry(
+              id: 99,
+              symbol: '2330',
+              txType: 'BUY',
+              date: DateTime(2025, 1, 5),
+              quantity: 700,
+              price: 400,
+              fee: 0,
+              tax: 0,
+              createdAt: DateTime(2025, 1, 5),
+            ),
+          );
           when(() => mockDb.deleteTransaction(99)).thenAnswer((_) async {});
 
           expect(

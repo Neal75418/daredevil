@@ -73,6 +73,13 @@ mixin PortfolioDaoMixin on $AppDatabase {
         .get();
   }
 
+  /// 取得單一交易紀錄 by id（不存在回 null）
+  Future<PortfolioTransactionEntry?> getTransactionById(int id) {
+    return (select(
+      portfolioTransaction,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
+
   /// 刪除交易紀錄
   Future<void> deleteTransaction(int id) {
     return (delete(portfolioTransaction)..where((t) => t.id.equals(id))).go();

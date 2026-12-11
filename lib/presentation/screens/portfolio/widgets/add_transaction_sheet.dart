@@ -191,16 +191,18 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                       ),
                     ),
                     const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        setState(() {
-                          _selectedSymbol = null;
-                          _selectedStockName = null;
-                          _symbolController.clear();
-                        });
-                      },
-                    ),
+                    // 編輯時股票不能換：更新交易不寫股票，傳別的股票會被 repository 拒絕
+                    if (!widget.isEditing)
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () {
+                          setState(() {
+                            _selectedSymbol = null;
+                            _selectedStockName = null;
+                            _symbolController.clear();
+                          });
+                        },
+                      ),
                   ],
                 ),
               ),
@@ -230,7 +232,10 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                 ),
               ],
               selected: {_txType},
-              onSelectionChanged: (set) => setState(() => _txType = set.first),
+              // 編輯時類型不能換：更新交易不會寫入類型
+              onSelectionChanged: widget.isEditing
+                  ? null
+                  : (set) => setState(() => _txType = set.first),
             ),
             const SizedBox(height: DesignTokens.spacing16),
 

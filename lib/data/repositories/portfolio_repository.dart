@@ -144,14 +144,20 @@ class PortfolioRepository {
   }
 
   /// 刪除交易紀錄並重新計算
+  ///
+  /// 交易不存在、或 [symbol] 不是它的股票時拋 [ArgumentError]（見 [_readOriginal]）。
   Future<void> deleteTransaction(int txId, String symbol) async {
     await _wrapTransaction('delete', symbol, () async {
+      final original = await _readOriginal(txId, symbol);
       await _db.deleteTransaction(txId);
-      await _recalculatePosition(symbol);
+      await _recalculatePosition(original.symbol);
     });
   }
 
   /// 更新交易紀錄並重新計算 FIFO
+  ///
+  /// 只改日期、數量、價格、手續費、交易稅與備註；股票與類型不能改。交易不存在、
+  /// 或 [symbol] 不是它的股票時拋 [ArgumentError]（見 [_readOriginal]）。
   Future<void> updateTransaction({
     required int txId,
     required String symbol,
@@ -163,6 +169,7 @@ class PortfolioRepository {
     String? note,
   }) async {
     await _wrapTransaction('update', symbol, () async {
+      final original = await _readOriginal(txId, symbol);
       await (_db.update(
         _db.portfolioTransaction,
       )..where((t) => t.id.equals(txId))).write(
@@ -175,8 +182,31 @@ class PortfolioRepository {
           note: Value(note),
         ),
       );
-      await _recalculatePosition(symbol);
+      await _recalculatePosition(original.symbol);
     });
+  }
+
+  /// 讀出要改或刪的那筆交易，確認 [symbol] 就是它的股票。
+  ///
+  /// 交易不存在、或 [symbol] 不是它的股票時拋 [ArgumentError]：用別的股票重算
+  /// 會讓原股票留下沒重算過的交易（例如早於買進的賣出），之後那檔的新增都被
+  /// FIFO 擋下。呼叫端要在 transaction 內呼叫。
+  Future<PortfolioTransactionEntry> _readOriginal(
+    int txId,
+    String symbol,
+  ) async {
+    final original = await _db.getTransactionById(txId);
+    if (original == null) {
+      throw ArgumentError.value(txId, 'txId', '交易不存在');
+    }
+    if (original.symbol != symbol) {
+      throw ArgumentError.value(
+        symbol,
+        'symbol',
+        '跟交易 $txId 的股票 ${original.symbol} 不同',
+      );
+    }
+    return original;
   }
 
   /// 以 [DatabaseException] 包裝 Drift transaction 失敗。
@@ -185,6 +215,9 @@ class PortfolioRepository {
   /// ErrorDisplay 會落到 `error.unknown.tr()`，使用者看不到可辨識訊息。
   /// 本 helper 統一將寫入路徑失敗包成 `DatabaseException`，並保留
   /// [ValidationException] 的 rethrow 以維持原契約（賣出量超持有、quantity ≤ 0）。
+  /// [ArgumentError] 也原樣拋出：那是呼叫端傳錯參數（見 [_readOriginal]），
+  /// 不是資料庫失敗。[RangeError]（含 `IndexError`）雖然也是 [ArgumentError]，
+  /// 卻是程式內部的索引錯誤，照舊包成 [DatabaseException]。
   Future<void> _wrapTransaction(
     String op,
     String symbol,
@@ -195,6 +228,7 @@ class PortfolioRepository {
     } on ValidationException {
       rethrow;
     } catch (e) {
+      if (e is ArgumentError && e is! RangeError) rethrow;
       throw DatabaseException('Portfolio transaction failed ($op:$symbol)', e);
     }
   }
