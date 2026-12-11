@@ -1,8 +1,10 @@
 import 'package:drift/drift.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:daredevil/core/constants/chip_scoring_params.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 
@@ -26,6 +28,16 @@ enum ChipAnomalyType {
 
 /// 嚴重度
 enum ChipSeverity { high, medium }
+
+/// 法人集中買賣在流動性閘門之前的候選：[totalNet] 是今天外資＋投信＋自營
+/// 淨額（股），[ratio] 是它的絕對值除以基準平均絕對值。
+typedef InstitutionalSurgeCandidate = ({
+  String symbol,
+  String name,
+  String market,
+  double totalNet,
+  double ratio,
+});
 
 /// 單筆籌碼異動
 class ChipAnomaly {
@@ -399,61 +411,7 @@ class ChipAnomalyService {
   ///
   /// 使用倍率門檻替代 Z-score，避免 SQLite 中計算標準差的複雜度。
   Future<List<ChipAnomaly>> _detectInstitutionalSurge(DateTime date) async {
-    final dateLowerBound = date.subtract(
-      const Duration(days: ChipAnomalyParams.institutionalSurgeLookbackDays),
-    );
-    final disposalLookback = date.subtract(
-      const Duration(days: ChipAnomalyParams.disposalExclusionLookbackDays),
-    );
-
-    const query =
-        '''
-        WITH recent AS (
-          SELECT di.symbol, di.date,
-                 COALESCE(di.foreign_net, 0) + COALESCE(di.investment_trust_net, 0) + COALESCE(di.dealer_net, 0) AS total_net,
-                 s.name, s.market,
-                 ROW_NUMBER() OVER (PARTITION BY di.symbol ORDER BY di.date DESC) AS rn
-          FROM daily_institutional di
-          INNER JOIN stock_master s ON di.symbol = s.symbol
-          WHERE di.date <= ? AND di.date >= ?
-        ),
-        today AS (
-          -- 必須是「當日那筆」而非「最近那筆」：停牌股的 rn = 1 會是停牌前
-          -- 最後一個交易日，被當成今日訊號（實測 6806 森崴能源落後 32 天，
-          -- 卻排在全域第 3、佔據面板首位，而標題寫的是「今日偵測到」）
-          SELECT symbol, name, market, total_net
-          FROM recent WHERE rn = 1 AND ABS(total_net) > 0 AND date = ?
-        ),
-        avg30d AS (
-          SELECT symbol, AVG(ABS(total_net)) AS avg_abs_net
-          FROM recent WHERE rn BETWEEN 2 AND 31
-          GROUP BY symbol
-          HAVING COUNT(*) >= 10 AND AVG(ABS(total_net)) > 0
-        )
-        SELECT t.symbol, t.name, t.market, t.total_net,
-               a.avg_abs_net,
-               (ABS(t.total_net) / a.avg_abs_net) AS surge_ratio
-        FROM today t
-        INNER JOIN avg30d a ON t.symbol = a.symbol
-        WHERE ABS(t.total_net) > a.avg_abs_net * ${ChipAnomalyParams.institutionalSurgeMultiplier}
-          AND t.symbol NOT IN (
-            SELECT symbol FROM trading_warning
-            WHERE warning_type = 'DISPOSAL' AND date >= ?
-          )
-        ORDER BY surge_ratio DESC
-      ''';
-
-    final rows = await _db
-        .customSelect(
-          query,
-          variables: [
-            Variable.withDateTime(date), // recent: di.date <= ?
-            Variable.withDateTime(dateLowerBound), // recent: di.date >= ?
-            Variable.withDateTime(date), // today: date = ?
-            Variable.withDateTime(disposalLookback), // DISPOSAL 排除
-          ],
-        )
-        .get();
+    final candidates = await institutionalSurgeCandidates(date);
 
     // 流動性閘門——與 CandidateSelector 同一組常數與慣例（3,000 萬 / 20 日
     // 中位數，2026-07-11 實測校準）。純比值判準的分母對法人幾乎不參與的
@@ -477,23 +435,131 @@ class ChipAnomalyService {
           median >= RuleParams.liquidityMinMedianTurnoverNtd;
     }
 
-    return rows.where((row) => isTradeable(row.read<String>('symbol'))).map((
-      row,
-    ) {
-      final totalNet = row.read<double>('total_net');
-      final isBuy = totalNet > 0;
+    return candidates.where((c) => isTradeable(c.symbol)).map((c) {
+      final isBuy = c.totalNet > 0;
       // DB 以「股」為單位，除以 1000 轉換為「張」後格式化
-      final formatted = _formatSheets(totalNet.abs() / 1000);
+      final formatted = _formatSheets(c.totalNet.abs() / 1000);
       return ChipAnomaly(
         type: ChipAnomalyType.institutionalSurge,
         severity: ChipSeverity.high,
-        symbol: row.read<String>('symbol'),
-        stockName: row.read<String>('name'),
-        market: row.read<String>('market'),
+        symbol: c.symbol,
+        stockName: c.name,
+        market: c.market,
         keyValue: '${isBuy ? '+' : '-'}$formatted',
-        netDirection: totalNet,
+        netDirection: c.totalNet,
       );
     }).toList();
+  }
+
+  /// 法人集中買賣在流動性閘門之前的候選（已排除處置股），依倍率由大到小、
+  /// 同倍率依代號。
+  @visibleForTesting
+  Future<List<InstitutionalSurgeCandidate>> institutionalSurgeCandidates(
+    DateTime date,
+  ) async {
+    final disposalLookback = date.subtract(
+      const Duration(days: ChipAnomalyParams.disposalExclusionLookbackDays),
+    );
+
+    // 法人資料「沒有列＝三方都是 0」：有成交（收盤價不是 null）、所屬市場當天
+    // 有法人列、這檔沒有列的日子補一列 0，與 InstitutionalZeroFill 同一條規則。
+    // 在 SQL 裡補，不把整個窗搬回 Dart：這個查詢在主 isolate 等結果。
+    //
+    // 日期一律比前 10 碼（存的是 ISO 文字，本地日期帶 offset）；窗的條件用
+    // 原始欄位比 10 碼字串，才走得到索引。
+    const query =
+        '''
+        WITH real AS (
+          SELECT di.symbol, substr(di.date, 1, 10) AS d, di.date AS raw,
+                 COALESCE(di.foreign_net, 0) + COALESCE(di.investment_trust_net, 0)
+                   + COALESCE(di.dealer_net, 0) AS total_net,
+                 s.market
+          FROM daily_institutional di JOIN stock_master s ON s.symbol = di.symbol
+          WHERE di.date >= ?1 AND di.date < ?2
+        ),
+        cov AS (SELECT DISTINCT d, market FROM real),
+        has_rows AS (SELECT DISTINCT symbol, market FROM real),
+        fill_days AS (
+          SELECT dp.symbol, substr(dp.date, 1, 10) AS d
+          FROM daily_price dp
+          JOIN has_rows h ON h.symbol = dp.symbol
+          JOIN cov ON cov.d = substr(dp.date, 1, 10) AND cov.market = h.market
+          WHERE dp.close IS NOT NULL AND dp.date >= ?1 AND dp.date < ?2
+          EXCEPT
+          SELECT symbol, d FROM real
+        ),
+        filled AS (
+          SELECT symbol, d, raw, total_net, 1 AS is_real FROM real
+          UNION ALL
+          SELECT symbol, d, d, 0.0, 0 FROM fill_days
+        ),
+        recent AS (
+          SELECT symbol, total_net, is_real, d,
+                 ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY d DESC, raw DESC) AS rn
+          FROM filled
+        ),
+        today AS (
+          -- 必須是「當日那筆」而非「最近那筆」：停牌股的 rn = 1 會是停牌前
+          -- 最後一個交易日，被當成今日訊號（實測 6806 森崴能源落後 32 天，
+          -- 卻排在全域第 3、佔據面板首位，而標題寫的是「今日偵測到」）。
+          -- 補出來的 0 不算今天的訊號。
+          SELECT symbol, total_net FROM recent
+          WHERE rn = 1 AND is_real = 1 AND total_net != 0 AND d = ?3
+        ),
+        avg30d AS (
+          SELECT symbol, AVG(ABS(total_net)) AS avg_abs_net FROM recent
+          WHERE rn BETWEEN 2 AND 31 GROUP BY symbol
+          HAVING COUNT(*) >= 10 AND AVG(ABS(total_net)) > 0
+        )
+        SELECT t.symbol, s.name, s.market, t.total_net,
+               ABS(t.total_net) / a.avg_abs_net AS surge_ratio
+        FROM today t
+        JOIN avg30d a ON a.symbol = t.symbol
+        JOIN stock_master s ON s.symbol = t.symbol
+        WHERE ABS(t.total_net) > a.avg_abs_net * ${ChipAnomalyParams.institutionalSurgeMultiplier}
+          AND t.symbol NOT IN (
+            SELECT symbol FROM trading_warning
+            WHERE warning_type = 'DISPOSAL' AND date >= ?4
+          )
+        ORDER BY surge_ratio DESC, t.symbol
+      ''';
+
+    final rows = await _db
+        .customSelect(
+          query,
+          variables: [
+            // ?1 窗起點（含）
+            Variable.withString(
+              DateContext.formatYmd(
+                DateTime(
+                  date.year,
+                  date.month,
+                  date.day - ChipAnomalyParams.institutionalSurgeLookbackDays,
+                ),
+              ),
+            ),
+            // ?2 今天的隔天（不含）
+            Variable.withString(
+              DateContext.formatYmd(
+                DateTime(date.year, date.month, date.day + 1),
+              ),
+            ),
+            Variable.withString(DateContext.formatYmd(date)), // ?3 今天
+            Variable.withDateTime(disposalLookback), // ?4 DISPOSAL 排除
+          ],
+        )
+        .get();
+
+    return [
+      for (final row in rows)
+        (
+          symbol: row.read<String>('symbol'),
+          name: row.read<String>('name'),
+          market: row.read<String>('market'),
+          totalNet: row.read<double>('total_net'),
+          ratio: row.read<double>('surge_ratio'),
+        ),
+    ];
   }
 }
 
