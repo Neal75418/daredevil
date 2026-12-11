@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/daily_institutional.drift.dart';
 
@@ -52,6 +53,9 @@ class InstitutionalRanking {
 /// 每日三大法人進出資料操作
 mixin InstitutionalDaoMixin on $AppDatabase {
   /// 取得股票的法人資料歷史
+  ///
+  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<List<DailyInstitutionalEntry>> getInstitutionalHistory(
     String symbol, {
     required DateTime startDate,
@@ -84,6 +88,9 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   /// 批次取得多檔股票的法人資料（批次查詢）
   ///
   /// 回傳 symbol -> 法人資料列表 的 Map，依日期升冪排序
+  ///
+  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<Map<String, List<DailyInstitutionalEntry>>>
   getInstitutionalHistoryBatch(
     List<String> symbols, {
@@ -122,6 +129,9 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   /// [getInstitutionalHistoryBatch] 走 `symbol IN (...)`，SQLite 變數上限
   /// 撐不住全市場清單 → 提供無過濾版本（與 PriceDao.getAllPricesInRange
   /// 同款設計）。
+  ///
+  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<Map<String, List<DailyInstitutionalEntry>>>
   getAllInstitutionalInRange({
     required DateTime startDate,
@@ -146,6 +156,43 @@ mixin InstitutionalDaoMixin on $AppDatabase {
       grouped.putIfAbsent(entry.symbol, () => []).add(entry);
     }
     return grouped;
+  }
+
+  /// 各市場（`stock_master.market`，含已下市）有法人列的日期，值是本地午夜。
+  ///
+  /// 補零時判斷「這檔所屬市場當天有資料」用：上市、上櫃的法人資料公布時間
+  /// 不同，只有一個市場到了的那段時間，另一個市場的股票不能補 0。
+  /// [startDate]、[endDate] 只看日期、兩端都含；沒給 [endDate] 就沒有上界。
+  Future<Map<String, Set<DateTime>>> getInstitutionalMarketDates({
+    required DateTime startDate,
+    DateTime? endDate,
+  }) async {
+    // 存的是 ISO 文字（本地日期帶 offset）：用前 10 碼當日期，邊界也用 10 碼
+    // 字串比，才走得到 date 索引；date()／strftime 會先換成 UTC、日期會錯。
+    final rows = await customSelect(
+      'SELECT DISTINCT sm.market AS market, substr(di.date, 1, 10) AS d '
+      'FROM daily_institutional di '
+      'INNER JOIN stock_master sm ON sm.symbol = di.symbol '
+      'WHERE di.date >= ?${endDate == null ? '' : ' AND di.date < ?'}',
+      variables: [
+        Variable.withString(DateContext.formatYmd(startDate)),
+        if (endDate != null)
+          Variable.withString(
+            DateContext.formatYmd(
+              DateTime(endDate.year, endDate.month, endDate.day + 1),
+            ),
+          ),
+      ],
+      readsFrom: {dailyInstitutional, stockMaster},
+    ).get();
+
+    final result = <String, Set<DateTime>>{};
+    for (final row in rows) {
+      result
+          .putIfAbsent(row.read<String>('market'), () => <DateTime>{})
+          .add(DateTime.parse(row.read<String>('d')));
+    }
+    return result;
   }
 
   /// 取得指定日期的法人資料筆數

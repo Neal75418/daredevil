@@ -2,6 +2,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/domain/models/analysis_context.dart';
@@ -56,10 +57,15 @@ class BatchDataBuilder {
   ///
   /// 窗內完全沒有法人列的股票不補：`history.isEmpty` 是規則判定「無資料」的
   /// 依據，補成一整排 0 會把「沒資料」偽裝成「法人都沒動作」。
+  ///
+  /// 每檔的補零呼叫共用的 [InstitutionalZeroFill.forSymbol]；評分維持兩市場
+  /// 合併、任何價格列（含收盤價空值）都算交易日、不限日期區間——與畫面讀取端
+  /// 不同（見 [InstitutionalZeroFill]）。
   static Map<String, List<DailyInstitutionalEntry>> fillNoActivityDays(
     Map<String, List<DailyInstitutionalEntry>> institutionalMap,
     Map<String, List<DailyPriceEntry>> pricesMap,
   ) {
+    // 原始日期即可：共用函式只比年月日
     final syncedDates = <DateTime>{
       for (final entries in institutionalMap.values)
         for (final e in entries) e.date,
@@ -68,33 +74,25 @@ class BatchDataBuilder {
 
     var filledCount = 0;
     final result = <String, List<DailyInstitutionalEntry>>{};
+    final dayKeys = DayKeyCache();
 
     institutionalMap.forEach((symbol, entries) {
       if (entries.isEmpty) {
         result[symbol] = entries;
         return;
       }
-      final have = {for (final e in entries) e.date};
-      final missing = <DateTime>[
-        for (final p in pricesMap[symbol] ?? const <DailyPriceEntry>[])
-          if (syncedDates.contains(p.date) && !have.contains(p.date)) p.date,
-      ];
-      if (missing.isEmpty) {
-        result[symbol] = entries;
-        return;
-      }
-      filledCount += missing.length;
-      result[symbol] = [
-        ...entries,
-        for (final d in missing)
-          DailyInstitutionalEntry(
-            symbol: symbol,
-            date: d,
-            foreignNet: 0,
-            investmentTrustNet: 0,
-            dealerNet: 0,
-          ),
-      ]..sort((a, b) => a.date.compareTo(b.date)); // 規則以 last 為今日
+      // 補完依日期升冪：規則以 last 為今日
+      final filled = InstitutionalZeroFill.forSymbol(
+        entries,
+        tradingDays: [
+          for (final p in pricesMap[symbol] ?? const <DailyPriceEntry>[])
+            p.date,
+        ],
+        coveredDays: syncedDates,
+        dayKeys: dayKeys,
+      );
+      filledCount += filled.length - entries.length;
+      result[symbol] = filled;
     });
 
     if (filledCount > 0) {
