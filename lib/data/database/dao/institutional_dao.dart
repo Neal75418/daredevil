@@ -2,7 +2,9 @@ import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
+import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/data/database/tables/daily_institutional.drift.dart';
+import 'package:daredevil/data/database/tables/daily_price.drift.dart';
 
 /// 法人買賣超排行(單一機構視角的一列)
 class InstitutionalRankingRow {
@@ -26,7 +28,8 @@ class InstitutionalRankingRow {
   /// 淨買賣超金額(元;netShares × 當日收盤,賣超為負)
   final double netAmount;
 
-  /// 連買/連賣天數(以資料存在的交易日連續同號計,含最新日)
+  /// 連買/連賣天數(交易日連續同號計,含最新日;這檔有成交、所屬市場當天有
+  /// 法人資料卻沒列的日子算 0,會中斷)
   final int streakDays;
 
   /// 外資與投信同日同向(買榜=雙買、賣榜=雙賣)——最強共識訊號
@@ -274,7 +277,8 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   ///
   /// 口徑:
   /// - 排序鍵=金額(淨股數 × 當日收盤)——跨價位可比;張數並列供顯示
-  /// - 連買天數:資料存在的交易日連續同號,含最新日(90 日回看窗)
+  /// - 連買天數:交易日連續同號,含最新日(90 日回看窗);沒有列的日子照
+  ///   `InstitutionalZeroFill` 補 0 後才數,沒進出那天會中斷
   /// - 雙買/雙賣:外資與投信同日同向
   /// - 自營刻意不做(避險盤污染+持續性差,2026-08-05 設計定稿)
   /// - 只列 active 股票;無當日收盤價者無法計金額,不進榜
@@ -358,7 +362,7 @@ mixin InstitutionalDaoMixin on $AppDatabase {
       descending: false,
     );
 
-    // 連買天數:只為榜上 symbol 算(60 日回看;ISO 字串前 10 碼比較,
+    // 連買天數:只為榜上 symbol 算(90 日回看;下界用 10 碼日期字串比較,
     // 避開儲存格式的時區後綴差異)
     final symbols = <String>{
       for (final r in [...fBuy, ...fSell, ...tBuy, ...tSell]) r.symbol,
@@ -368,17 +372,17 @@ mixin InstitutionalDaoMixin on $AppDatabase {
         .subtract(const Duration(days: 90))
         .toIso8601String()
         .substring(0, 10);
+    final cutoffDay = DateTime.parse(cutoff);
     // 上界鎖基準日(2026-08-05 複審 High #4):TPEx 法人比 TWSE 早發布,
     // 過渡態(15:30~21:30)DB 已有比基準日更新的上櫃列;無上界時 DESC
     // 首列是那筆,streak 與榜單的量口徑錯開一天(live 實測 8 檔錯 5 檔)。
     final histRows = symbols.isEmpty
         ? const <QueryRow>[]
         : await customSelect(
-            'SELECT symbol, date, foreign_net, investment_trust_net '
-            'FROM daily_institutional '
+            'SELECT * FROM daily_institutional '
             "WHERE symbol IN (${List.filled(symbols.length, '?').join(', ')}) "
             "AND date >= '$cutoff' AND date <= ? "
-            'ORDER BY symbol, date DESC',
+            'ORDER BY symbol, date',
             variables: [
               for (final sym in symbols) Variable.withString(sym),
               Variable.withString(latestStr),
@@ -386,18 +390,63 @@ mixin InstitutionalDaoMixin on $AppDatabase {
             readsFrom: {dailyInstitutional},
           ).get();
 
-    final histBySymbol = <String, List<({double? f, double? t})>>{};
+    final histBySymbol = <String, List<DailyInstitutionalEntry>>{};
     for (final r in histRows) {
-      histBySymbol.putIfAbsent(r.read<String>('symbol'), () => []).add((
-        f: r.readNullable<double>('foreign_net'),
-        t: r.readNullable<double>('investment_trust_net'),
-      ));
+      // 經 Drift 轉成列物件:日期照儲存格式還原成本地時間(直接 DateTime.parse
+      // 帶 offset 的字串會得到 UTC,年月日可能差一天)
+      final entry = dailyInstitutional.map(r.data);
+      histBySymbol.putIfAbsent(entry.symbol, () => []).add(entry);
     }
+
+    // 沒有列＝那天三方都是 0:這檔有成交(收盤價不是空值)、所屬市場當天有
+    // 法人資料卻沒列的日子補 0,沒進出那天才會中斷連買
+    final priceRows = symbols.isEmpty
+        ? const <DailyPriceEntry>[]
+        : await (select(dailyPrice)..where(
+                (t) =>
+                    t.symbol.isIn(symbols) &
+                    t.date.isBiggerOrEqualValue(cutoffDay) &
+                    t.date.isSmallerThanValue(
+                      DateTime(
+                        latestDay.year,
+                        latestDay.month,
+                        latestDay.day + 1,
+                      ),
+                    ),
+              ))
+              .get();
+    final pricesBySymbol = <String, List<DailyPriceEntry>>{};
+    for (final p in priceRows) {
+      pricesBySymbol.putIfAbsent(p.symbol, () => []).add(p);
+    }
+    final marketDates = symbols.isEmpty
+        ? const <String, Set<DateTime>>{}
+        : await getInstitutionalMarketDates(
+            startDate: cutoffDay,
+            endDate: latestDay,
+          );
+    final marketOf = {for (final r in parsed) r.symbol: r.market};
+    final dayKeys = DayKeyCache();
+    final filledBySymbol = {
+      for (final symbol in symbols)
+        symbol: InstitutionalZeroFill.forSymbol(
+          histBySymbol[symbol] ?? const <DailyInstitutionalEntry>[],
+          tradingDays: InstitutionalZeroFill.tradedDates(
+            pricesBySymbol[symbol] ?? const <DailyPriceEntry>[],
+          ),
+          coveredDays: marketDates[marketOf[symbol]] ?? const <DateTime>{},
+          from: cutoffDay,
+          to: latestDay,
+          dayKeys: dayKeys,
+        ),
+    };
 
     int streak(String symbol, {required bool foreign, required bool buy}) {
       var count = 0;
-      for (final day in histBySymbol[symbol] ?? const []) {
-        final net = foreign ? day.f : day.t;
+      for (final day
+          in (filledBySymbol[symbol] ?? const <DailyInstitutionalEntry>[])
+              .reversed) {
+        final net = foreign ? day.foreignNet : day.investmentTrustNet;
         final match = net != null && (buy ? net > 0 : net < 0);
         if (!match) break;
         count++;

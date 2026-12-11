@@ -10,6 +10,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
+import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
 import 'package:daredevil/data/mappers/finmind_model_mapper.dart';
@@ -225,9 +226,16 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       final instStartDate = dateCtx.today.subtract(
         const Duration(days: InstitutionalParams.institutionalLookbackDays),
       );
-      final (valuations, institutional, eps, revenue) = await (
+      final (
+        valuations,
+        rawInstitutional,
+        instMarketDates,
+        eps,
+        revenue,
+      ) = await (
         _db.getLatestValuationsBatch(symbols),
         _db.getInstitutionalHistoryBatch(symbols, startDate: instStartDate),
+        _db.getInstitutionalMarketDates(startDate: instStartDate),
         _db.getEPSHistoryBatch(symbols),
         _db.getRecentMonthlyRevenueBatch(
           symbols,
@@ -236,6 +244,20 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       ).wait;
 
       if (!_active || _loadGeneration != generation) return;
+
+      // 沒有列＝那天三方都是 0：這檔有成交、所屬市場當天有法人資料卻沒列的
+      // 日子補 0，5 日合計、雷達圖與摘要的連續天數才不會跳過它
+      final institutional = InstitutionalZeroFill.byMarket(
+        rawInstitutional,
+        pricesBySymbol: coreData.priceHistories,
+        marketBySymbol: {
+          for (final MapEntry(key: symbol, value: stock)
+              in coreData.stocks.entries)
+            symbol: stock.market,
+        },
+        marketDates: instMarketDates,
+        from: instStartDate,
+      );
 
       // 3. Generate AI summaries per stock
       const summaryService = AnalysisSummaryService();

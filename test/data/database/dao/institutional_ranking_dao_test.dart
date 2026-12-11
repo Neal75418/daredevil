@@ -191,6 +191,83 @@ void main() {
     expect(r!.foreignBuy.map((e) => e.symbol).toList(), ['3231']);
   });
 
+  Future<void> seedPriceOnly(String symbol, DateTime date, {double? close}) =>
+      db.insertPrices([
+        DailyPriceCompanion.insert(
+          symbol: symbol,
+          date: date,
+          close: Value(close),
+          volume: const Value(1000),
+        ),
+      ]);
+
+  Future<int> streak2330() async {
+    final r = await db.getInstitutionalRanking();
+    return r!.foreignBuy.firstWhere((e) => e.symbol == '2330').streakDays;
+  }
+
+  group('連買天數從基準日往回數，不是從窗的起點往後數', () {
+    test('沒有缺列', () async {
+      await seedStocks();
+      await seedDay('2330', d1, foreignNet: -1000e3, close: 2300);
+      await seedDay('2330', d2, foreignNet: 1000e3, close: 2350);
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+
+      expect(await streak2330(), 2);
+    });
+
+    test('有補 0 的日子', () async {
+      await seedStocks();
+      await seedDay(
+        '2330',
+        DateTime(2026, 7, 31),
+        foreignNet: -1000e3,
+        close: 2250,
+      );
+      await seedDay('2330', d1, foreignNet: 1000e3, close: 2300);
+      await seedPriceOnly('2330', d2, close: 2350);
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+      await seedDay('3231', d2, foreignNet: 500e3, close: 195);
+
+      expect(await streak2330(), 1);
+    });
+  });
+
+  group('連買天數照「沒有列＝0」算', () {
+    test('連買天數：有成交、市場當天有資料、這檔沒列的日子照 0 算 → 中斷', () async {
+      await seedStocks();
+      await seedDay('2330', d1, foreignNet: 1000e3, close: 2300);
+      await seedPriceOnly('2330', d2, close: 2350);
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+      await seedDay('3231', d2, foreignNet: 500e3, close: 195);
+
+      expect(await streak2330(), 1);
+    });
+
+    test('收盤價空值的日子不打斷連買', () async {
+      await seedStocks();
+      await seedDay('2330', d1, foreignNet: 1000e3, close: 2300);
+      await seedPriceOnly('2330', d2);
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+      await seedDay('3231', d2, foreignNet: 500e3, close: 195);
+
+      expect(await streak2330(), 2);
+    });
+
+    test('只有上櫃到的日子不補上市股', () async {
+      await seedStocks();
+      await db.upsertStocks([
+        StockMasterCompanion.insert(symbol: '6538', name: '倉和', market: 'TPEx'),
+      ]);
+      await seedDay('2330', d1, foreignNet: 1000e3, close: 2300);
+      await seedPriceOnly('2330', d2, close: 2350);
+      await seedDay('2330', d3, foreignNet: 1000e3, close: 2400);
+      await seedDay('6538', d2, foreignNet: 300e3, close: 150);
+
+      expect(await streak2330(), 2);
+    });
+  });
+
   test('空表 → null', () async {
     expect(await db.getInstitutionalRanking(), isNull);
   });

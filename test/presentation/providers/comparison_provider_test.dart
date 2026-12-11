@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -334,5 +335,151 @@ void main() {
         await expectLater(pending, completes);
       },
     );
+  });
+
+  // ==========================================
+  // 法人沒有列的日子照 0 算
+  // ==========================================
+
+  group('法人沒有列的日子照 0 算', () {
+    final t = DateTime(2026, 2, 13);
+    DateTime daysBefore(int n) => t.subtract(Duration(days: n));
+
+    StockMasterEntry stock(String symbol, String market) => StockMasterEntry(
+      symbol: symbol,
+      name: symbol,
+      market: market,
+      isActive: true,
+      updatedAt: t,
+    );
+
+    DailyPriceEntry price(
+      String symbol,
+      DateTime date, {
+      double? close = 100,
+    }) =>
+        DailyPriceEntry(symbol: symbol, date: date, close: close, volume: 1000);
+
+    DailyInstitutionalEntry inst(String symbol, DateTime date) =>
+        DailyInstitutionalEntry(
+          symbol: symbol,
+          date: date,
+          foreignNet: 1000,
+          investmentTrustNet: 0,
+          dealerNet: 0,
+        );
+
+    setUpAll(() {
+      registerFallbackValue(<String>[]);
+    });
+
+    setUp(() {
+      TaiwanTime.debugNowOverride = () => t;
+    });
+
+    tearDown(() {
+      TaiwanTime.debugNowOverride = null;
+    });
+
+    test('比較頁拿到補過的法人資料', () async {
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => t);
+      when(
+        () => mockCachedDb.loadStockListData(
+          symbols: any(named: 'symbols'),
+          analysisDate: any(named: 'analysisDate'),
+          historyStart: any(named: 'historyStart'),
+          historyEnd: any(named: 'historyEnd'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          stocks: {
+            '2330': stock('2330', 'TWSE'),
+            '2331': stock('2331', 'TPEx'),
+          },
+          latestPrices: <String, DailyPriceEntry>{},
+          analyses: <String, DailyAnalysisEntry>{},
+          reasons: <String, List<DailyReasonEntry>>{},
+          priceHistories: {
+            '2330': [
+              // 法人窗（T−10 起）之外，不補
+              price('2330', daysBefore(11)),
+              price('2330', daysBefore(4)),
+              price('2330', daysBefore(3)),
+              price('2330', daysBefore(2), close: null),
+              price('2330', daysBefore(1)),
+              price('2330', t),
+            ],
+            '2331': [price('2331', daysBefore(4)), price('2331', t)],
+          },
+        ),
+      );
+      when(
+        () => mockDb.getLatestValuationsBatch(any(), asOf: any(named: 'asOf')),
+      ).thenAnswer((_) async => <String, StockValuationEntry>{});
+      when(
+        () => mockDb.getInstitutionalHistoryBatch(
+          any(),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          '2330': [inst('2330', daysBefore(4)), inst('2330', daysBefore(1))],
+          '2331': [inst('2331', daysBefore(4))],
+        },
+      );
+      when(
+        () => mockDb.getInstitutionalMarketDates(
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          'TWSE': {
+            daysBefore(11),
+            daysBefore(4),
+            daysBefore(3),
+            daysBefore(2),
+            daysBefore(1),
+          },
+          'TPEx': {daysBefore(4), t},
+        },
+      );
+      when(
+        () => mockDb.getEPSHistoryBatch(any()),
+      ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});
+      when(
+        () => mockDb.getRecentMonthlyRevenueBatch(
+          any(),
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => <String, List<MonthlyRevenueEntry>>{});
+
+      await container.read(comparisonProvider.notifier).addStocks([
+        '2330',
+        '2331',
+      ]);
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      // T−3 補 0；T−11 在窗外、T−2 收盤價空值、T 上市法人還沒到，都不補
+      expect(state.institutionalMap['2330']!.map((e) => e.date), [
+        daysBefore(4),
+        daysBefore(3),
+        daysBefore(1),
+      ]);
+      expect(state.institutionalMap['2330']![1].foreignNet, 0);
+      // 上櫃到了 T 就補
+      expect(state.institutionalMap['2331']!.map((e) => e.date), [
+        daysBefore(4),
+        t,
+      ]);
+      verify(
+        () => mockDb.getInstitutionalMarketDates(
+          startDate: daysBefore(10),
+          endDate: null,
+        ),
+      ).called(1);
+    });
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
@@ -40,11 +41,28 @@ final industryRankingProvider =
       final stocks = await db.getAllActiveStocks();
 
       // 法人近 3 交易日：回看 20 日曆天（CNY 連假 margin，見常數 doc）
-      final institutional = await db.getAllInstitutionalInRange(
-        startDate: analysisDate.subtract(
-          const Duration(days: SectorParams.rankingInstitutionalCalendarDays),
+      final instStart = analysisDate.subtract(
+        const Duration(days: SectorParams.rankingInstitutionalCalendarDays),
+      );
+      final (rawInstitutional, instMarketDates) = await (
+        db.getAllInstitutionalInRange(
+          startDate: instStart,
+          endDate: analysisDate,
         ),
-        endDate: analysisDate,
+        db.getInstitutionalMarketDates(
+          startDate: instStart,
+          endDate: analysisDate,
+        ),
+      ).wait;
+      // 沒有列＝那天三方都是 0：補完才取最近 3 個交易日，不會跳過沒進出的
+      // 日子往前多拿一天
+      final institutional = InstitutionalZeroFill.byMarket(
+        rawInstitutional,
+        pricesBySymbol: priceHistories,
+        marketBySymbol: {for (final s in stocks) s.symbol: s.market},
+        marketDates: instMarketDates,
+        from: instStart,
+        to: analysisDate,
       );
 
       // 法人佔比的分母：與法人窗同長（rankingInstitutionalDays 個交易日）的
