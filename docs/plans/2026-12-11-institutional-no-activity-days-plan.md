@@ -112,11 +112,11 @@
     1. `今天沒進出：資料日期是今天、沒有不一致標記`：價格 T−11、T−2、T−1、T（都有收盤價）；法人列 T−2、T−1；`marketDates: {'TWSE': {T−11, T−2, T−1, T}}`。斷言 `dataDate == T`、`hasDataMismatch == false`、`latestPrice!.date == T`、`chip.institutionalHistory` 的日期 `== [T−2, T−1, T]`、最後一列 `foreignNet == 0`；`verify(() => mockDb.getInstitutionalMarketDates(startDate: T−10, endDate: T)).called(1)`。
     2. `上市法人還沒到：對齊前一天並標記不一致`：同上但 `marketDates: {'TWSE': {T−2, T−1}, 'TPEx': {T−2, T−1, T}}`。斷言 `dataDate == T−1`、`hasDataMismatch == true`、法人日期 `== [T−2, T−1]`。
     3. `今天沒成交：退回最後有成交的日子；收盤價空值的日子不補`：法人列只有 T−4；價格 T−4、T−2、T−1 有收盤價，T−3、T 收盤價空值（`createPrice` 的 `close` 改成可給 null，或直接建 `DailyPriceEntry`）；`marketDates: {'TWSE': {T−4, T−3, T−2, T−1, T}}`。斷言法人日期 `== [T−4, T−2, T−1]`、`dataDate == T−1`、`hasDataMismatch == true`。
-    4. `補出來的列湊滿 2 列：籌碼強度不再是資料不足`：法人列只有 T−1；價格 T−1、T；`marketDates: {'TWSE': {T−1, T}}`；籌碼的其他查詢照 `loads all chip data` 那個測試 stub 成空。`loadData()` 再 `loadChipData()` 後 `chip.chipStrength!.measuredDomains == 1`。
+    4. `補出來的列湊滿 2 列：法人算已量測，加上當沖就不再是資料不足`：法人列只有 T−1；價格 T−1、T；`marketDates: {'TWSE': {T−1, T}}`；當沖 stub 成一列（T），籌碼的其他查詢照 `loads all chip data` 那個測試 stub 成空（`minMeasuredDomains` 是 2，只有法人一個域仍是資料不足）。`loadData()` 再 `loadChipData()` 後 `chip.chipStrength!.measuredDomains == 2`、`isInsufficient` 為 false。
 
 - [ ] **Step 2：跑測試確認紅**
   Run: `flutter test test/presentation/providers/stock_detail_notifier_test.dart`
-  Expected: 測試 1、3、4 FAIL（資料日期退回 T−1／T−4、`measuredDomains` 是 0）；測試 2 在改之前就綠是預期的（它在 Step 5 的突變紅）；其餘測試照舊綠。
+  Expected: 測試 1、3、4 FAIL（資料日期退回 T−1／T−4、`measuredDomains` 是 1）；測試 2 在改之前就綠是預期的（它在 Step 5 的突變紅）；其餘測試照舊綠。
 
 - [ ] **Step 3：實作**
   - `_load`：法人窗起點抽成區域變數 `instStart`（今天往前 `InstitutionalParams.institutionalLookbackDays`）；`getInstitutionalMarketDates(startDate: instStart, endDate: normalizedToday)` 加進同一組平行讀取；讀完立刻 `forSymbol(dbInstHistory, tradingDays: tradedDates(priceHistory), coveredDays: stock == null ? const {} : marketDates[stock.market] ?? const {}, from: instStart, to: normalizedToday)`；FinMind 備援照舊只在補完仍是空清單時走；之後才 `synchronizeDataDates`。

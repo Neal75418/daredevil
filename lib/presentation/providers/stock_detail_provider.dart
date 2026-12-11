@@ -14,6 +14,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
@@ -200,6 +201,9 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       final analysisDate = latestDataDate != null
           ? DateContext.normalize(latestDataDate)
           : normalizedToday;
+      final instStart = normalizedToday.subtract(
+        const Duration(days: InstitutionalParams.institutionalLookbackDays),
+      );
 
       // 使用 Dart 3 Records 進行型別安全的平行載入
       final (
@@ -209,6 +213,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         analysis,
         reasons,
         dbInstHistory,
+        instMarketDates,
         isInWatchlist,
         taiexCloses,
       ) = await (
@@ -223,16 +228,28 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         _db.getReasons(_symbol, analysisDate),
         _db.getInstitutionalHistory(
           _symbol,
-          startDate: normalizedToday.subtract(
-            const Duration(days: InstitutionalParams.institutionalLookbackDays),
-          ),
+          startDate: instStart,
+          endDate: normalizedToday,
+        ),
+        _db.getInstitutionalMarketDates(
+          startDate: instStart,
           endDate: normalizedToday,
         ),
         _db.isInWatchlist(_symbol),
         _loadTaiexCloses(analysisDate),
       ).wait;
       if (!isCurrent()) return;
-      var instHistory = dbInstHistory;
+      // 沒有列＝那天三方都是 0：這檔有成交、所屬市場當天有法人資料卻沒列的
+      // 日子補 0，對齊資料日期之前先補，否則沒進出那天整頁會退回前一天
+      var instHistory = InstitutionalZeroFill.forSymbol(
+        dbInstHistory,
+        tradingDays: InstitutionalZeroFill.tradedDates(priceHistory),
+        coveredDays: stock == null
+            ? const <DateTime>{}
+            : instMarketDates[stock.market] ?? const <DateTime>{},
+        from: instStart,
+        to: normalizedToday,
+      );
 
       // 從最近價格提取最新與前一日（recentPrices 依日期降序排列）
       final latestPrice = recentPrices.isNotEmpty ? recentPrices.first : null;

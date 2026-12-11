@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/utils/clock.dart';
+import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
@@ -181,6 +182,7 @@ void main() {
     bool isInWatchlist = false,
     DateTime? latestDataDate,
     List<DatedValue> taiexCloses = const [],
+    Map<String, Set<DateTime>> marketDates = const {},
   }) {
     final defaultPriceHistory =
         priceHistory ??
@@ -226,6 +228,12 @@ void main() {
         endDate: any(named: 'endDate'),
       ),
     ).thenAnswer((_) async => defaultInstHistory);
+    when(
+      () => mockDb.getInstitutionalMarketDates(
+        startDate: any(named: 'startDate'),
+        endDate: any(named: 'endDate'),
+      ),
+    ).thenAnswer((_) async => marketDates);
     when(
       () => mockDb.isInWatchlist(_testSymbol),
     ).thenAnswer((_) async => isInWatchlist);
@@ -1318,6 +1326,215 @@ void main() {
         state.aiSummary!.overallAssessment,
         isNot(contains('summary.market')),
       );
+    });
+  });
+
+  // ==========================================
+  // 法人沒有列的日子照 0 算
+  // ==========================================
+
+  group('法人沒有列的日子照 0 算（真的 DataSyncService）', () {
+    final t = _defaultDate;
+    DateTime daysBefore(int n) => t.subtract(Duration(days: n));
+
+    DailyPriceEntry price(DateTime date, {double? close = 600.0}) =>
+        DailyPriceEntry(
+          symbol: _testSymbol,
+          date: date,
+          close: close,
+          volume: 50000,
+        );
+
+    late ProviderContainer realSync;
+
+    setUp(() {
+      TaiwanTime.debugNowOverride = () => t;
+      realSync = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(mockDb),
+          finMindClientProvider.overrideWithValue(mockFinMind),
+          insiderRepositoryProvider.overrideWithValue(mockInsiderRepo),
+          dataSyncServiceProvider.overrideWithValue(const DataSyncService()),
+          ruleAccuracyServiceProvider.overrideWithValue(mockRuleAccuracy),
+          appClockProvider.overrideWithValue(mockClock),
+          watchlistProvider.overrideWith(() => MockWatchlistNotifier()),
+        ],
+      );
+    });
+
+    tearDown(() {
+      TaiwanTime.debugNowOverride = null;
+      realSync.dispose();
+    });
+
+    List<DateTime> instDates() => [
+      for (final e
+          in realSync
+              .read(stockDetailProvider(_testSymbol))
+              .chip
+              .institutionalHistory)
+        e.date,
+    ];
+
+    test('今天沒進出：資料日期是今天、沒有不一致標記', () async {
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: [
+          price(daysBefore(11)),
+          price(daysBefore(2)),
+          price(daysBefore(1)),
+          price(t),
+        ],
+        recentPrices: [price(t), price(daysBefore(1))],
+        instHistory: [
+          createInstitutional(date: daysBefore(2)),
+          createInstitutional(date: daysBefore(1)),
+        ],
+        marketDates: {
+          'TWSE': {daysBefore(11), daysBefore(2), daysBefore(1), t},
+        },
+      );
+
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      expect(state.dataDate, t);
+      expect(state.hasDataMismatch, isFalse);
+      expect(state.price.latestPrice!.date, t);
+      expect(instDates(), [daysBefore(2), daysBefore(1), t]);
+      expect(state.chip.institutionalHistory.last.foreignNet, 0);
+      verify(
+        () => mockDb.getInstitutionalMarketDates(
+          startDate: daysBefore(10),
+          endDate: t,
+        ),
+      ).called(1);
+    });
+
+    test('上市法人還沒到：對齊前一天並標記不一致', () async {
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: [
+          price(daysBefore(11)),
+          price(daysBefore(2)),
+          price(daysBefore(1)),
+          price(t),
+        ],
+        recentPrices: [price(t), price(daysBefore(1))],
+        instHistory: [
+          createInstitutional(date: daysBefore(2)),
+          createInstitutional(date: daysBefore(1)),
+        ],
+        marketDates: {
+          'TWSE': {daysBefore(2), daysBefore(1)},
+          'TPEx': {daysBefore(2), daysBefore(1), t},
+        },
+      );
+
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      expect(state.dataDate, daysBefore(1));
+      expect(state.hasDataMismatch, isTrue);
+      expect(instDates(), [daysBefore(2), daysBefore(1)]);
+    });
+
+    test('今天沒成交：退回最後有成交的日子；收盤價空值的日子不補', () async {
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: [
+          price(daysBefore(4)),
+          price(daysBefore(3), close: null),
+          price(daysBefore(2)),
+          price(daysBefore(1)),
+          price(t, close: null),
+        ],
+        recentPrices: [price(t, close: null), price(daysBefore(1))],
+        instHistory: [createInstitutional(date: daysBefore(4))],
+        marketDates: {
+          'TWSE': {
+            daysBefore(4),
+            daysBefore(3),
+            daysBefore(2),
+            daysBefore(1),
+            t,
+          },
+        },
+      );
+
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      expect(instDates(), [daysBefore(4), daysBefore(2), daysBefore(1)]);
+      expect(state.dataDate, daysBefore(1));
+      expect(state.hasDataMismatch, isTrue);
+    });
+
+    test('查不到股票主檔：不知道市場，不補', () async {
+      setupLoadDataMocks(
+        priceHistory: [price(daysBefore(1)), price(t)],
+        recentPrices: [price(t), price(daysBefore(1))],
+        instHistory: [createInstitutional(date: daysBefore(1))],
+        marketDates: {
+          'TWSE': {daysBefore(1), t},
+          'TPEx': {daysBefore(1), t},
+        },
+      );
+      when(() => mockDb.getStock(_testSymbol)).thenAnswer((_) async => null);
+
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+
+      expect(instDates(), [daysBefore(1)]);
+    });
+
+    test('補出來的列湊滿 2 列：法人算已量測，加上當沖就不再是資料不足', () async {
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: [price(daysBefore(1)), price(t)],
+        recentPrices: [price(t), price(daysBefore(1))],
+        instHistory: [createInstitutional(date: daysBefore(1))],
+        marketDates: {
+          'TWSE': {daysBefore(1), t},
+        },
+      );
+      when(
+        () => mockDb.getDayTradingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer(
+        (_) async => [DayTradingEntry(symbol: _testSymbol, date: t)],
+      );
+      when(
+        () => mockDb.getShareholdingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <ShareholdingEntry>[]);
+      when(
+        () => mockDb.getMarginTradingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <MarginTradingEntry>[]);
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
+      when(
+        () => mockDb.getRecentInsiderHoldings(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => <InsiderHoldingEntry>[]);
+
+      final notifier = realSync.read(stockDetailProvider(_testSymbol).notifier);
+      await notifier.loadData();
+      await notifier.loadChipData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      // 法人（補到 2 列）＋當沖（1 列）兩個域，到 minMeasuredDomains
+      expect(state.chip.chipStrength!.measuredDomains, 2);
+      expect(state.chip.chipStrength!.isInsufficient, isFalse);
     });
   });
 }

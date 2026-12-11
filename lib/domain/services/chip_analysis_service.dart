@@ -64,6 +64,10 @@ class ChipAnalysisService {
     // 把孤列算成已量測,兩列孤資料的上櫃稀疏股照樣渲染「偏弱 0/100」,
     // 正是這個門檻要消滅的東西。各域下限對應各自計分路徑的最低需求;
     // day/holding/insider 走 last/加總,單列即可。
+    // 法人域的列數含讀取端補出來的 0(這檔有成交、所屬市場當天有法人資料卻
+    // 沒有列＝那天三方都是 0),所以法人的「已量測」是兩個以上交易日量到了
+    // 法人資料(含沒進出的 0):一列真實列加一列補出來的 0 時加減分一定是 0,
+    // 但那是量過的「沒有連續」,不是沒量到。
     final measuredDomains = [
       institutionalHistory.length >= ChipScoringParams.instStreakSmallDays,
       _shareholdingMeasurable(sortedShareholding), // 頭尾才有 diff,端點 null=沒量到
