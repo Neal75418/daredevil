@@ -9,13 +9,13 @@ import 'package:daredevil/data/database/tables/daily_price.drift.dart';
 /// 不相鄰的兩天接成「連續」。
 ///
 /// 一天 d 補一列 0，條件全部成立：
-/// - 這檔 d 有成交（交易日由呼叫端給；畫面讀取端用 [tradedDates]）
+/// - d 在呼叫端給的交易日裡（畫面讀取端用 [tradedDates] 挑有成交的日子）
 /// - 這檔所屬市場 d 有法人列（[forSymbol] 的 `coveredDays`）——上市、上櫃的
 ///   法人資料公布時間不同，只有一個市場到了的那段時間，另一個市場的股票不補
 /// - 這檔 d 沒有列
 /// - d 在 `from`～`to` 之間（有給的那端才限制，兩端都含）
 ///
-/// 窗內一列都沒有的股票不補：規則以「沒有法人列」判定資料不足，補成一整排
+/// 窗內一列都沒有的股票不補：讀取端以「沒有法人列」判定資料不足，補成一整排
 /// 0 會把「沒資料」偽裝成「法人都沒動作」。
 ///
 /// 評分（`BatchDataBuilder.fillNoActivityDays`）也呼叫 [forSymbol]，但交易日
@@ -111,7 +111,7 @@ abstract final class InstitutionalZeroFill {
 /// 日期 → 年月日組成的整數鍵（比較結果與 [DateContext.normalize] 後的
 /// DateTime 相同），以瞬間查表。
 ///
-/// DateTime 第一次讀年月日要查一次時區（結果只快取在那個物件上），而 DB 讀出的
+/// 本地 DateTime 第一次讀年月日要查一次時區（結果只快取在那個物件上），而 DB 讀出的
 /// 每一列都是新物件：補全市場時每列查一次會讓評分多花上百毫秒。同一批補零共用
 /// 一個快取，每個不同的瞬間只查一次。只在一批呼叫內使用、不要存成 static：
 /// 裝置換時區後，舊的鍵會是錯的。

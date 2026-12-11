@@ -240,7 +240,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       ).wait;
       if (!isCurrent()) return;
       // 沒有列＝那天三方都是 0：這檔有成交、所屬市場當天有法人資料卻沒列的
-      // 日子補 0，對齊資料日期之前先補，否則沒進出那天整頁會退回前一天
+      // 日子補 0，對齊資料日期之前先補，否則沒進出那天整頁會退回前一個有法人
+      // 列的日子
       var instHistory = InstitutionalZeroFill.forSymbol(
         dbInstHistory,
         tradingDays: InstitutionalZeroFill.tradedDates(priceHistory),

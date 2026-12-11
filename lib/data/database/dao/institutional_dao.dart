@@ -57,7 +57,8 @@ class InstitutionalRanking {
 mixin InstitutionalDaoMixin on $AppDatabase {
   /// 取得股票的法人資料歷史
   ///
-  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 回傳原始列：這檔有成交、所屬市場當天有法人資料卻沒有列的日子，三方都是 0
+  /// （交易所不發、DB 也不存全 0 的列）。
   /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<List<DailyInstitutionalEntry>> getInstitutionalHistory(
     String symbol, {
@@ -92,7 +93,8 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   ///
   /// 回傳 symbol -> 法人資料列表 的 Map，依日期升冪排序
   ///
-  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 回傳原始列：這檔有成交、所屬市場當天有法人資料卻沒有列的日子，三方都是 0
+  /// （交易所不發、DB 也不存全 0 的列）。
   /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<Map<String, List<DailyInstitutionalEntry>>>
   getInstitutionalHistoryBatch(
@@ -133,7 +135,8 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   /// 撐不住全市場清單 → 提供無過濾版本（與 PriceDao.getAllPricesInRange
   /// 同款設計）。
   ///
-  /// 回傳原始列：沒有列＝那天三方都是 0（交易所不發、DB 也不存全 0 的列）。
+  /// 回傳原始列：這檔有成交、所屬市場當天有法人資料卻沒有列的日子，三方都是 0
+  /// （交易所不發、DB 也不存全 0 的列）。
   /// 要沿著列走（連續天數、最近 N 天）的讀取端先用 `InstitutionalZeroFill` 補零。
   Future<Map<String, List<DailyInstitutionalEntry>>>
   getAllInstitutionalInRange({
@@ -363,7 +366,7 @@ mixin InstitutionalDaoMixin on $AppDatabase {
     );
 
     // 連買天數:只為榜上 symbol 算(90 日回看;下界用 10 碼日期字串比較,
-    // 避開儲存格式的時區後綴差異)
+    // 避開儲存格式的時區後綴差異;上界是基準日存的原字串)
     final symbols = <String>{
       for (final r in [...fBuy, ...fSell, ...tBuy, ...tSell]) r.symbol,
     };
@@ -374,8 +377,8 @@ mixin InstitutionalDaoMixin on $AppDatabase {
         .substring(0, 10);
     final cutoffDay = DateTime.parse(cutoff);
     // 上界鎖基準日(2026-08-05 複審 High #4):TPEx 法人比 TWSE 早發布,
-    // 過渡態(15:30~21:30)DB 已有比基準日更新的上櫃列;無上界時 DESC
-    // 首列是那筆,streak 與榜單的量口徑錯開一天(live 實測 8 檔錯 5 檔)。
+    // 過渡態(15:30~21:30)DB 已有比基準日更新的上櫃列;無上界時最新
+    // 一列是那筆,streak 與榜單的量口徑錯開一天(live 實測 8 檔錯 5 檔)。
     final histRows = symbols.isEmpty
         ? const <QueryRow>[]
         : await customSelect(

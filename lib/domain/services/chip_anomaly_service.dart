@@ -463,10 +463,11 @@ class ChipAnomalyService {
 
     // 法人資料「沒有列＝三方都是 0」：有成交（收盤價不是 null）、所屬市場當天
     // 有法人列、這檔沒有列的日子補一列 0，與 InstitutionalZeroFill 同一條規則。
-    // 在 SQL 裡補，不把整個窗搬回 Dart：這個查詢在主 isolate 等結果。
+    // 在 SQL 裡補，不把整個窗搬回 Dart 算：這個偵測從主 isolate 呼叫，Dart 端
+    // 的運算會讓畫面停住（SQL 在資料庫 isolate 跑）。
     //
-    // 日期一律比前 10 碼（存的是 ISO 文字，本地日期帶 offset）；窗的條件用
-    // 原始欄位比 10 碼字串，才走得到索引。
+    // 窗與今天比日期的前 10 碼（存的是 ISO 文字，本地日期帶 offset）；窗的
+    // 條件用原始欄位比 10 碼字串，才走得到索引。處置股的下限照舊比完整的時間字串。
     const query =
         '''
         WITH real AS (
