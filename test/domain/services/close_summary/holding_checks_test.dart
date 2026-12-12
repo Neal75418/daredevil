@@ -306,6 +306,50 @@ void main() {
     });
   });
 
+  group('進場之後有股數調整', () {
+    // 第 2 天收盤到過 +1R（108）；第 5 天減資成 900 股、退款後成本 110
+    final s = _series([101, 108, 100, 100, 111, 111, 111, 111, 111]);
+    final bars = barsFrom(
+      closesOf(s),
+      highs: {for (var i = 0; i < s.length; i++) i: ?s[i].high},
+      lows: {for (var i = 0; i < s.length; i++) i: ?s[i].low},
+    );
+
+    test('守門價、1R、時間都是 null（成本是調整後的、日線不是），天數與損益照算', () {
+      final check = checkHolding(
+        position: positionOf(quantity: 900, avgCost: 110),
+        transactions: [
+          txOn(20, TransactionTypes.buy, 1000),
+          txOn(25, TransactionTypes.adjust, 900, price: 1000),
+        ],
+        bars: bars,
+      )!;
+      expect(check.stopPrice, isNull);
+      expect(check.oneR, isNull);
+      expect(check.timeStop, isNull);
+      expect(check.tradingDaysHeld, 9);
+      expect(check.unrealizedPnl, closeTo(900, 1e-9));
+    });
+
+    test('調整在這次進場之前、進場後只有買賣與股利：照常算', () {
+      final check = checkHolding(
+        position: position,
+        transactions: [
+          txOn(0, TransactionTypes.buy, 1000),
+          txOn(5, TransactionTypes.adjust, 4000, price: 0),
+          txOn(10, TransactionTypes.sell, 4000),
+          txOn(20, TransactionTypes.buy, 1000),
+          txOn(23, TransactionTypes.buy, 100),
+          txOn(24, TransactionTypes.sell, 100),
+          txOn(25, TransactionTypes.dividendCash, 500),
+        ],
+        bars: bars,
+      )!;
+      expect(check.stopPrice, 92);
+      expect(check.timeStop, TimeStopState.lifted);
+    });
+  });
+
   test('進場日之前不足 21 根 → 守門價、1R、時間都是 null，天數與損益照算', () {
     final check = checkHolding(
       position: position,

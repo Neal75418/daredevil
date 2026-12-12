@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/portfolio_params.dart';
+import 'package:daredevil/core/constants/transaction_types.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
@@ -406,6 +407,7 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
         now: now,
         completeness: completeness,
         distributions: distributions,
+        transactions: transactions,
       );
 
       state = state.copyWith(
@@ -452,6 +454,7 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
     required DateTime now,
     required DividendCompleteness completeness,
     required Map<String, List<DividendDistributionEntry>> distributions,
+    required List<PortfolioTransactionEntry> transactions,
   }) async {
     final valuations = await _db.getLatestValuationsBatch(symbols);
     // 與個股頁同一個新鮮度下限：上櫃估值只同步自選與候選股，持股可能停在很久
@@ -466,6 +469,15 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
       if (yieldPercent == null || valuation.date.isBefore(valuationFrom)) {
         continue;
       }
+      // 股數調整之前的估值：每股股利是舊股數的，乘現在的股數會放大好幾倍
+      final valuationDay = DateContext.normalize(valuation.date);
+      final adjustedSince = transactions.any(
+        (tx) =>
+            tx.symbol == symbol &&
+            tx.txType == TransactionTypes.adjust &&
+            valuationDay.isBefore(DateContext.normalize(tx.date)),
+      );
+      if (adjustedSince) continue;
       // 官方殖利率＝每股股利 ÷ 估值日收盤：乘回同一天的收盤才是交易所用的股利
       final close = (await _db.getPriceOnDate(symbol, valuation.date))?.close;
       if (close != null) {

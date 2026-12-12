@@ -1352,6 +1352,74 @@ void main() {
       expect(info.estimatedDividendPerShare, closeTo(7 / 2385 * 1200, 1e-9));
     });
 
+    group('股利分析：估值日之後有股數調整', () {
+      /// 估值日 9/30、官方 2% × 1000；回每股預估股利
+      Future<double?> perShareAfter(
+        String symbol,
+        DateTime date, {
+        String txType = 'ADJUST',
+      }) async {
+        stubPositions([
+          createPosition(id: 1, symbol: '2330', quantity: 4000, avgCost: 125),
+        ], close: 1200);
+        when(() => mockDb.getAllPortfolioTransactions()).thenAnswer(
+          (_) async => [
+            createTestPortfolioTransaction(
+              symbol: symbol,
+              txType: txType,
+              date: date,
+              quantity: 4000,
+              price: 0,
+            ),
+          ],
+        );
+        stubDividendReads(
+          listings: fullListings(),
+          ledger: fullLedger(),
+          distributions: distributions2330,
+          valuations: {'2330': valuation2330(date: DateTime(2026, 9, 30))},
+          pricesOnDate: {
+            ('2330', DateTime(2026, 9, 30)): createPrice(
+              symbol: '2330',
+              close: 1000,
+            ),
+          },
+        );
+        await container.read(portfolioProvider.notifier).loadPositions();
+        return container
+            .read(portfolioProvider)
+            .dividendAnalysis!
+            .stockDividends
+            .single
+            .estimatedDividendPerShare;
+      }
+
+      test('估值日早於調整日：不用（每股股利是舊股數的）→改走近一年殖利率', () async {
+        expect(
+          await perShareAfter('2330', DateTime(2026, 10, 1)),
+          closeTo(7 / 2385 * 1200, 1e-9),
+        );
+      });
+
+      test('估值日就是調整日：照用', () async {
+        expect(
+          await perShareAfter('2330', DateTime(2026, 9, 30)),
+          closeTo(20, 1e-9),
+        );
+      });
+
+      test('別檔的調整、同一檔的買進：不影響', () async {
+        expect(
+          await perShareAfter('2317', DateTime(2026, 10, 1)),
+          closeTo(20, 1e-9),
+        );
+        expect(
+          await perShareAfter('2330', DateTime(2026, 10, 1), txType: 'BUY'),
+          closeTo(20, 1e-9),
+        );
+      });
+    });
+
     test('股利分析：官方估值的新鮮度下限是 30 天（與個股頁同一個）', () async {
       // _FixedClock＝10/2 21:30，下限＝9/2 21:30：9/3 的估值用、9/2 的不用
       // （常數是 29 天時 9/3 也不用、31 天時 9/2 也會用，兩邊都會紅）

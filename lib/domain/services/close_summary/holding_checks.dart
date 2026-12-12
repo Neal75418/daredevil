@@ -48,8 +48,8 @@ class HoldingCheck {
   final double quantity;
   final double avgCost;
 
-  /// 成本守門價；進場日（含）以前不足 ATR 需要的根數、或進場日晚於資料日
-  /// （當天的盤後資料還沒寫入）時為 null
+  /// 成本守門價；進場日（含）以前不足 ATR 需要的根數、進場日晚於資料日（當天的
+  /// 盤後資料還沒寫入）、或進場之後調整過股數時為 null
   final double? stopPrice;
 
   /// 1R＝平均成本 − 成本守門價
@@ -140,7 +140,14 @@ HoldingCheck? checkHolding({
   );
   final afterEntry = bars.sublist(entryIndex + 1);
 
-  final atr = entryIndex < 0 || entryAfterData
+  // 進場之後調整過股數：成本是調整後的，日線在調整之前的價位沒有還原（跳動大的
+  // 才會在斷點截斷），拿來比會把到過 +1R 的判成到期
+  final adjustedAfterEntry = transactions.any(
+    (tx) =>
+        tx.txType == TransactionTypes.adjust &&
+        DateContext.normalize(tx.date).isAfter(entryDate),
+  );
+  final atr = entryIndex < 0 || entryAfterData || adjustedAfterEntry
       ? null
       : AlertTargetCalculator.simpleAtr(
           AlertTargetCalculator.ohlcFrom(bars.sublist(0, entryIndex + 1)),
