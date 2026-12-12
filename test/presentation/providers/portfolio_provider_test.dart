@@ -10,6 +10,8 @@ import 'package:daredevil/data/repositories/portfolio_repository.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
+import '../../helpers/portfolio_data_builders.dart';
+
 // ==========================================
 // Mocks
 // ==========================================
@@ -158,6 +160,7 @@ void main() {
         TransactionType.fromValue('DIVIDEND_STOCK'),
         TransactionType.dividendStock,
       );
+      expect(TransactionType.fromValue('ADJUST'), TransactionType.adjust);
     });
 
     test('value returns correct string', () {
@@ -990,6 +993,70 @@ void main() {
       ).called(1);
     });
 
+    test('addAdjust 寫入 repository 後重載', () async {
+      when(
+        () => mockRepo.addAdjustTransaction(
+          symbol: any(named: 'symbol'),
+          date: any(named: 'date'),
+          sharesAfter: any(named: 'sharesAfter'),
+          refund: any(named: 'refund'),
+          note: any(named: 'note'),
+        ),
+      ).thenAnswer((_) async {});
+      when(() => mockDb.getPortfolioPositions()).thenAnswer((_) async => []);
+
+      await container
+          .read(portfolioProvider.notifier)
+          .addAdjust(
+            symbol: '2330',
+            date: DateTime(2026, 11, 2),
+            sharesAfter: 900,
+            refund: 1000,
+            note: '減資',
+          );
+
+      verifyInOrder([
+        () => mockRepo.addAdjustTransaction(
+          symbol: '2330',
+          date: DateTime(2026, 11, 2),
+          sharesAfter: 900,
+          refund: 1000,
+          note: '減資',
+        ),
+        () => mockDb.getPortfolioPositions(),
+      ]);
+    });
+
+    group('latestCloseDate', () {
+      Future<DateTime?> latest(DailyPriceEntry? price) {
+        when(
+          () => mockDb.getLatestPrice('2330'),
+        ).thenAnswer((_) async => price);
+        return container
+            .read(portfolioProvider.notifier)
+            .latestCloseDate('2330');
+      }
+
+      test('最新一列有收盤：那一列的日期，不含時刻', () async {
+        final price = DailyPriceEntry(
+          symbol: '2330',
+          date: DateTime(2026, 11, 2, 13, 30),
+          close: 600,
+        );
+        expect(await latest(price), DateTime(2026, 11, 2));
+      });
+
+      test('沒有價格、最新一列沒有收盤：null', () async {
+        expect(await latest(null), isNull);
+        expect(
+          await latest(
+            DailyPriceEntry(symbol: '2330', date: DateTime(2026, 11, 2)),
+          ),
+          isNull,
+        );
+      });
+    });
+
     test('addDividend delegates to repository and reloads', () async {
       when(
         () => mockRepo.addDividendTransaction(
@@ -1033,6 +1100,142 @@ void main() {
       await notifier.deleteTransaction(42, '2330');
 
       verify(() => mockRepo.deleteTransaction(42, '2330')).called(1);
+    });
+
+    group('寫入交易後重讀交易紀錄', () {
+      final date = DateTime(2026, 11, 2);
+
+      /// 明細頁開著（有人在看這檔的交易紀錄）時執行 [write]，回傳重讀幾次
+      Future<int> rereadsAfter(
+        Future<void> Function(PortfolioNotifier notifier) write,
+      ) async {
+        var reads = 0;
+        when(() => mockDb.getTransactionsForSymbol('2330')).thenAnswer((
+          _,
+        ) async {
+          reads++;
+          return [];
+        });
+        final provider = positionTransactionsProvider('2330');
+        container.listen(provider, (_, _) {});
+        await container.read(provider.future);
+        final before = reads;
+
+        await write(container.read(portfolioProvider.notifier));
+        await container.read(provider.future);
+        return reads - before;
+      }
+
+      setUp(() {
+        when(() => mockDb.getPortfolioPositions()).thenAnswer((_) async => []);
+        when(
+          () => mockRepo.addBuyTransaction(
+            symbol: any(named: 'symbol'),
+            date: any(named: 'date'),
+            quantity: any(named: 'quantity'),
+            price: any(named: 'price'),
+            fee: any(named: 'fee'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.addSellTransaction(
+            symbol: any(named: 'symbol'),
+            date: any(named: 'date'),
+            quantity: any(named: 'quantity'),
+            price: any(named: 'price'),
+            fee: any(named: 'fee'),
+            tax: any(named: 'tax'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.addDividendTransaction(
+            symbol: any(named: 'symbol'),
+            date: any(named: 'date'),
+            amount: any(named: 'amount'),
+            isCash: any(named: 'isCash'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.addAdjustTransaction(
+            symbol: any(named: 'symbol'),
+            date: any(named: 'date'),
+            sharesAfter: any(named: 'sharesAfter'),
+            refund: any(named: 'refund'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.updateTransaction(
+            txId: any(named: 'txId'),
+            symbol: any(named: 'symbol'),
+            date: any(named: 'date'),
+            quantity: any(named: 'quantity'),
+            price: any(named: 'price'),
+            fee: any(named: 'fee'),
+            tax: any(named: 'tax'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.deleteTransaction(any(), any()),
+        ).thenAnswer((_) async {});
+      });
+
+      final writes = <String, Future<void> Function(PortfolioNotifier)>{
+        '買進': (n) =>
+            n.addBuy(symbol: '2330', date: date, quantity: 1000, price: 500),
+        '賣出': (n) =>
+            n.addSell(symbol: '2330', date: date, quantity: 1000, price: 500),
+        '股利': (n) =>
+            n.addDividend(symbol: '2330', date: date, amount: 10, isCash: true),
+        '股數調整': (n) => n.addAdjust(
+          symbol: '2330',
+          date: date,
+          sharesAfter: 4000,
+          refund: 0,
+        ),
+        '編輯': (n) => n.updateTransaction(
+          txId: 1,
+          symbol: '2330',
+          date: date,
+          quantity: 1000,
+          price: 500,
+        ),
+        '刪除': (n) => n.deleteTransaction(1, '2330'),
+      };
+      for (final MapEntry(key: name, value: write) in writes.entries) {
+        test(name, () async {
+          expect(await rereadsAfter(write), 1);
+        });
+      }
+
+      test('寫入成功、重載持股失敗：照樣重讀', () async {
+        when(
+          () => mockDb.getPortfolioPositions(),
+        ).thenAnswer((_) async => throw Exception('DB Error'));
+
+        final rereads = await rereadsAfter(
+          (n) => expectLater(
+            n.addBuy(symbol: '2330', date: date, quantity: 1000, price: 500),
+            throwsStateError,
+          ),
+        );
+        expect(rereads, 1);
+      });
+
+      test('寫入失敗：不重讀', () async {
+        when(
+          () => mockRepo.deleteTransaction(any(), any()),
+        ).thenAnswer((_) async => throw Exception('DB Error'));
+
+        final rereads = await rereadsAfter(
+          (n) => expectLater(n.deleteTransaction(1, '2330'), throwsException),
+        );
+        expect(rereads, 0);
+      });
     });
 
     test('股利分析：官方殖利率 × 估值日收盤（不是最新收盤）', () async {
@@ -1270,5 +1473,24 @@ void main() {
         closeTo((0.6 / 99.2 + 1.0 / 71.85) * 112.8, 1e-9),
       );
     });
+  });
+
+  test('positionTransactionsProvider 照計算順序排：同一天的股數調整在買進之前', () async {
+    PortfolioTransactionEntry tx(int id, String type) =>
+        createTestPortfolioTransaction(
+          id: id,
+          symbol: '2330',
+          txType: type,
+          date: DateTime(2026, 11, 2),
+          createdAt: DateTime(2026, 11, 2, id),
+        );
+    when(
+      () => mockDb.getTransactionsForSymbol('2330'),
+    ).thenAnswer((_) async => [tx(1, 'BUY'), tx(2, 'ADJUST')]);
+
+    final transactions = await container.read(
+      positionTransactionsProvider('2330').future,
+    );
+    expect([for (final tx in transactions) tx.txType], ['ADJUST', 'BUY']);
   });
 }

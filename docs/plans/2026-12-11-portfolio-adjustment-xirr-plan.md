@@ -442,7 +442,8 @@ test('調整後賣光再買，進場日換成新的買進', () {
 - Modify: `lib/presentation/screens/portfolio/widgets/add_transaction_sheet.dart`
 - Modify: `lib/presentation/screens/portfolio/position_detail_screen.dart`
 - Modify: `assets/translations/zh-TW.json`、`en.json`
-- Test: `test/presentation/screens/portfolio/widgets/add_transaction_sheet_test.dart`、`test/presentation/screens/portfolio/position_detail_screen_test.dart`、`test/presentation/providers/portfolio_provider_test.dart`
+- Create: `test/presentation/screens/portfolio/widgets/add_transaction_sheet_adjust_test.dart`、`test/presentation/screens/portfolio/position_detail_adjust_test.dart`（要比對真實英文翻譯；翻譯載入後留在全域、會影響同檔其他測試，所以放獨立檔）
+- Test: `test/presentation/screens/portfolio/widgets/add_transaction_sheet_test.dart`、`test/presentation/providers/portfolio_provider_test.dart`
 
 **Interfaces:**
 - Consumes: `addAdjustTransaction`、`sortPortfolioTransactions`、`sharesHeldBefore`、`TransactionTypes.adjust`。
@@ -460,10 +461,10 @@ i18n（zh-TW／en）：
 | `txAdjust` | 股數調整 | Share Adjustment |
 | `recordAdjustment` | 記錄分割／減資 | Record split / capital reduction |
 | `adjustTitle` | 記錄分割／減資 | Record Split / Capital Reduction |
-| `adjustDate` | 生效日（恢復買賣日或新股上市日） | Effective date (trading resumes or new shares list) |
+| `adjustDate` | 生效日（恢復買賣日或新股上市日） | Effective date (resumption or new listing) |
 | `adjustDatePlaceholder` | 請選擇日期 | Select a date |
 | `adjustDateRequired` | 請選擇生效日 | Select the effective date |
-| `adjustDateNoClose` | 這檔到這天還沒有收盤，等恢復買賣、收盤更新後再記 | No closing price up to this date yet. Record it after trading resumes and prices update |
+| `adjustDateNoClose` | 這檔到這天還沒有收盤，等恢復買賣、收盤更新後再記 | No closing price for this date yet. Record it after trading resumes and prices update |
 | `adjustSharesAfter` | 調整後股數 | Shares after adjustment |
 | `adjustSharesBefore` | 這天交易前持有 {} 股 | Held {} shares before this day's trades |
 | `adjustRefund` | 退還股款（選填） | Capital returned (optional) |
@@ -471,8 +472,8 @@ i18n（zh-TW／en）：
 | `adjustRowRefund` | ・退 {} | · refund {} |
 
 - [ ] **Step 1：寫測試**
-  - `portfolio_provider_test.dart`：`positionTransactionsProvider` 在 DB 回 `[BUY 11/2（createdAt 早）, ADJUST 11/2（createdAt 晚）]` 時回 `[ADJUST, BUY]`。
-  - `add_transaction_sheet_test.dart`（股數調整模式，`positionTransactionsProvider` override 成固定交易；假 notifier 也覆寫 `updateTransaction` 並記錄參數）：
+  - `portfolio_provider_test.dart`：`positionTransactionsProvider` 在 DB 回 `[BUY 11/2（createdAt 早）, ADJUST 11/2（createdAt 晚）]` 時回 `[ADJUST, BUY]`。六種寫入（買進、賣出、股利、股數調整、編輯、刪除）後都重讀一次，重載持股失敗也重讀，寫入失敗不重讀。
+  - `add_transaction_sheet_adjust_test.dart`（股數調整模式，`positionTransactionsProvider` override 成固定交易；假 notifier 也覆寫 `updateTransaction` 並記錄參數）：
     - 不顯示類型選擇；股票不能清除；日期顯示「請選擇日期」（en：Select a date）。
     - 沒選日期就送出：顯示 `adjustDateRequired`，notifier 的 `addAdjust` 沒被呼叫。
     - 這檔最新收盤的日期早於選的日期（選本月 1 號、假 notifier 的 `latestCloseDate` 回上個月最後一天）：顯示 `adjustDateNoClose`，`addAdjust` 沒被呼叫；等於選的日期、或回 null 時照常送出。編輯既有調整時同樣會擋。
@@ -480,7 +481,8 @@ i18n（zh-TW／en）：
     - 選日期（點日期欄 → 對話框點 `1` → OK）、填 4000、退款留空、送出：`addAdjust` 收到 `symbol 2330、date DateTime(now.year, now.month, 1)、sharesAfter 4000、refund 0`，`now` 用 `DeviceTime.now()`。點 1 號是因為對話框開在本月、`lastDate` 是今天，1 號一定選得到；點其他日子會隨執行日期變成不能選。
     - 編輯既有調整（股數 4000、退款 1000），不改任何欄位就送出：`updateTransaction` 收到 `quantity: 4000`、`price: 1000`；股數欄顯示「4000」，不是「4000.0」。
     - 編輯既有調整（交易 `[BUY 1000 2026/10/1 id1, ADJUST 4000 2026/11/2 id2]`，編輯 id2）：對話框開在 2026 年 11 月，點 `16` → OK，提示是「Held 1000 shares…」，不是 4000。
-  - `position_detail_screen_test.dart`（`FakePortfolioNotifier` 加 `addAdjust` 並記錄參數）：
+  - `add_transaction_sheet_test.dart`：類型選擇沒有股數調整；欄位沒填就送出時，訊息顯示在表單裡、沒有被蓋住；搜尋股票失敗時，訊息顯示在搜尋欄；買進、賣出、兩種股利與編輯，每個欄位都照填的內容寫入；寫入途中再按只寫一筆；關閉動畫期間寫入完成，不多關一頁。
+  - `position_detail_adjust_test.dart`（`FakePortfolioNotifier` 加 `addAdjust` 並記錄參數）：
     - 有「記錄分割／減資」按鈕，點了開出股數調整模式的表單。
     - 調整列顯示類型標籤、「→ 4000」與退款（`price` 1000 時有退款那段，0 時沒有）。
     - 刪掉調整後按復原：`addAdjust` 收到原本的股數與退款。
@@ -489,14 +491,14 @@ i18n（zh-TW／en）：
 - [ ] **Step 2：跑，確認紅。**
 
 - [ ] **Step 3：實作**
-  - provider：enum 值、`addAdjust`、`positionTransactionsProvider` 排序。加 enum 值後，編譯器會指出 `i18nKey` 與持股明細頁復原的 switch，兩處都補上。
+  - provider：enum 值、`addAdjust`、`positionTransactionsProvider` 排序；`_reloadOrThrow` 先讓 `positionTransactionsProvider` 失效，持股明細頁各處自己的 invalidate 拿掉（讀取失敗的重試鈕留著）。加 enum 值後，編譯器會指出 `i18nKey` 與持股明細頁復原的 switch，兩處都補上。
   - 表單：
     - 股數調整模式：編輯時股數欄預填 `tx.quantity.round().toString()`、退款欄 `tx.price > 0` 才預填，整數不帶「.0」；標題 `adjustTitle`；不顯示類型選擇；股票鎖住；日期 `DateTime?`、新增時不預設；股數欄 `FilteringTextInputFormatter.digitsOnly`，`helperText` 是 `adjustSharesBefore`（選了日期、交易讀到時才顯示，用 `sharesHeldBefore(..., excludeId: widget.existingTx?.id)`；整數不帶小數，有零股時到小數第 2 位）；退款欄選填、`TWD`；備註。
     - 驗證：沒日期 → `adjustDateRequired`；`PortfolioNotifier.latestCloseDate(symbol)` 不是 null、且早於選的日期 → `adjustDateNoClose`（新增與編輯都驗，送出時才讀）；股數用 `int.tryParse` 解析，解析不了或小於 1 → `adjustSharesInvalid`；退款填了但解析不了 → `invalidInput`。
     - `_submit`：編輯照舊呼叫 `updateTransaction`（股數調整傳 `quantity: 股數`、`price: 退款`）；新增改成對 `_txType` 的窮舉 `switch`，含 `adjust` → `addAdjust`。
     - `showDatePicker` 補 `currentDate: DeviceTime.now()`。
   - 持股明細頁：
-    - 交易紀錄標題那列右側加 `TextButton.icon`（`Key('recordAdjustmentButton')`），開 `AddTransactionSheet(initialSymbol: symbol, adjustMode: true)`，關閉後 `ref.invalidate(positionTransactionsProvider(symbol))`。
+    - 交易紀錄標題那列右側加 `TextButton.icon`（`Key('recordAdjustmentButton')`），開 `AddTransactionSheet(initialSymbol: symbol, adjustMode: true)`。
     - `_TransactionRow`：`adjust` 用主色標籤，右側 `adjustRowShares`，`price > 0` 時接 `adjustRowRefund`（`AppNumberFormat.currency(price)`）。
     - 復原：`case TransactionType.adjust` → `addAdjust(sharesAfter: deletedTx.quantity.round(), refund: deletedTx.price, ...)`。
 

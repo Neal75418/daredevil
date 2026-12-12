@@ -8,6 +8,7 @@ import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/portfolio_repository.dart';
+import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 import 'package:daredevil/domain/services/dividend_completeness.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
 import 'package:daredevil/domain/services/dividend_intelligence_service.dart';
@@ -22,7 +23,8 @@ enum TransactionType {
   buy('BUY'),
   sell('SELL'),
   dividendCash('DIVIDEND_CASH'),
-  dividendStock('DIVIDEND_STOCK');
+  dividendStock('DIVIDEND_STOCK'),
+  adjust('ADJUST');
 
   const TransactionType(this.value);
   final String value;
@@ -35,6 +37,7 @@ enum TransactionType {
     TransactionType.sell => 'portfolio.txSell',
     TransactionType.dividendCash => 'portfolio.txDividendCash',
     TransactionType.dividendStock => 'portfolio.txDividendStock',
+    TransactionType.adjust => 'portfolio.txAdjust',
   };
 }
 
@@ -489,7 +492,11 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
   ///
   /// 寫入操作成功後呼叫此方法重載資料；若重載失敗會拋出例外，
   /// 讓呼叫端知道資料可能未同步（寫入本身已完成）。
+  ///
+  /// 交易紀錄也一起失效：它不隨頁面關閉釋放，不失效就一直是舊的，記錄股數
+  /// 調整時提示的股數會跟著錯
   Future<void> _reloadOrThrow() async {
+    ref.invalidate(positionTransactionsProvider);
     await loadPositions();
     if (state.error != null) {
       throw StateError(state.error!);
@@ -556,6 +563,33 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
     await _reloadOrThrow();
   }
 
+  /// 新增股數調整（分割、面額變更、減資）。[refund] 是退還股款總額
+  Future<void> addAdjust({
+    required String symbol,
+    required DateTime date,
+    required int sharesAfter,
+    required double refund,
+    String? note,
+  }) async {
+    await _repo.addAdjustTransaction(
+      symbol: symbol,
+      date: date,
+      sharesAfter: sharesAfter,
+      refund: refund,
+      note: note,
+    );
+    await _reloadOrThrow();
+  }
+
+  /// 這檔最新一筆收盤的日期（日曆日）；沒有價格、或最新一筆沒有收盤時為 null。
+  ///
+  /// 直接讀資料庫，不用已載入的持股：頁面開著時背景更新寫入的新收盤，
+  /// 要下拉更新或寫入交易後才會進到 state
+  Future<DateTime?> latestCloseDate(String symbol) async {
+    final latest = await _db.getLatestPrice(symbol);
+    return latest?.close == null ? null : DateContext.normalize(latest!.date);
+  }
+
   /// 刪除交易
   Future<void> deleteTransaction(int txId, String symbol) async {
     await _repo.deleteTransaction(txId, symbol);
@@ -595,12 +629,14 @@ final portfolioProvider = NotifierProvider<PortfolioNotifier, PortfolioState>(
   PortfolioNotifier.new,
 );
 
-/// 單一 symbol 的交易紀錄
+/// 單一 symbol 的交易紀錄，照計算持股的順序排（見 [sortPortfolioTransactions]）
 final positionTransactionsProvider =
     FutureProvider.family<List<PortfolioTransactionEntry>, String>((
       ref,
       symbol,
-    ) {
+    ) async {
       final db = ref.watch(databaseProvider);
-      return db.getTransactionsForSymbol(symbol);
+      return sortPortfolioTransactions(
+        await db.getTransactionsForSymbol(symbol),
+      );
     });

@@ -83,12 +83,32 @@ class PositionDetailScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 24),
 
-                  // 交易紀錄標題
-                  Text(
-                    'portfolio.transactionHistory'.tr(),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                  // 交易紀錄標題；寬度不夠時按鈕換到下一行
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'portfolio.transactionHistory'.tr(),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const Key('recordAdjustmentButton'),
+                        onPressed: () => showAppBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
+                          builder: (_) => AddTransactionSheet(
+                            initialSymbol: symbol,
+                            adjustMode: true,
+                          ),
+                        ),
+                        icon: const Icon(Icons.call_split, size: 18),
+                        label: Text('portfolio.recordAdjustment'.tr()),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
 
@@ -287,18 +307,18 @@ class PositionDetailScreen extends ConsumerWidget {
           _TransactionRow(
             tx: tx,
             theme: theme,
-            onEdit: () async {
-              await showAppBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                useSafeArea: true,
-                builder: (_) =>
-                    AddTransactionSheet(initialSymbol: symbol, existingTx: tx),
-              );
-              // 編輯完成後刷新交易紀錄
-              ref.invalidate(positionTransactionsProvider(symbol));
-            },
+            onEdit: () => showAppBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              builder: (_) =>
+                  AddTransactionSheet(initialSymbol: symbol, existingTx: tx),
+            ),
             onDelete: () async {
+              // 先取好：「復原」可能在離開這一頁之後才按，那時 ref 與 context
+              // 都不能用了
+              final notifier = ref.read(portfolioProvider.notifier);
+              final messenger = ScaffoldMessenger.of(context);
               final confirmed = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
@@ -322,29 +342,24 @@ class PositionDetailScreen extends ConsumerWidget {
                 // 保留交易資料以供 undo
                 final deletedTx = tx;
                 try {
-                  await ref
-                      .read(portfolioProvider.notifier)
-                      .deleteTransaction(tx.id, symbol);
-                  // 刷新交易紀錄
-                  ref.invalidate(positionTransactionsProvider(symbol));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).clearSnackBars();
-                    ScaffoldMessenger.of(context).showSnackBar(
+                  await notifier.deleteTransaction(tx.id, symbol);
+                  if (messenger.mounted) {
+                    messenger.clearSnackBars();
+                    messenger.showSnackBar(
                       SnackBar(
                         content: Text('portfolio.transactionDeleted'.tr()),
                         behavior: SnackBarBehavior.floating,
                         duration: const Duration(
                           seconds: ApiConfig.longMessageDurationSec,
                         ),
+                        // 有動作按鈕時預設會一直留著，擋住後面的訊息
+                        persist: false,
                         showCloseIcon: true,
                         dismissDirection: DismissDirection.horizontal,
                         action: SnackBarAction(
                           label: 'watchlist.undo'.tr(),
                           onPressed: () async {
                             try {
-                              final notifier = ref.read(
-                                portfolioProvider.notifier,
-                              );
                               final txType = TransactionType.fromValue(
                                 deletedTx.txType,
                               );
@@ -390,24 +405,27 @@ class PositionDetailScreen extends ConsumerWidget {
                                     isCash: false,
                                     note: deletedTx.note,
                                   );
+                                case TransactionType.adjust:
+                                  await notifier.addAdjust(
+                                    symbol: deletedTx.symbol,
+                                    date: deletedTx.date,
+                                    sharesAfter: deletedTx.quantity.round(),
+                                    refund: deletedTx.price,
+                                    note: deletedTx.note,
+                                  );
                               }
-                              ref.invalidate(
-                                positionTransactionsProvider(symbol),
-                              );
                             } catch (e) {
                               AppLogger.warning(
                                 'PositionDetailScreen',
                                 '復原交易失敗',
                                 e,
                               );
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
+                              if (messenger.mounted) {
+                                messenger.showSnackBar(
                                   SnackBar(
                                     content: Text(ErrorDisplay.message(e)),
                                     behavior: SnackBarBehavior.floating,
-                                    backgroundColor: Theme.of(
-                                      context,
-                                    ).colorScheme.error,
+                                    backgroundColor: theme.colorScheme.error,
                                   ),
                                 );
                               }
@@ -419,12 +437,14 @@ class PositionDetailScreen extends ConsumerWidget {
                   }
                 } catch (e) {
                   AppLogger.warning('PositionDetailScreen', '刪除交易失敗', e);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
+                  if (messenger.mounted) {
+                    // 上一筆的「已刪除」還在時，會像是這筆也刪掉了
+                    messenger.clearSnackBars();
+                    messenger.showSnackBar(
                       SnackBar(
                         content: Text(ErrorDisplay.message(e)),
                         behavior: SnackBarBehavior.floating,
-                        backgroundColor: Theme.of(context).colorScheme.error,
+                        backgroundColor: theme.colorScheme.error,
                       ),
                     );
                   }
@@ -502,14 +522,26 @@ class _TransactionRow extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback? onEdit;
 
+  String _amountText(TransactionType txType) => switch (txType) {
+    TransactionType.buy || TransactionType.sell =>
+      '${tx.quantity.toStringAsFixed(0)} @ '
+          '${AppNumberFormat.currency(tx.price, decimals: 1)}',
+    TransactionType.dividendCash || TransactionType.dividendStock =>
+      AppNumberFormat.signedCurrency(tx.quantity),
+    TransactionType.adjust => [
+      'portfolio.adjustRowShares'.tr(args: [tx.quantity.toStringAsFixed(0)]),
+      if (tx.price > 0)
+        'portfolio.adjustRowRefund'.tr(
+          args: [AppNumberFormat.currency(tx.price)],
+        ),
+    ].join(),
+  };
+
   @override
   Widget build(BuildContext context) {
     final txType = TransactionType.fromValue(tx.txType);
     final isBuy = txType == TransactionType.buy;
     final isSell = txType == TransactionType.sell;
-    final isDividend =
-        txType == TransactionType.dividendCash ||
-        txType == TransactionType.dividendStock;
 
     final color = isBuy
         ? AppTheme.upColor
@@ -562,23 +594,18 @@ class _TransactionRow extends StatelessWidget {
                   ),
                 ),
               ),
-              const Spacer(),
-              // 金額
-              if (isDividend)
-                Text(
-                  AppNumberFormat.signedCurrency(tx.quantity),
+              const SizedBox(width: DesignTokens.spacing8),
+              // 金額或股數
+              Expanded(
+                child: Text(
+                  _amountText(txType),
+                  textAlign: TextAlign.end,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                )
-              else
-                Text(
-                  '${tx.quantity.toStringAsFixed(0)} @ ${AppNumberFormat.currency(tx.price, decimals: 1)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: isBuy || isSell ? null : theme.colorScheme.primary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+              ),
             ],
           ),
         ),
