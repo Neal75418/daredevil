@@ -62,4 +62,23 @@ void main() {
     expect(keys.length, greaterThan(500), reason: '抽取量過少=regex 或路徑壞了');
     expectAllKeysExist(keys);
   });
+
+  // ValidationException 的 key 不在呼叫處 .tr()，由 ErrorDisplay 在顯示時才
+  // 翻譯，上面兩條掃不到；缺 key 時錯誤提示會直接顯示 key 原字串。
+  test('lib/ 裡每個 ValidationException 的字面 key 都存在於 zh-TW 與 en', () {
+    final validationKey = RegExp(r"ValidationException\(\s*'([^']+)'");
+    final keys = <String>{};
+    for (final f in Directory('lib').listSync(recursive: true)) {
+      if (f is! File || !f.path.endsWith('.dart')) continue;
+      keys.addAll(
+        validationKey.allMatches(f.readAsStringSync()).map((m) => m.group(1)!),
+      );
+    }
+    expect(
+      keys,
+      contains('portfolio.sellExceedsHolding'),
+      reason: '抽取失敗=regex 或路徑壞了，不是真的沒 key',
+    );
+    expectAllKeysExist(keys);
+  });
 }

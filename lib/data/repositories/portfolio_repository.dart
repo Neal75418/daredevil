@@ -1,8 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/analysis_params.dart';
+import 'package:daredevil/core/constants/transaction_types.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/share_allocation.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 
 /// 投資組合 Repository
 ///
@@ -71,8 +77,10 @@ class PortfolioRepository {
 
   /// 新增賣出交易
   ///
-  /// 若賣出數量超過持有數量，會拋出 [ValidationException]
-  /// (`portfolio.sellExceedsHolding`)。
+  /// 寫入後照日期重走 FIFO：賣出當下的持股不夠時拋出 [ValidationException]
+  /// (`portfolio.sellExceedsHolding`)；賣光後碰到較晚的股數調整時拋
+  /// `portfolio.adjustWithoutHolding`。兩種都會 rollback。不拿「目前」持股數
+  /// 先比：中間有股數調整時，目前的股數跟賣出當下不同（見 [_applyAdjustment]）。
   Future<void> addSellTransaction({
     required String symbol,
     required DateTime date,
@@ -93,13 +101,6 @@ class PortfolioRepository {
     final actualTax = tax ?? calculateTax(quantity, price);
 
     await _wrapTransaction('addSell', symbol, () async {
-      // 驗證賣出數量不超過持有量（在 transaction 內確保原子性）
-      final position = await _db.getPortfolioPosition(symbol);
-      final currentQty = position?.quantity ?? 0;
-      if (quantity > currentQty) {
-        throw const ValidationException('portfolio.sellExceedsHolding');
-      }
-
       await _db.insertTransaction(
         PortfolioTransactionCompanion.insert(
           symbol: symbol,
@@ -143,6 +144,50 @@ class PortfolioRepository {
     });
   }
 
+  /// 新增股數調整（分割、面額變更、減資）
+  ///
+  /// [sharesAfter] 是調整後的整個持股股數（不是變動量），[refund] 是退還股款
+  /// 總額（元，沒有退款是 0）。日期存成當天午夜；持股怎麼重算見
+  /// [_applyAdjustment]。
+  Future<void> addAdjustTransaction({
+    required String symbol,
+    required DateTime date,
+    required int sharesAfter,
+    required double refund,
+    String? note,
+  }) async {
+    _validateAdjustment(sharesAfter.toDouble(), refund);
+
+    await _wrapTransaction('addAdjust', symbol, () async {
+      await _db.insertTransaction(
+        PortfolioTransactionCompanion.insert(
+          symbol: symbol,
+          txType: TransactionTypes.adjust,
+          date: DateContext.normalize(date),
+          quantity: sharesAfter.toDouble(),
+          price: refund,
+          fee: const Value(0),
+          tax: const Value(0),
+          note: Value(note),
+        ),
+      );
+      await _recalculatePosition(symbol);
+    });
+  }
+
+  /// 股數調整的數值檢查：調整後股數是大於等於 1 的整數，退款是大於等於 0 的
+  /// 有限數。新增與修改共用。
+  static void _validateAdjustment(double sharesAfter, double refund) {
+    if (!sharesAfter.isFinite ||
+        sharesAfter < 1 ||
+        sharesAfter != sharesAfter.roundToDouble()) {
+      throw const ValidationException('portfolio.adjustSharesInvalid');
+    }
+    if (!refund.isFinite || refund < 0) {
+      throw const ValidationException('portfolio.adjustRefundInvalid');
+    }
+  }
+
   /// 刪除交易紀錄並重新計算
   ///
   /// 交易不存在、或 [symbol] 不是它的股票時拋 [ArgumentError]（見 [_readOriginal]）。
@@ -158,6 +203,9 @@ class PortfolioRepository {
   ///
   /// 只改日期、數量、價格、手續費、交易稅與備註；股票與類型不能改。交易不存在、
   /// 或 [symbol] 不是它的股票時拋 [ArgumentError]（見 [_readOriginal]）。
+  ///
+  /// 原交易是股數調整時：[quantity]、[price] 是調整後股數與退款，數值檢查同
+  /// [addAdjustTransaction]；日期存成當天午夜，手續費與交易稅存 0。
   Future<void> updateTransaction({
     required int txId,
     required String symbol,
@@ -170,15 +218,17 @@ class PortfolioRepository {
   }) async {
     await _wrapTransaction('update', symbol, () async {
       final original = await _readOriginal(txId, symbol);
+      final isAdjust = original.txType == TransactionTypes.adjust;
+      if (isAdjust) _validateAdjustment(quantity, price);
       await (_db.update(
         _db.portfolioTransaction,
       )..where((t) => t.id.equals(txId))).write(
         PortfolioTransactionCompanion(
-          date: Value(date),
+          date: Value(isAdjust ? DateContext.normalize(date) : date),
           quantity: Value(quantity),
           price: Value(price),
-          fee: Value(fee ?? 0),
-          tax: Value(tax ?? 0),
+          fee: Value(isAdjust ? 0 : fee ?? 0),
+          tax: Value(isAdjust ? 0 : tax ?? 0),
           note: Value(note),
         ),
       );
@@ -239,9 +289,12 @@ class PortfolioRepository {
 
   /// 從所有交易紀錄重新計算某 symbol 的持倉
   ///
-  /// 呼叫端已在 transaction 中，此處不再包裝避免巢狀 transaction
+  /// 照 [sortPortfolioTransactions] 的順序走（同一天的股數調整排在當天交易
+  /// 之前）。呼叫端已在 transaction 中，此處不再包裝避免巢狀 transaction
   Future<void> _recalculatePosition(String symbol) async {
-    final transactions = await _db.getTransactionsForSymbol(symbol);
+    final transactions = sortPortfolioTransactions(
+      await _db.getTransactionsForSymbol(symbol),
+    );
 
     if (transactions.isEmpty) {
       // 如果沒有交易紀錄，刪除 position
@@ -256,10 +309,11 @@ class PortfolioRepository {
     final List<_FifoLot> lots = [];
     double realizedPnl = 0;
     double totalDividend = 0;
+    final adjustDays = <DateTime>{};
 
     for (final tx in transactions) {
       switch (tx.txType) {
-        case 'BUY':
+        case TransactionTypes.buy:
           // 將買入手續費分攤至每股成本
           final feePerShare = tx.quantity > 0 ? tx.fee / tx.quantity : 0.0;
           lots.add(
@@ -268,7 +322,7 @@ class PortfolioRepository {
               costPerShare: tx.price + feePerShare,
             ),
           );
-        case 'SELL':
+        case TransactionTypes.sell:
           double remainingToSell = tx.quantity;
           final sellPrice = tx.price;
 
@@ -287,22 +341,32 @@ class PortfolioRepository {
               remainingToSell = 0;
             }
           }
-          // FIFO 一致性守衛：lots 已耗盡但仍有未配對 SELL 數量代表持倉與交易
-          // 紀錄不一致。addSellTransaction 已在寫入前驗證，但 updateTransaction
-          // 路徑（編輯既有 BUY 把數量改小）不會走那條檢查，必須在這裡 throw
-          // 讓 transaction rollback，否則 realizedPnl 會少算掉未配對部份的成本。
+          // FIFO 一致性守衛：lots 已耗盡但仍有未配對 SELL 數量代表賣超。新增
+          // 賣出、修改、刪除都不在寫入前比對持倉，由這裡 throw 讓 transaction
+          // rollback，否則 realizedPnl 會少算掉未配對部份的成本。
           if (remainingToSell > 1e-9) {
             throw const ValidationException('portfolio.sellExceedsHolding');
           }
           // 賣出手續費與交易稅直接從已實現損益扣除
           realizedPnl -= tx.fee + tx.tax;
-        case 'DIVIDEND_CASH':
+        case TransactionTypes.dividendCash:
           totalDividend += tx.quantity;
-        case 'DIVIDEND_STOCK':
+        case TransactionTypes.dividendStock:
           // 股票股利：增加持股，成本為 0
           if (tx.quantity > 0) {
             lots.add(_FifoLot(quantity: tx.quantity, costPerShare: 0));
           }
+        case TransactionTypes.adjust:
+          // 同一天兩筆只能靠 createdAt 排：刪掉其中一筆再復原，它會變成最後
+          // 一筆，最終股數就換成它的。新增、修改、復原都會重算，在這裡一起擋。
+          if (!adjustDays.add(DateContext.normalize(tx.date))) {
+            throw const ValidationException('portfolio.adjustDuplicateDay');
+          }
+          realizedPnl += _applyAdjustment(
+            lots,
+            sharesAfter: tx.quantity.round(),
+            refund: tx.price,
+          );
       }
     }
 
@@ -337,6 +401,75 @@ class PortfolioRepository {
       );
     }
   }
+}
+
+/// 比較退款與總成本的容差（元）
+///
+/// 每股成本含分攤的手續費，乘回股數有浮點誤差：10.55 元買 1000 股、手續費
+/// 15 元，總成本算成 10565.000000000002。剛好全額退回時若判成「退款小於
+/// 成本」，均價會留下約 1e-15 的殘量，未實現損益 % 變成天文數字。
+const _costTolerance = 1e-6;
+
+/// 把 [lots] 換成股數調整後的批次，回傳要記進已實現損益的退款。
+///
+/// - 調整前沒有持股（股數合計 ≤ 1e-9）時拋 `portfolio.adjustWithoutHolding`。
+/// - 退款當成拿回成本：各批總成本依比例扣；退款大於等於全部總成本時各批歸 0、
+///   多的記已實現；全部總成本是 0（只剩股票股利配來的股數）時全部記已實現。
+/// - 股數用 [allocateShares] 分成整數（加總剛好是 [sharesAfter]），各批總成本
+///   不變、每股成本重算。分到 0 股的批次移除，成本併進往後第一個分到股數的
+///   批次，後面沒有就併進往前最近的一個：連續多批分到 0 股時原清單的鄰居也被
+///   移除，只看下一批會讓成本遺失。
+double _applyAdjustment(
+  List<_FifoLot> lots, {
+  required int sharesAfter,
+  required double refund,
+}) {
+  final before = lots.fold(0.0, (sum, lot) => sum + lot.quantity);
+  if (before <= 1e-9) {
+    throw const ValidationException('portfolio.adjustWithoutHolding');
+  }
+
+  final costs = [for (final lot in lots) lot.quantity * lot.costPerShare];
+  final totalCost = costs.fold(0.0, (sum, cost) => sum + cost);
+  var toRealized = 0.0;
+  if (refund >= totalCost - _costTolerance) {
+    // 含全部總成本是 0 的情況：退款全部記已實現
+    costs.fillRange(0, costs.length, 0);
+    toRealized = math.max(0, refund - totalCost);
+  } else {
+    for (var i = 0; i < costs.length; i++) {
+      costs[i] -= refund * costs[i] / totalCost;
+    }
+  }
+
+  final shares = allocateShares([
+    for (final lot in lots) lot.quantity,
+  ], sharesAfter);
+  final keptShares = <int>[];
+  final keptCosts = <double>[];
+  var carried = 0.0;
+  for (var i = 0; i < lots.length; i++) {
+    if (shares[i] == 0) {
+      carried += costs[i];
+      continue;
+    }
+    keptShares.add(shares[i]);
+    keptCosts.add(costs[i] + carried);
+    carried = 0;
+  }
+  // sharesAfter ≥ 1，一定有一批分到股數
+  keptCosts[keptCosts.length - 1] += carried;
+
+  lots
+    ..clear()
+    ..addAll([
+      for (var i = 0; i < keptShares.length; i++)
+        _FifoLot(
+          quantity: keptShares[i].toDouble(),
+          costPerShare: keptCosts[i] / keptShares[i],
+        ),
+    ]);
+  return toRealized;
 }
 
 /// FIFO lot（先進先出批次）

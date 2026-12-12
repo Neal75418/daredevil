@@ -144,20 +144,50 @@ void main() {
   // addSellTransaction
   // ==========================================
   group('addSellTransaction', () {
+    // 賣出不在寫入前比對持倉：寫入後由 _recalculatePosition 的 FIFO 判斷，
+    // 批次不夠就拋錯、transaction rollback（持倉不會被更新）
+    void verifyPositionNotWritten() {
+      verifyNever(
+        () => mockDb.updatePortfolioPosition(
+          id: any(named: 'id'),
+          quantity: any(named: 'quantity'),
+          avgCost: any(named: 'avgCost'),
+          realizedPnl: any(named: 'realizedPnl'),
+          totalDividendReceived: any(named: 'totalDividendReceived'),
+        ),
+      );
+      verifyNever(() => mockDb.upsertPortfolioPosition(any()));
+    }
+
     test(
       'throws ValidationException(sellExceedsHolding) when selling more than held',
       () async {
-        when(() => mockDb.getPortfolioPosition('2330')).thenAnswer(
-          (_) async => PortfolioPositionEntry(
-            id: 1,
-            symbol: '2330',
-            quantity: 500,
-            avgCost: 500,
-            realizedPnl: 0,
-            totalDividendReceived: 0,
-            createdAt: DateTime(2025, 1, 1),
-            updatedAt: DateTime(2025, 1, 1),
-          ),
+        when(() => mockDb.insertTransaction(any())).thenAnswer((_) async => 1);
+        when(() => mockDb.getTransactionsForSymbol('2330')).thenAnswer(
+          (_) async => [
+            PortfolioTransactionEntry(
+              id: 1,
+              symbol: '2330',
+              txType: 'BUY',
+              date: DateTime(2025, 1, 10),
+              quantity: 500,
+              price: 500,
+              fee: 0,
+              tax: 0,
+              createdAt: DateTime(2025, 1, 10),
+            ),
+            PortfolioTransactionEntry(
+              id: 2,
+              symbol: '2330',
+              txType: 'SELL',
+              date: DateTime(2025, 1, 15),
+              quantity: 1000,
+              price: 500,
+              fee: 0,
+              tax: 0,
+              createdAt: DateTime(2025, 1, 15),
+            ),
+          ],
         );
 
         await expectLater(
@@ -169,15 +199,29 @@ void main() {
           ),
           throwsValidationException('portfolio.sellExceedsHolding'),
         );
+        verifyPositionNotWritten();
       },
     );
 
     test(
       'throws ValidationException(sellExceedsHolding) when no position exists',
       () async {
-        when(
-          () => mockDb.getPortfolioPosition('2330'),
-        ).thenAnswer((_) async => null);
+        when(() => mockDb.insertTransaction(any())).thenAnswer((_) async => 1);
+        when(() => mockDb.getTransactionsForSymbol('2330')).thenAnswer(
+          (_) async => [
+            PortfolioTransactionEntry(
+              id: 1,
+              symbol: '2330',
+              txType: 'SELL',
+              date: DateTime(2025, 1, 15),
+              quantity: 1000,
+              price: 500,
+              fee: 0,
+              tax: 0,
+              createdAt: DateTime(2025, 1, 15),
+            ),
+          ],
+        );
 
         await expectLater(
           () => repository.addSellTransaction(
@@ -188,6 +232,7 @@ void main() {
           ),
           throwsValidationException('portfolio.sellExceedsHolding'),
         );
+        verifyPositionNotWritten();
       },
     );
 
@@ -718,11 +763,11 @@ void main() {
   // I5 regression: FIFO 一致性守衛
   // ==================================================
   //
-  // updateTransaction 不像 addSellTransaction 會在寫入前驗證持倉，因此編輯
-  // 既有 BUY 把數量改小到不足以 cover 之前 SELL 的話，FIFO 迴圈會耗盡 lots
-  // 但 remainingToSell 仍 > 0 → 之前是 silently 結束，realizedPnl 少算掉
-  // 未配對的成本。修法是在 _recalculatePosition 的 SELL 迴圈後 throw，
-  // transaction 同步 rollback。
+  // 賣出、修改、刪除都不在寫入前比對持倉，一律由 _recalculatePosition 的
+  // FIFO 守衛擋：例如編輯既有 BUY 把數量改小到不足以 cover 之前的 SELL，
+  // FIFO 迴圈耗盡 lots 但 remainingToSell 仍 > 0。沒有守衛時迴圈會默默結束、
+  // realizedPnl 少算未配對的成本；守衛在 SELL 迴圈後 throw，transaction
+  // 同步 rollback。
   group(
     'I5 regression: FIFO sellExceedsHolding guard in _recalculatePosition',
     () {
