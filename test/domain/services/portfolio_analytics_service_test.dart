@@ -76,6 +76,43 @@ void main() {
       expect(result.totalCostBasis, equals(500000.0)); // 持倉成本不變
     });
 
+    test('總報酬加上退還股款', () {
+      // 買 1000 @50、減資成 900 股退 1000 元；現價等於調整後均價 → 沒賺沒賠
+      const price = 49000 / 900;
+      final result = service.calculatePerformance(
+        transactions: [
+          createTestPortfolioTransaction(
+            symbol: 'A',
+            txType: 'BUY',
+            date: DateTime(2026, 10, 1),
+            quantity: 1000,
+            price: 50,
+            fee: 0,
+          ),
+          createTestPortfolioTransaction(
+            symbol: 'A',
+            txType: 'ADJUST',
+            date: DateTime(2026, 11, 2),
+            quantity: 900,
+            price: 1000,
+            fee: 0,
+          ),
+        ],
+        positions: [
+          createTestPortfolioPosition(
+            symbol: 'A',
+            quantity: 900,
+            avgCost: price,
+          ),
+        ],
+        currentPrices: {'A': price},
+        stocksMap: {},
+        periodInputs: null,
+      );
+
+      expect(result.totalReturn, closeTo(0, 1e-9));
+    });
+
     test('returns 0 total return when costBasis is 0', () {
       final result = service.calculatePerformance(
         transactions: [
@@ -887,6 +924,258 @@ void main() {
         asOf: days.last,
       );
       expect(r.daily, closeTo(10, 1e-9));
+    });
+
+    group('遇到股數調整', () {
+      DateTime nov(int day) => DateTime(2026, 11, day);
+
+      /// 11 月 [from] 到 [to] 日的平日
+      List<DateTime> novDays(int from, int to) => [
+        for (var d = from; d <= to; d++)
+          if (nov(d).weekday <= DateTime.friday) nov(d),
+      ];
+
+      final buyA = tx('A', 'BUY', DateTime(2026, 10, 1), price: 50);
+
+      PortfolioTransactionEntry adjustA(
+        DateTime date,
+        double sharesAfter, {
+        double refund = 0,
+      }) => tx('A', 'ADJUST', date, quantity: sharesAfter, price: refund);
+
+      /// B 每個平日都有收盤，讓 A 停止買賣的日子也算交易日
+      PeriodReturns adjusted({
+        required List<PortfolioTransactionEntry> transactions,
+        required Map<DateTime, double> closesOfA,
+        required DateTime asOf,
+      }) => returnsOf(
+        transactions: transactions,
+        closeHistory: {
+          'A': [
+            for (final MapEntry(key: day, value: close) in closesOfA.entries)
+              bar('A', day, close),
+          ],
+          'B': [for (final d in novDays(2, asOf.day)) bar('B', d, 1000)],
+        },
+        asOf: asOf,
+      );
+
+      test('調整之後才開始的窗口，期初用調整後股數（設定，不是加上去）', () {
+        final r = adjusted(
+          transactions: [
+            buyA,
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            adjustA(nov(2), 4000),
+          ],
+          closesOfA: {for (final d in novDays(2, 20)) d: 25.0, nov(23): 30.0},
+          asOf: nov(23),
+        );
+        // A 4000 股 25 → 30，B 10 萬不動；加上去的寫法是 11.11
+        expect(r.weekly, closeTo(10, 1e-9));
+      });
+
+      test('期初就是調整那天：用調整後股數照算', () {
+        final r = adjusted(
+          transactions: [
+            buyA,
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            adjustA(nov(16), 4000),
+          ],
+          closesOfA: {for (final d in novDays(2, 20)) d: 25.0, nov(23): 30.0},
+          asOf: nov(23),
+        );
+        expect(r.weekly, closeTo(10, 1e-9));
+      });
+
+      test('同一天先記買進、後記調整：期初持股照調整排在前算', () {
+        final r = adjusted(
+          transactions: [
+            buyA,
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            tx('A', 'BUY', nov(2), quantity: 100, price: 25),
+            adjustA(nov(2), 4000),
+          ],
+          closesOfA: {for (final d in novDays(2, 20)) d: 25.0, nov(23): 30.0},
+          asOf: nov(23),
+        );
+        // A 4100 股；照輸入順序走是 4000 股
+        expect(r.weekly, closeTo(4100 * 5 / (4100 * 25 + 100000) * 100, 1e-9));
+      });
+
+      test('資料日之後的調整不影響：期初、期末都用原本的股數', () {
+        final r = adjusted(
+          transactions: [
+            buyA,
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            adjustA(nov(24), 4000),
+          ],
+          closesOfA: {for (final d in novDays(2, 20)) d: 100.0, nov(23): 120.0},
+          asOf: nov(23),
+        );
+        // A 1000 股 100 → 120，B 10 萬不動
+        expect(r.weekly, closeTo(10, 1e-9));
+      });
+
+      test('補記偏晚：調整日落在窗口內是「—」，調整後的窗口照算', () {
+        // 1 拆 4 在 11/9 恢復（中間沒停牌），11/19 才補記
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(19), 4000)],
+          closesOfA: {
+            for (final d in novDays(2, 6)) d: 100.0,
+            for (final d in novDays(9, 23)) d: 25.0,
+          },
+          asOf: nov(23),
+        );
+        expect(r.weekly, isNull);
+        expect(r.daily, closeTo(0, 1e-9));
+      });
+
+      test('補記日期在停止買賣期間：恢復買賣那天的窗口是「—」', () {
+        // 減資 10%、每股退 1 元：參考價 54.44，跳動低於斷點門檻
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(11), 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(2, 9)) d: 50.0, nov(16): 54.44},
+          asOf: nov(16),
+        );
+        // 沒擋是 +8.88%
+        expect(r.daily, isNull);
+      });
+
+      test('恢復買賣日是補記日起第 10 個收盤：找得到，窗口是「—」', () {
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(2), 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(2, 12)) d: 50.0, nov(17): 54.44},
+          asOf: nov(17),
+        );
+        expect(r.daily, isNull);
+      });
+
+      test('恢復買賣日是第 11 個收盤：找不到，照算（已知限制）', () {
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(2), 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(2, 13)) d: 50.0, nov(17): 54.44},
+          asOf: nov(17),
+        );
+        expect(r.daily, closeTo((54.44 - 50) / 50 * 100, 1e-9));
+      });
+
+      test('補記之後前 10 個收盤以外才缺一天：不擋', () {
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(2), 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(2, 13)) d: 50.0, nov(17): 50.0},
+          asOf: nov(17),
+        );
+        // 往後找不設上限的寫法是 null
+        expect(r.daily, closeTo(0, 1e-9));
+      });
+
+      test('補記到停止買賣之間有一天沒成交：取最後一個停止買賣點', () {
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(2), 900, refund: 1000)],
+          closesOfA: {
+            for (final d in novDays(2, 10))
+              if (d != nov(4)) d: 50.0,
+            nov(13): 54.44,
+          },
+          asOf: nov(13),
+        );
+        // 取第一個（11/5）的寫法是 +8.88%
+        expect(r.daily, isNull);
+      });
+
+      group('補記日期早於讀到的日線（第一天 11/2）', () {
+        // 恢復買賣日 11/11 是讀到的第 6 個收盤，10/26 休市
+        PeriodReturns resumedOn11(DateTime adjustDate) => adjusted(
+          transactions: [buyA, adjustA(adjustDate, 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(2, 6)) d: 50.0, nov(11): 54.44},
+          asOf: nov(11),
+        );
+
+        test('中間 4 個交易日（不算休市），加起來是第 10 個收盤：找得到，窗口是「—」', () {
+          expect(resumedOn11(DateTime(2026, 10, 26)).daily, isNull);
+        });
+
+        test('中間 5 個交易日，加起來是第 11 個收盤：找不到，照算', () {
+          expect(
+            resumedOn11(DateTime(2026, 10, 23)).daily,
+            closeTo((54.44 - 50) / 50 * 100, 1e-9),
+          );
+        });
+
+        test('很久以前的調整：之後有一天沒成交不擋', () {
+          final r = adjusted(
+            transactions: [
+              tx('A', 'BUY', DateTime(2025, 1, 2), price: 50),
+              adjustA(DateTime(2025, 3, 3), 900),
+            ],
+            closesOfA: {
+              for (final d in novDays(2, 10))
+                if (d != nov(5)) d: 50.0,
+              nov(11): 55.0,
+            },
+            asOf: nov(11),
+          );
+          expect(r.weekly, closeTo(10, 1e-9));
+        });
+      });
+
+      test('讀到的日線裡沒有收盤的日子不扣額度', () {
+        // A 11/9 才有收盤；補記日起第 7 個收盤（11/18）恢復買賣
+        final r = adjusted(
+          transactions: [buyA, adjustA(nov(3), 900, refund: 1000)],
+          closesOfA: {for (final d in novDays(9, 16)) d: 50.0, nov(18): 54.44},
+          asOf: nov(18),
+        );
+        expect(r.daily, isNull);
+      });
+
+      test('調整後已賣光的股票，賣光後有一天沒成交不擋', () {
+        final r = adjusted(
+          transactions: [
+            buyA,
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            adjustA(nov(2), 4000),
+            tx('A', 'SELL', nov(3), quantity: 4000, price: 25),
+          ],
+          closesOfA: {
+            for (final d in novDays(2, 13))
+              if (d != nov(9)) d: 25.0,
+          },
+          asOf: nov(13),
+        );
+        // 期初 11/6 只剩 B，不動
+        expect(r.weekly, closeTo(0, 1e-9));
+      });
+
+      test('期初沒有持股、窗口內買進後又調整：「—」', () {
+        final r = adjusted(
+          transactions: [
+            tx('B', 'BUY', DateTime(2026, 10, 1), quantity: 100, price: 1000),
+            tx('A', 'BUY', nov(10), price: 100),
+            adjustA(nov(12), 4000),
+          ],
+          closesOfA: {
+            for (final d in novDays(2, 11)) d: 100.0,
+            nov(12): 25.0,
+            nov(13): 25.0,
+          },
+          asOf: nov(13),
+        );
+        expect(r.weekly, isNull);
+      });
+
+      test('期初還沒有收盤的股票、期初前有調整：「—」', () {
+        // 交易都不早於讀到的第一天，既有的「期初價值未知」檢查擋不到
+        final r = adjusted(
+          transactions: [
+            tx('A', 'BUY', nov(4), price: 10),
+            adjustA(nov(5), 500),
+          ],
+          closesOfA: {for (final d in novDays(18, 20)) d: 10.0},
+          asOf: nov(20),
+        );
+        expect(r.weekly, isNull);
+      });
     });
 
     group('年化（持有天數量到資料日）', () {

@@ -357,10 +357,15 @@ group('期間報酬遇到股數調整', () {
     // 11/11、11/12 沒有，11/13 是 54.44；asOf 11/13
     expect(r.daily, isNull); // 取第一個的寫法是 +8.88%
   });
-  test('補記日期早於讀到的日線：從讀到的第一個收盤開始數', () {
-    // ADJUST 10/20；A 收盤 11/2–11/6 是 50，11/9、11/10 沒有，11/11 是 54.44；asOf 11/11
-    expect(r.daily, isNull);
+  group('補記日期早於讀到的日線（第一天 11/2）', () {
+    // A 收盤 11/2–11/6 是 50，11/9、11/10 沒有，11/11（讀到的第 6 個）是 54.44；asOf 11/11
+    // 補記 10/26（休市，到 11/2 有 4 個交易日）→ 加起來第 10 個，r.daily 是 null
+    // 補記 10/23（5 個交易日）→ 第 11 個，r.daily 是 +8.88%（已知限制）
+    // 補記 2025/3/3、A 11/5 沒成交 → r.weekly 照算
   });
+  test('讀到的日線裡沒有收盤的日子不扣額度', ...);
+  test('調整後已賣光的股票，賣光後有一天沒成交不擋', ...);
+  test('期初沒有持股、窗口內買進後又調整：「—」', ...);
   test('期初還沒有收盤的股票（新上市）期初前有調整：「—」', () {
     // B 收盤 11/2–11/20；A 收盤只有 11/18–11/20（10）；A BUY 1000 @10 11/4、ADJUST 11/5 → 500；asOf 11/20
     // A 只有這一筆買進，不套共同設定的 10/1 買進：有早於讀到的第一天的交易時，既有檢查會先回 null，這條就釘不住迴圈的 adjust case
@@ -388,7 +393,8 @@ test('調整後賣光再買，進場日換成新的買進', () {
   - `_PeriodReturnCalculator`：建構時把 `transactions` 依 `sortPortfolioTransactions` 排好存起來（欄位仍叫 `transactions`）。
   - `_holdings`：`ADJUST` → `held[symbol] = tx.quantity`。
   - 在建構式算好每筆 `ADJUST`（日期 ≤ 資料日）的 [補記日期, 生效日]。生效日：這檔收盤裡日期 ≥ 補記日期的前 `PortfolioParams.adjustEffectiveSearchCloses` 個；每個用 `lastKeyBefore` 找前一個收盤（沒有就不是候選），`_suspendedBetween(前一個, 這個)` 為真就是候選；取最後一個候選，沒有就是補記日期。這檔沒有收盤列時生效日就是補記日期。
-  - `_windowReturn` 一開頭：有任何一段 `生效日.isAfter(start)`（補記日期 ≤ 資料日已在算的時候篩過）→ 回 null。
+  - 補記日期早於讀到的第一天時，先從 N 扣掉補記日期（含）到讀到的第一天（不含）之間的交易日數，最低 0。
+  - `_windowReturn` 算出期初持股後：期初持有的股票有一筆 `生效日.isAfter(start)` → 回 null（生效日不早於補記日期，所以窗口內補記的也含在內）。期初沒有持有、窗口內才買進又調整的，由現金流迴圈擋。
   - `_windowReturn` 的現金流迴圈加 `case TransactionTypes.adjust: return null;`（迴圈只會走到窗口內、或期初還沒有收盤的股票的交易，兩種都是「含調整的窗口」）。
   - 類別 doc 的「算不出來」清單補上股數調整。
   - `holdingEntryDate`：改用 `sortPortfolioTransactions`；另外累計含股票股利的 `total`；`ADJUST` 且 `total > 0` 時 `[held, total - held] = allocateShares([held, total - held], after)`、`total = after`，`held <= 0` 時 `entry = null`；賣出時 `total` 也扣、最低 0。註解補上兩份分配是已知近似（設計「收盤摘要的持股列」）。
@@ -495,6 +501,7 @@ group('investedDays', () {
   - `TransactionType.adjust('ADJUST')`，`i18nKey`＝`portfolio.txAdjust`。
   - `PortfolioNotifier.addAdjust({required String symbol, required DateTime date, required int sharesAfter, required double refund, String? note})`。
   - `AddTransactionSheet({..., bool adjustMode = false})`；`existingTx` 是 `ADJUST` 時也進股數調整模式。
+  - `PortfolioNotifier.latestCloseDate(String symbol)` → `Future<DateTime?>`：用 `getLatestPrice` 讀這檔最新一列，正規化後的日期；沒有列或那一列沒有收盤時回 null（不放進 `portfolioProvider` 的狀態，理由見設計「畫面」的驗證）。
   - `positionTransactionsProvider` 回傳照 `sortPortfolioTransactions` 排好的 list。
 
 i18n（zh-TW／en）：
@@ -507,6 +514,7 @@ i18n（zh-TW／en）：
 | `adjustDate` | 生效日（恢復買賣日或新股上市日） | Effective date (trading resumes or new shares list) |
 | `adjustDatePlaceholder` | 請選擇日期 | Select a date |
 | `adjustDateRequired` | 請選擇生效日 | Select the effective date |
+| `adjustDateNoClose` | 這檔到這天還沒有收盤，等恢復買賣、收盤更新後再記 | No closing price up to this date yet. Record it after trading resumes and prices update |
 | `adjustSharesAfter` | 調整後股數 | Shares after adjustment |
 | `adjustSharesBefore` | 這天交易前持有 {} 股 | Held {} shares before this day's trades |
 | `adjustRefund` | 退還股款（選填） | Capital returned (optional) |
@@ -518,6 +526,7 @@ i18n（zh-TW／en）：
   - `add_transaction_sheet_test.dart`（股數調整模式，`positionTransactionsProvider` override 成固定交易；假 notifier 也覆寫 `updateTransaction` 並記錄參數）：
     - 不顯示類型選擇；股票不能清除；日期顯示「請選擇日期」（en：Select a date）。
     - 沒選日期就送出：顯示 `adjustDateRequired`，notifier 的 `addAdjust` 沒被呼叫。
+    - 這檔最新收盤的日期早於選的日期（選本月 1 號、假 notifier 的 `latestCloseDate` 回上個月最後一天）：顯示 `adjustDateNoClose`，`addAdjust` 沒被呼叫；等於選的日期、或回 null 時照常送出。編輯既有調整時同樣會擋。
     - 股數欄輸入 `12.5` 只留下 `125`。
     - 選日期（點日期欄 → 對話框點 `1` → OK）、填 4000、退款留空、送出：`addAdjust` 收到 `symbol 2330、date DateTime(now.year, now.month, 1)、sharesAfter 4000、refund 0`，`now` 用 `DeviceTime.now()`。點 1 號是因為對話框開在本月、`lastDate` 是今天，1 號一定選得到；點其他日子會隨執行日期變成不能選。
     - 編輯既有調整（股數 4000、退款 1000），不改任何欄位就送出：`updateTransaction` 收到 `quantity: 4000`、`price: 1000`；股數欄顯示「4000」，不是「4000.0」。
@@ -534,7 +543,7 @@ i18n（zh-TW／en）：
   - provider：enum 值、`addAdjust`、`positionTransactionsProvider` 排序。加 enum 值後，編譯器會指出 `i18nKey` 與持股明細頁復原的 switch，兩處都補上。
   - 表單：
     - 股數調整模式：編輯時股數欄預填 `tx.quantity.round().toString()`、退款欄 `tx.price > 0` 才預填，整數不帶「.0」；標題 `adjustTitle`；不顯示類型選擇；股票鎖住；日期 `DateTime?`、新增時不預設；股數欄 `FilteringTextInputFormatter.digitsOnly`，`helperText` 是 `adjustSharesBefore`（選了日期、交易讀到時才顯示，用 `sharesHeldBefore(..., excludeId: widget.existingTx?.id)`；整數不帶小數，有零股時到小數第 2 位）；退款欄選填、`TWD`；備註。
-    - 驗證：沒日期 → `adjustDateRequired`；股數用 `int.tryParse` 解析，解析不了或小於 1 → `adjustSharesInvalid`；退款填了但解析不了 → `invalidInput`。
+    - 驗證：沒日期 → `adjustDateRequired`；`PortfolioNotifier.latestCloseDate(symbol)` 不是 null、且早於選的日期 → `adjustDateNoClose`（新增與編輯都驗，送出時才讀）；股數用 `int.tryParse` 解析，解析不了或小於 1 → `adjustSharesInvalid`；退款填了但解析不了 → `invalidInput`。
     - `_submit`：編輯照舊呼叫 `updateTransaction`（股數調整傳 `quantity: 股數`、`price: 退款`）；新增改成對 `_txType` 的窮舉 `switch`，含 `adjust` → `addAdjust`。
     - `showDatePicker` 補 `currentDate: DeviceTime.now()`。
   - 持股明細頁：

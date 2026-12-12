@@ -7,6 +7,7 @@ import 'package:daredevil/core/constants/transaction_types.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 import 'package:daredevil/domain/models/dividend_context.dart';
 
 /// 投資組合績效分析服務
@@ -56,19 +57,25 @@ class PortfolioAnalyticsService {
     // 避免僅用持倉成本（totalCostBasis）導致已實現損益膨脹回報率
     double totalHistoricalBuyCost = 0;
     double totalSellProceeds = 0;
+    double totalCapitalReturned = 0;
     for (final tx in transactions) {
-      if (tx.txType == TransactionTypes.buy) {
-        totalHistoricalBuyCost += tx.quantity * tx.price + tx.fee;
-      } else if (tx.txType == TransactionTypes.sell) {
-        totalSellProceeds += tx.quantity * tx.price - tx.fee - tx.tax;
+      switch (tx.txType) {
+        case TransactionTypes.buy:
+          totalHistoricalBuyCost += tx.quantity * tx.price + tx.fee;
+        case TransactionTypes.sell:
+          totalSellProceeds += tx.quantity * tx.price - tx.fee - tx.tax;
+        case TransactionTypes.adjust:
+          totalCapitalReturned += tx.price;
       }
     }
 
-    // 總報酬 = (當前市值 + 已收股利 + 已賣出收入 - 歷史總買入成本) / 歷史總買入成本
+    // 總報酬 = (當前市值 + 已收股利 + 已賣出收入 + 退還股款 - 歷史總買入成本)
+    // / 歷史總買入成本
     final totalReturn = totalHistoricalBuyCost > 0
         ? ((totalMarketValue +
                       totalDividends +
-                      totalSellProceeds -
+                      totalSellProceeds +
+                      totalCapitalReturned -
                       totalHistoricalBuyCost) /
                   totalHistoricalBuyCost) *
               100
@@ -208,14 +215,16 @@ class PortfolioAnalyticsService {
 ///   均價）計值，與總報酬同一套
 ///
 /// 算不出來（回 null）：期初市值加買進成本不為正；期初持有、又沒有任何價格
-/// 可用；有持股的股票除權息資料不完整、窗口內有股票股利入帳、或持有期間的
-/// 收盤序列有水位斷點（停牌後恢復，且跳動超過門檻：分割、減資）
+/// 可用；有持股的股票除權息資料不完整、窗口內有股票股利入帳或股數調整、期初
+/// 持有的股票有一筆股數調整已補記但還沒到生效日（見 [_adjustEffectiveDay]）、
+/// 或持有期間的收盤序列有水位斷點（停牌後恢復，且跳動超過門檻：分割、減資）
 class _PeriodReturnCalculator {
   _PeriodReturnCalculator({
-    required this.transactions,
+    required List<PortfolioTransactionEntry> transactions,
     required PeriodReturnInputs inputs,
     required this.fallbackPrices,
-  }) : _end = DateContext.normalize(inputs.asOf),
+  }) : transactions = sortPortfolioTransactions(transactions),
+       _end = DateContext.normalize(inputs.asOf),
        _dividendContext = inputs.dividendContext {
     for (final MapEntry(key: symbol, value: rows)
         in inputs.closeHistory.entries) {
@@ -227,11 +236,21 @@ class _PeriodReturnCalculator {
         _tradingDays.add(day);
       }
     }
+    for (final tx in this.transactions) {
+      if (tx.txType != TransactionTypes.adjust) continue;
+      final day = DateContext.normalize(tx.date);
+      if (day.isAfter(_end)) continue;
+      _adjustments.add((
+        symbol: tx.symbol,
+        effectiveDay: _adjustEffectiveDay(tx.symbol, day),
+      ));
+    }
   }
 
   /// 持股數小於等於這個值當成沒有持股（買賣股數加總留下的浮點殘量）
   static const _quantityEpsilon = 1e-9;
 
+  /// 照 [sortPortfolioTransactions] 排好
   final List<PortfolioTransactionEntry> transactions;
 
   /// 沒有任何收盤列的股票用來計值的價格
@@ -241,6 +260,9 @@ class _PeriodReturnCalculator {
   final DividendContextLookup _dividendContext;
   final _closes = <String, SplayTreeMap<DateTime, double>>{};
   final _tradingDays = SplayTreeSet<DateTime>();
+
+  /// 補記日期不晚於資料日的每筆股數調整
+  final _adjustments = <({String symbol, DateTime effectiveDay})>[];
 
   PeriodReturns calculate({
     required double totalReturn,
@@ -258,6 +280,46 @@ class _PeriodReturnCalculator {
     );
   }
 
+  /// 股數調整的生效日：從補記日期 [adjustDay]（含）往後的前幾個收盤（見
+  /// [_effectiveSearchCloses]）裡，最後一個跟前一個收盤之間有停止買賣
+  /// （[_suspendedBetween]）的收盤日；找不到就是補記日期。
+  ///
+  /// 補記日期可能填得比恢復買賣日早（例如減資基準日）：期初落在兩者之間的
+  /// 窗口，期初是「新股數 × 調整前收盤」，小額減資的跳動又低於斷點門檻，會
+  /// 算出假報酬。取最後一個：股票在真正停止買賣之前剛好有一天沒成交時，第一
+  /// 個會停在恢復買賣日之前。前一個收盤可以早於補記日期。
+  DateTime _adjustEffectiveDay(String symbol, DateTime adjustDay) {
+    var effective = adjustDay;
+    final series = _closes[symbol];
+    if (series == null) return effective;
+    final candidates = series.keys
+        .where((day) => !day.isBefore(adjustDay))
+        .take(_effectiveSearchCloses(adjustDay));
+    for (final day in candidates) {
+      final previous = series.lastKeyBefore(day);
+      if (previous != null && _suspendedBetween(previous, day)) {
+        effective = day;
+      }
+    }
+    return effective;
+  }
+
+  /// 找生效日時往後看幾個收盤。補記日期早於讀到的日線時，中間的收盤沒讀到，
+  /// 當成每個交易日都有、先從額度扣掉：讀到的第一天每天往後移，不扣的話很久
+  /// 以前的調整永遠有額度，之後任何一天沒成交都會被當成停止買賣
+  int _effectiveSearchCloses(DateTime adjustDay) {
+    final firstDay = _tradingDays.first;
+    var closes = PortfolioParams.adjustEffectiveSearchCloses;
+    for (
+      var day = adjustDay;
+      closes > 0 && day.isBefore(firstDay);
+      day = DateTime(day.year, day.month, day.day + 1)
+    ) {
+      if (TaiwanCalendar.isTradingDay(day)) closes--;
+    }
+    return closes;
+  }
+
   /// [start] 收盤到資料日收盤的報酬（%）
   double? _windowReturn(DateTime start) {
     final heldAtStart = {
@@ -272,6 +334,17 @@ class _PeriodReturnCalculator {
             when _closeOnOrBefore(series, start) == null)
           symbol,
     };
+
+    // 期初的股數跟期初的收盤可能對不上：補記日期在窗口內時，股數是調整前的、
+    // 補記偏晚的話收盤已經是調整後的；在期初或之前時，股數是調整後的、收盤還是
+    // 調整前的
+    if (_adjustments.any(
+      (adjustment) =>
+          adjustment.effectiveDay.isAfter(start) &&
+          heldAtStart.contains(adjustment.symbol),
+    )) {
+      return null;
+    }
 
     // 收盤列從期初之後才開始、但交易早於讀到的日線：之前可能有行情只是沒讀到
     // （長期停牌後恢復），期初價值未知
@@ -304,6 +377,10 @@ class _PeriodReturnCalculator {
         case TransactionTypes.dividendStock:
           // 入帳那天股數跳一截，價格沒有對應的調整（除權在更早之前）
           return null;
+        case TransactionTypes.adjust:
+          // 期初有持有、也有收盤的已在前面擋下。走到這裡的是期初沒有持有、或期初
+          // 還沒有收盤的股票，退款沒有算成流入
+          return null;
       }
     }
 
@@ -329,12 +406,15 @@ class _PeriodReturnCalculator {
     for (final tx in transactions) {
       final txDay = DateContext.normalize(tx.date);
       if (inclusive ? txDay.isAfter(day) : !txDay.isBefore(day)) continue;
-      final delta = switch (tx.txType) {
-        TransactionTypes.buy || TransactionTypes.dividendStock => tx.quantity,
-        TransactionTypes.sell => -tx.quantity,
-        _ => 0.0,
+      final before = held[tx.symbol] ?? 0;
+      held[tx.symbol] = switch (tx.txType) {
+        TransactionTypes.buy ||
+        TransactionTypes.dividendStock => before + tx.quantity,
+        TransactionTypes.sell => before - tx.quantity,
+        // 記的是調整後的整個持股，不是變動量
+        TransactionTypes.adjust => tx.quantity,
+        _ => before,
       };
-      held[tx.symbol] = (held[tx.symbol] ?? 0) + delta;
     }
     return held;
   }

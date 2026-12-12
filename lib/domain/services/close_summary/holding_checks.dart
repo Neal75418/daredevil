@@ -10,7 +10,9 @@ import 'package:daredevil/core/constants/close_summary_params.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/constants/transaction_types.dart';
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/share_allocation.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 import 'package:daredevil/domain/services/alert/alert_target_calculator.dart';
 
 /// 「8 日未達 +1R」的狀態
@@ -76,30 +78,44 @@ class HoldingCheck {
 /// 沒有買進、或買進的股數已經賣光時回 null。這時就算持股數還大於 0，剩下
 /// 的通常是股票股利配來、成本為 0 的那批，不算成本守門價。
 ///
-/// 只累計買進與賣出：股票股利配來的股數可以一起賣掉，所以賣出可能超過
+/// 賣出先扣買進的部分：股票股利配來的股數可以一起賣掉，所以賣出可能超過
 /// 買進的合計，累計到 0 以下就當成 0。
+///
+/// 股數調整把調整後股數依比例分給「買進的部分」與「股票股利的部分」。持股
+/// 重算是分給每一批，這裡只分兩份，有股票股利時買進的部分可能差幾股：之後
+/// 剛好賣到買進的部分賣光前後，進場日可能跟持股重算對不上。
 DateTime? holdingEntryDate(List<PortfolioTransactionEntry> transactions) {
-  final sorted = [...transactions]
-    ..sort((a, b) {
-      final byDate = a.date.compareTo(b.date);
-      return byDate != 0 ? byDate : a.createdAt.compareTo(b.createdAt);
-    });
   var held = 0.0;
+  // 含股票股利的總股數，股數調整時算股票股利的部分用
+  var total = 0.0;
   DateTime? entry;
-  for (final tx in sorted) {
+  for (final tx in sortPortfolioTransactions(transactions)) {
     switch (tx.txType) {
       case TransactionTypes.buy:
         if (held <= 0) entry = DateContext.normalize(tx.date);
         held += tx.quantity;
+        total += tx.quantity;
+      case TransactionTypes.dividendStock:
+        total += tx.quantity;
       case TransactionTypes.sell:
-        held -= tx.quantity;
-        if (held <= 0) {
-          held = 0;
-          entry = null;
-        }
+        held = _sharesAfterSell(held, tx.quantity);
+        total = _sharesAfterSell(total, tx.quantity);
+      case TransactionTypes.adjust:
+        if (total <= 0) continue;
+        final after = tx.quantity.round();
+        held = allocateShares([held, total - held], after).first.toDouble();
+        total = after.toDouble();
     }
   }
   return held > 0 ? entry : null;
+}
+
+/// 股數小於等於這個值當成 0（買賣股數加總留下的浮點殘量）
+const _quantityEpsilon = 1e-9;
+
+double _sharesAfterSell(double shares, double sold) {
+  final left = shares - sold;
+  return left > _quantityEpsilon ? left : 0;
 }
 
 /// [bars] 為升冪日線、最後一根是資料日，要涵蓋進場日之前 ATR 需要的根數。

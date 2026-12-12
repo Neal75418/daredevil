@@ -185,6 +185,113 @@ void main() {
       expect(holdingEntryDate(txs), day5);
     });
 
+    group('遇到股數調整', () {
+      final splitThenSellHalf = [
+        txOn(0, TransactionTypes.buy, 1000),
+        txOn(5, TransactionTypes.adjust, 4000, price: 0),
+        txOn(8, TransactionTypes.sell, 2000),
+      ];
+
+      test('1 拆 4 後賣掉一半，仍在持有（進場日不變）', () {
+        expect(holdingEntryDate(splitThenSellHalf), tradingDay(0));
+      });
+
+      test('調整後賣光再買，進場日換成新的買進', () {
+        final txs = [
+          ...splitThenSellHalf,
+          txOn(10, TransactionTypes.sell, 2000),
+          txOn(12, TransactionTypes.buy, 100),
+        ];
+        expect(holdingEntryDate(txs), tradingDay(12));
+      });
+
+      test('調整前賣過一部分：調整後的股數全歸買進的部分', () {
+        final txs = [
+          txOn(0, TransactionTypes.buy, 1000),
+          txOn(3, TransactionTypes.sell, 500),
+          txOn(5, TransactionTypes.adjust, 1000, price: 0),
+          txOn(8, TransactionTypes.sell, 500),
+        ];
+        expect(holdingEntryDate(txs), tradingDay(0));
+      });
+
+      test('連續兩次調整：第二次照第一次之後的股數分', () {
+        // 買進 1000、配股 1000 → 4000（各 2000）→ 8000（各 4000）
+        final txs = [
+          txOn(0, TransactionTypes.buy, 1000),
+          txOn(3, TransactionTypes.dividendStock, 1000, price: 0),
+          txOn(5, TransactionTypes.adjust, 4000, price: 0),
+          txOn(8, TransactionTypes.adjust, 8000, price: 0),
+          txOn(10, TransactionTypes.sell, 3999),
+        ];
+        expect(holdingEntryDate(txs), tradingDay(0));
+        expect(
+          holdingEntryDate([...txs, txOn(11, TransactionTypes.sell, 1)]),
+          isNull,
+        );
+      });
+
+      test('小數股賣光留下的浮點殘量當成 0，不影響之後的調整', () {
+        // 10.1 + 10.2 − 20.3 是負的、0.1 + 0.2 − 0.3 是正的，都不是 0
+        for (final (first, second, sold) in [
+          (10.1, 10.2, 20.3),
+          (0.1, 0.2, 0.3),
+        ]) {
+          final txs = [
+            txOn(0, TransactionTypes.buy, first),
+            txOn(1, TransactionTypes.buy, second),
+            txOn(2, TransactionTypes.sell, sold),
+            txOn(4, TransactionTypes.buy, 1),
+            txOn(6, TransactionTypes.adjust, 4, price: 0),
+          ];
+          expect(holdingEntryDate(txs), tradingDay(4), reason: '賣出 $sold');
+        }
+      });
+
+      test('買進的部分分到 0 股：null', () {
+        final txs = [
+          txOn(0, TransactionTypes.buy, 1),
+          txOn(3, TransactionTypes.dividendStock, 100, price: 0),
+          txOn(5, TransactionTypes.adjust, 10, price: 0),
+        ];
+        expect(holdingEntryDate(txs), isNull);
+      });
+
+      test('只剩 1 股、兩份一樣多：歸買進的部分', () {
+        final txs = [
+          txOn(0, TransactionTypes.buy, 1),
+          txOn(3, TransactionTypes.dividendStock, 1, price: 0),
+          txOn(5, TransactionTypes.adjust, 1, price: 0),
+          txOn(8, TransactionTypes.buy, 100),
+        ];
+        expect(holdingEntryDate(txs), tradingDay(0));
+      });
+
+      test('調整之前沒有持股：略過那筆調整', () {
+        final adjust = txOn(0, TransactionTypes.adjust, 4000, price: 0);
+        expect(holdingEntryDate([adjust]), isNull);
+        expect(
+          holdingEntryDate([adjust, txOn(3, TransactionTypes.buy, 1000)]),
+          tradingDay(3),
+        );
+      });
+
+      test('有股票股利：調整後股數照比例分，買進的部分賣光就是 null', () {
+        // 買進 1000、配股 1000 → 調整成 4000 時各 2000
+        final txs = [
+          txOn(0, TransactionTypes.buy, 1000),
+          txOn(3, TransactionTypes.dividendStock, 1000, price: 0),
+          txOn(5, TransactionTypes.adjust, 4000, price: 0),
+          txOn(8, TransactionTypes.sell, 1999),
+        ];
+        expect(holdingEntryDate(txs), tradingDay(0));
+        expect(
+          holdingEntryDate([...txs, txOn(9, TransactionTypes.sell, 1)]),
+          isNull,
+        );
+      });
+    });
+
     test('只有股利、沒有買進 → null', () {
       final txs = [txOn(3, TransactionTypes.dividendCash, 500)];
       expect(holdingEntryDate(txs), isNull);
