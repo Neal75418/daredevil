@@ -22,6 +22,19 @@ abstract final class PortfolioParams {
   /// 一年的天數（換算年化用）
   static const daysPerYear = 365;
 
-  /// 持有滿這麼多天才換算年化報酬（未滿一年的報酬外推成一年沒有意義）
+  /// 本金平均放滿這麼多天才換算年化報酬（`InvestedCapital.investedDays` 的
+  /// average）：未滿一年的報酬外推成一年沒有意義
   static const minAnnualizeDays = daysPerYear;
+
+  /// 本金最多的時候也要平均放滿這麼多天才換算年化報酬
+  /// （`InvestedCapital.investedDays` 的 atPeak）：半年，市值動 1% 時「一年後
+  /// 變成幾倍」大約最多動 2%
+  static const minPeakInvestedDays = daysPerYear / 2;
+
+  /// 找本金最多的時候，往回看這麼多天：一次性的大筆短線，一年後不再擋住數字
+  static const peakLookbackDays = daysPerYear;
+
+  /// 比較投入天數時的容差（天）：剛好滿一年時，浮點誤差會把天數算成
+  /// 364.99999999999994
+  static const investedDaysTolerance = 1e-9;
 }

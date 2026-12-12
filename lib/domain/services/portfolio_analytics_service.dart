@@ -9,6 +9,7 @@ import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 import 'package:daredevil/domain/models/dividend_context.dart';
+import 'package:daredevil/domain/services/portfolio_annualized_return.dart';
 
 /// 投資組合績效分析服務
 ///
@@ -91,10 +92,7 @@ class PortfolioAnalyticsService {
               for (final pos in positions)
                 pos.symbol: currentPrices[pos.symbol] ?? pos.avgCost,
             },
-          ).calculate(
-            totalReturn: totalReturn,
-            hasBuyCost: totalHistoricalBuyCost > 0,
-          );
+          ).calculate(marketValue: totalMarketValue);
 
     // 當前回撤（從成本基準計算，非歷史最大回撤）
     final maxDrawdown = _calculateCurrentDrawdown(
@@ -199,8 +197,8 @@ class PortfolioAnalyticsService {
   }
 }
 
-/// 期間報酬：日／週／月是近 1／5／20 個交易日的實際報酬，年化只在持有滿一年
-/// 後換算。
+/// 期間報酬：日／週／月是近 1／5／20 個交易日的實際報酬；年化只在錢放得夠
+/// 久時才換算，見 [InvestedCapital]。
 ///
 /// 交易日取日線裡所有收盤列的日期（依日期去重，同一天可能有不同時區寫法的
 /// 多筆列）。一個窗口是「期初那天收盤」到「資料日收盤」：
@@ -264,19 +262,21 @@ class _PeriodReturnCalculator {
   /// 補記日期不晚於資料日的每筆股數調整
   final _adjustments = <({String symbol, DateTime effectiveDay})>[];
 
-  PeriodReturns calculate({
-    required double totalReturn,
-    required bool hasBuyCost,
-  }) {
+  /// [marketValue] 資料日的持股市值，算年化用
+  PeriodReturns calculate({required double marketValue}) {
     final descending = _tradingDays.toList().reversed.toList();
     double? window(int tradingDaysBack) => descending.length > tradingDaysBack
         ? _windowReturn(descending[tradingDaysBack])
         : null;
+    final annualReturn = InvestedCapital(
+      transactions,
+      end: _end,
+    ).annualReturn(marketValue);
     return PeriodReturns(
       daily: window(PortfolioParams.dailyWindowTradingDays),
       weekly: window(PortfolioParams.weeklyWindowTradingDays),
       monthly: window(PortfolioParams.monthlyWindowTradingDays),
-      yearly: hasBuyCost ? _annualized(totalReturn) : null,
+      yearly: annualReturn == null ? null : annualReturn * 100,
     );
   }
 
@@ -496,18 +496,6 @@ class _PeriodReturnCalculator {
     }
     return false;
   }
-
-  /// 年化報酬（%）：首筆交易到資料日未滿 `PortfolioParams.minAnnualizeDays`
-  /// 天回 null；滿了用複利換算。總報酬低於 -100% 時年化為 -100%
-  double? _annualized(double totalReturn) {
-    final first = transactions
-        .map((tx) => DateContext.normalize(tx.date))
-        .reduce((a, b) => a.isBefore(b) ? a : b);
-    final days = _end.difference(first).inDays;
-    if (days < PortfolioParams.minAnnualizeDays) return null;
-    final growth = math.max(1 + totalReturn / 100, 0.0);
-    return (math.pow(growth, PortfolioParams.daysPerYear / days) - 1) * 100;
-  }
 }
 
 /// 投資組合績效資料
@@ -601,7 +589,8 @@ class PeriodReturns {
   /// 近 20 個交易日的報酬（%）；算不出來為 null
   final double? monthly;
 
-  /// 年化報酬（%）；持有未滿一年為 null
+  /// 年化報酬（%）；錢放得不夠久、換算沒有意義時為 null（見
+  /// `InvestedCapital.annualReturn`）
   final double? yearly;
 
   static const empty = PeriodReturns();

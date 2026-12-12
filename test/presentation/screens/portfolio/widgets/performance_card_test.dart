@@ -196,7 +196,7 @@ void main() {
       expect(find.text('0.00%'), findsNothing);
     });
 
-    testWidgets('年化的說明圖示提示「持有滿一年才換算」', (tester) async {
+    testWidgets('年化的說明圖示提示什麼時候才換算', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
         buildTestApp(PerformanceCard(performance: createPerformance())),

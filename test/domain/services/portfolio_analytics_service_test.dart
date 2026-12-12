@@ -1178,7 +1178,7 @@ void main() {
       });
     });
 
-    group('年化（持有天數量到資料日）', () {
+    group('年化（投入天數量到資料日）', () {
       final asOf = DateTime(2026, 11, 23);
 
       double? yearlyOf({
@@ -1226,7 +1226,7 @@ void main() {
         expect(yearlyOf(heldDays: 730, currentPrice: 121), closeTo(10, 1e-9));
       });
 
-      test('持有天數從第一筆交易算起（之後加碼不重算）', () {
+      test('分批加碼：每筆錢只算投入後的天數', () {
         final days = weekdays(asOf, 21);
         final r = returnsOf(
           transactions: [
@@ -1246,8 +1246,90 @@ void main() {
           },
           asOf: asOf,
         );
-        // 2024-11-23 到 2026-11-23 是 730 天，總報酬 21% → 年化 10%
-        expect(r.yearly, closeTo(10, 1e-9));
+        // 第二筆只放了 102 天，拿第一筆的 730 天換算會低估成 10%
+        expect(r.yearly, closeTo(17.2410784552, 1e-6));
+      });
+
+      test('分批投入未滿一年（兩年前 1 萬、30 天前 100 萬）→ null', () {
+        final days = weekdays(asOf, 21);
+        final r = returnsOf(
+          transactions: [
+            tx('A', 'BUY', DateTime(2024, 11, 23), quantity: 100, price: 100),
+            tx('A', 'BUY', DateTime(2026, 10, 24), quantity: 10000, price: 100),
+          ],
+          positions: [
+            createTestPortfolioPosition(
+              symbol: 'A',
+              quantity: 10100,
+              avgCost: 100,
+            ),
+          ],
+          currentPrices: {'A': 105},
+          closeHistory: {
+            'A': [for (final d in days) bar('A', d, 105)],
+          },
+          asOf: asOf,
+        );
+        // 幾乎全部的錢只放了 30 天，換算出來的年化其實是那 30 天的報酬
+        expect(r.yearly, isNull);
+      });
+
+      test('只買一次、100 天、市值 0 → null，不是 -100%', () {
+        expect(yearlyOf(heldDays: 100, currentPrice: 0), isNull);
+      });
+
+      test('零股剛好一年：投入天數的浮點誤差不會讓它變成未滿', () {
+        // 成本 11.3 + 20 = 31.3，投入天數算出來是 364.99999999999994
+        final r = returnsOf(
+          transactions: [
+            tx(
+              'A',
+              'BUY',
+              DateTime(2025, 11, 23),
+              quantity: 1,
+              price: 11.3,
+              fee: 20,
+            ),
+          ],
+          positions: [
+            createTestPortfolioPosition(
+              symbol: 'A',
+              quantity: 1,
+              avgCost: 11.3,
+            ),
+          ],
+          currentPrices: {'A': 46.95},
+          closeHistory: {
+            'A': [bar('A', asOf, 46.95)],
+          },
+          asOf: asOf,
+        );
+        expect(r.yearly, closeTo(50, 1e-9));
+      });
+
+      test('短期獲利賣光、空手兩年再進場：多拿回來的錢不滾利息', () {
+        final days = weekdays(asOf, 21);
+        final r = returnsOf(
+          transactions: [
+            tx('A', 'BUY', DateTime(2023, 4, 26), quantity: 1000, price: 100),
+            tx('A', 'SELL', DateTime(2023, 5, 26), quantity: 1000, price: 120),
+            tx('B', 'BUY', DateTime(2025, 5, 25), quantity: 1000, price: 100),
+          ],
+          positions: [
+            createTestPortfolioPosition(
+              symbol: 'B',
+              quantity: 1000,
+              avgCost: 100,
+            ),
+          ],
+          currentPrices: {'B': 100},
+          closeHistory: {
+            'B': [for (final d in days) bar('B', d, 100)],
+          },
+          asOf: asOf,
+        );
+        // 30 天賺 2 萬，之後 547 天沒漲
+        expect(r.yearly, closeTo(14.9535727050, 1e-8));
       });
 
       test('沒有任何買進紀錄 → 年化 null（不拿 0% 充數）', () {

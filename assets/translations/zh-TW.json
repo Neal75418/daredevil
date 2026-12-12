@@ -1482,7 +1482,7 @@
     "weekly": "週",
     "monthly": "月",
     "yearly": "年化",
-    "yearlyHint": "持有滿一年才換算成年化報酬",
+    "yearlyHint": "投入的資金平均放滿一年才換算成年化報酬；一次投入比原本多很多的錢時，會先暫停顯示",
     "totalReturn": "總報酬率",
     "maxDrawdown": "當前回撤",
     "industryAllocation": "產業配置",

@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 能補記分割／減資（`ADJUST` 交易），年化改用 XIRR 加投入天數門檻，編輯交易時鎖住股票與類型。
+**Goal:** 能補記分割／減資（`ADJUST` 交易），年化改用 XIRR、換算沒有意義時顯示「—」，編輯交易時鎖住股票與類型。
 
-**Architecture:** `ADJUST` 存在既有的交易表（`quantity`＝調整後股數、`price`＝退還股款總額），不改 schema。四個走交易紀錄的地方共用一個 data 層的排序函式。股數分配是 core 的純函式。XIRR 與投入天數放在 domain 的獨立檔，`_PeriodReturnCalculator` 呼叫它們。
+**Architecture:** `ADJUST` 存在既有的交易表（`quantity`＝調整後股數、`price`＝退還股款總額），不改 schema。四個走交易紀錄的地方共用一個 data 層的排序函式。股數分配是 core 的純函式。年化與它的門檻放在 domain 的獨立檔，由 `_PeriodReturnCalculator` 呼叫。
 
 **Tech Stack:** Flutter／Dart 3、Drift（日期存 ISO 文字）、Riverpod 3、mocktail、easy_localization。
 
@@ -27,7 +27,7 @@
   - `portfolio.adjustDuplicateDay`：「這檔這天已經有股數調整」
   - `portfolio.adjustSharesInvalid`：「調整後股數必須是正整數」
   - `portfolio.adjustRefundInvalid`：「退還股款必須大於或等於 0」
-- `PortfolioParams.adjustEffectiveSearchCloses = 10`；`PortfolioParams.investedDaysTolerance = 1e-9`（理由：有手續費時「∫ ÷ 最大值」可能算成 364.99999999999994，剛好滿一年的人會被判成未滿）；`portfolio.yearlyHint`＝「投入的資金累積滿一年才換算成年化報酬」。
+- `PortfolioParams.adjustEffectiveSearchCloses = 10`；`PortfolioParams.minPeakInvestedDays = daysPerYear / 2`；`PortfolioParams.peakLookbackDays = daysPerYear`；`PortfolioParams.investedDaysTolerance = 1e-9`（理由：浮點誤差可能把平均天數算成 364.99999999999994，剛好滿一年的人會被判成未滿）；`portfolio.yearlyHint`＝「投入的資金平均放滿一年才換算成年化報酬；一次投入比原本多很多的錢時，會先暫停顯示」。
 
 ## Review Focus
 
@@ -44,13 +44,13 @@
 | 檔案 | 動作 | 職責 |
 |:--|:--|:--|
 | `lib/core/constants/transaction_types.dart` | 改 | 加 `adjust = 'ADJUST'` |
-| `lib/core/constants/portfolio_params.dart` | 改 | 加 `adjustEffectiveSearchCloses`；`minAnnualizeDays` 註解改成投入天數 |
+| `lib/core/constants/portfolio_params.dart` | 改 | 加 `adjustEffectiveSearchCloses`、`minPeakInvestedDays`、`peakLookbackDays`、`investedDaysTolerance`；`minAnnualizeDays` 註解改成本金平均放的天數 |
 | `lib/core/utils/share_allocation.dart` | 新 | 整數分股（最大餘數法） |
 | `lib/data/repositories/portfolio_transaction_order.dart` | 新 | 交易排序、某天之前的持股數 |
 | `lib/data/database/tables/portfolio_tables.dart`（＋`.drift.dart`） | 改 | 類型註解加 `ADJUST`，重跑 build_runner |
 | `lib/data/database/dao/portfolio_dao.dart` | 改 | 加 `getTransactionById` |
 | `lib/data/repositories/portfolio_repository.dart` | 改 | 新增調整、FIFO 處理調整、拿掉賣出前置檢查、修改與刪除讀原交易 |
-| `lib/domain/services/portfolio_xirr.dart` | 新 | 現金流、XIRR、投入天數 |
+| `lib/domain/services/portfolio_annualized_return.dart` | 新 | 年化、本金放的天數 |
 | `lib/domain/services/portfolio_analytics_service.dart` | 改 | 總報酬加退款、期間報酬處理調整、年化改 XIRR |
 | `lib/domain/services/close_summary/holding_checks.dart` | 改 | `holdingEntryDate` 用共用排序、處理調整 |
 | `lib/presentation/providers/portfolio_provider.dart` | 改 | `TransactionType.adjust`、`addAdjust`、交易列表排序 |
@@ -405,84 +405,33 @@ test('調整後賣光再買，進場日換成新的買進', () {
 
 ---
 
-### Task 5：年化改用 XIRR，門檻改成投入天數
+### Task 5：年化改用 XIRR，換算沒有意義時顯示「—」
+
+2026-12-12 改寫：原計畫的標準 XIRR 實作後審查發現洞（空手幾年再進場的人會看到 +700%／年）。算法與顯示「—」的兩個條件照設計「年化」一節。
 
 **Files:**
-- Create: `lib/domain/services/portfolio_xirr.dart`、`test/domain/services/portfolio_xirr_test.dart`
-- Modify: `lib/domain/services/portfolio_analytics_service.dart`（`calculate`、`_annualized`、`PeriodReturns.yearly` 註解）
-- Modify: `lib/core/constants/portfolio_params.dart`（`minAnnualizeDays` 註解、加 `investedDaysTolerance`）
-- Modify: `assets/translations/zh-TW.json`、`en.json`（`yearlyHint`；en："Annualized once invested capital adds up to a full year"）
+- Create: `lib/domain/services/portfolio_annualized_return.dart`、`test/domain/services/portfolio_annualized_return_test.dart`
+- Modify: `lib/domain/services/portfolio_analytics_service.dart`（`calculate`、拿掉 `_annualized`、`PeriodReturns.yearly` 註解）
+- Modify: `lib/core/constants/portfolio_params.dart`（`minAnnualizeDays` 註解、加 `minPeakInvestedDays`、`peakLookbackDays`、`investedDaysTolerance`）
+- Modify: `assets/translations/zh-TW.json`、`en.json`（`yearlyHint`；en："Annualized once your money has been invested for a year on average; hidden for a while after a much larger investment"）
 - Modify: `test/domain/services/portfolio_analytics_service_test.dart`
+- Modify: `CHANGELOG.md`（`[Unreleased]` 績效卡那條的年化）、`docs/plans/2026-11-24-portfolio-period-returns.md`（年化的附註）
 
 **Interfaces:**
 - Consumes: `sortPortfolioTransactions`、`TransactionTypes`。
-- Produces（`portfolio_xirr.dart`）：
-  - `class DatedCashFlow { const DatedCashFlow(this.date, this.amount); final DateTime date; final double amount; }`
-  - `List<DatedCashFlow> xirrCashFlows({required List<PortfolioTransactionEntry> transactions, required double marketValue, required DateTime end})`：買進 −(股數×價格＋手續費)、賣出 +(股數×價格−手續費−稅)、現金股利 +金額、`ADJUST` 退款 >0 時 +退款、資料日 +`marketValue`；日期晚於 `end` 的當成 `end`。
-  - `double? solveXirr(List<DatedCashFlow> flows, DateTime end)`：回小數（0.1＝10%）。式子、搜尋與停止條件照設計「解法」：沒有正現金流回 −1；F(0)＝0 回 0；照設計的方向找不到變號回 null。日期晚於 `end` 的現金流，指數的天數當成 0（跟 `xirrCashFlows` 一樣夾到資料日，兩邊都夾，呼叫端怎麼組都不會錯）。
-  - `double investedDays(List<PortfolioTransactionEntry> transactions, DateTime end)`：照設計「門檻」：∫ 在場成本 ÷ 每個日曆日收盤後在場成本的最大值；晚於 `end` 的交易全部算在 `end` 那天。最大值是 0 時回 0。
+- Produces: `class InvestedCapital`
+  - `InvestedCapital(Iterable<PortfolioTransactionEntry> transactions, {required DateTime end})`：照設計走一次交易紀錄，記下有交易的每一天淨拿出來多少錢、每檔成本的變化、收盤後有沒有持股。
+  - `double? annualReturn(double marketValue)`：回小數（0.1＝10%）；兩個條件有一個沒過、或沒有報酬率能解時回 null；賠光回 −1。
+  - `({double average, double atPeak}) investedDays(double growth)`（`@visibleForTesting`）：每年變成 `growth` 倍時，本金平均放了幾天、本金最多時平均放了幾天。
 
-測試日期：`d(n) = DateTime(2025, 1, 1 + n)`；手續費、稅都是 0。
-
-- [ ] **Step 1：寫 `portfolio_xirr_test.dart`**
-
-```dart
-group('solveXirr', () {
-  final end = DateTime(2026, 11, 23);
-  test('只買一次：跟現在的公式相同', () => expect(
-      solveXirr([DatedCashFlow(DateTime(2024, 11, 23), -100000), DatedCashFlow(end, 121000)], end),
-      closeTo(0.1, 1e-10)));
-  test('分批：兩年前 1 萬、30 天前 100 萬、市值 102 萬', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2024, 11, 23), -10000),
-      DatedCashFlow(DateTime(2026, 10, 24), -1000000),
-      DatedCashFlow(end, 1020000)], end), closeTo(0.10036508653, 1e-9)));
-  test('大漲：366 天漲 20 倍', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2025, 11, 22), -100000), DatedCashFlow(end, 2000000)], end),
-      closeTo(math.pow(20, 365 / 366) - 1, 1e-9)));
-  test('F(0) > 0 時只往上找：往上找不到變號回 null（根在 -50%，照設計不往下找）', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2025, 11, 23), 100), DatedCashFlow(end, -50)], end), isNull));
-  test('沒有正的現金流：-1', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2025, 11, 23), -100000), DatedCashFlow(end, 0)], end), -1));
-  test('F(0) = 0：0', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2025, 11, 23), -100), DatedCashFlow(end, 100)], end), 0));
-  test('日期晚於資料日當成資料日', () => expect(solveXirr([
-      DatedCashFlow(DateTime(2025, 11, 23), -100000),
-      DatedCashFlow(DateTime(2026, 12, 3), 5000),
-      DatedCashFlow(end, 100000)], end), closeTo(0.05, 1e-9)));
-});
-test('xirrCashFlows：各類型的金額與日期', () {
-  // BUY 1000 @100 fee 10 d(0)；SELL 100 @120 fee 5 tax 36 d(10)；DIVIDEND_CASH 500 d(20)；
-  // ADJUST → 900 退 300 d(30)；DIVIDEND_STOCK 50 d(40)；SELL 10 @100 d(500)；end = d(400)、marketValue 90000
-  // 期待（不論順序）：(d0,-100010)、(d10,11959)、(d20,500)、(d30,300)、(d400,1000)、(d400,90000)；股票股利沒有現金流
-});
-group('investedDays', () {
-  test('沒有賣出：等於買進金額加權的天數', ...);       // BUY 100000 d0、BUY 300000 d200；end d400 → 250
-  test('例 2：大額短進短出、小額長抱', ...);            // BUY A 1,000,000 與 BUY B 10,000 d0；SELL A 全部 @+5% d30；end d730 → closeTo(37300000 / 1010000, 1e-9)
-  test('賣出扣的是平均成本，不是 FIFO 成本', ...);      // BUY 100@100、BUY 100@200 d0；SELL 100 d100；end d400 → 250（FIFO 是 300）
-  test('股數調整扣退款', ...);                         // BUY 1000@100 d0；ADJUST → 900 退 10000 d100；end d400 → 370
-  test('同一天換股，先記買進或先記賣出結果相同', ...);    // BUY A 1000@100 d0；d100 SELL A 1000@100 與 BUY B 1000@100（兩種 createdAt 順序）；end d400 → 兩種都是 400
-  test('長期持有中做過一次大額當沖：不變小', ...);        // BUY A 1000@100 d0；d500 BUY B 10000@100 與 SELL B 10000@100；end d1095 → 1095
-  test('晚於資料日、分散在幾天的交易：最大值取全部走完後', ...); // BUY A 1000@100 d0；end d400；BUY B 1000@100 d401、SELL A 1000@100 d402 → 400
-});
-```
-
-- [ ] **Step 2：改寫與新增 `portfolio_analytics_service_test.dart` 的年化測試**
-  - 「持有天數從第一筆交易算起（之後加碼不重算）」改名「分批加碼：每筆錢只算投入後的天數（XIRR）」，資料不變，期待 `closeTo(17.2410784552, 1e-6)`（投入天數 416），註解改寫。
-  - 新增「分批投入未滿一年：兩年前 1 萬、30 天前 100 萬 → 年化 null」（投入天數 37）。
-  - 新增「門檻先判：只買一次、100 天、市值 0 → null，不是 -100」。
+- [ ] **Step 1：寫測試。** 設計「驗證」的年化、兩個條件、兩種天數的值，每一項一條測試；期望值用另一支程式獨立算。`portfolio_analytics_service_test.dart`：
+  - 「持有天數從第一筆交易算起（之後加碼不重算）」改寫成「分批加碼：每筆錢只算投入後的天數」，資料不變，期待 17.2410784552。
+  - 新增：分批投入未滿一年 → null；只買一次、100 天、市值 0 → null；零股剛好一年（浮點容差）；短期獲利賣光、空手兩年再進場 → 14.9535727050。
   - 其他年化測試不改，必須照樣綠。
-
-- [ ] **Step 3：跑，確認紅。** Expected：`portfolio_xirr_test` 編譯失敗；改寫的那條拿到 10 而不是 17.24；分批未滿一年那條拿到數字而不是 null。
-
-- [ ] **Step 4：實作**
-  - `portfolio_xirr.dart` 三個函式，doc 註解寫清楚式子、單位、晚於資料日的處理。
-  - `_PeriodReturnCalculator.calculate({required double marketValue, required bool hasBuyCost})`：`yearly: hasBuyCost ? _annualized(marketValue) : null`。`_annualized`：`investedDays(...) + PortfolioParams.investedDaysTolerance < PortfolioParams.minAnnualizeDays` 回 null，否則 `solveXirr(xirrCashFlows(...))`，null 照回 null，否則 ×100。`calculatePerformance` 傳 `totalMarketValue`。
-  - `PeriodReturns.yearly`、`minAnnualizeDays`、類別 doc 的年化說明改成 XIRR＋投入天數門檻＋找不到根是 null。
-  - `yearlyHint` 兩個語系。
-
-- [ ] **Step 5：跑，確認綠；`flutter analyze` 0。** 突變：最大值改成取走訪中途的值、賣出改扣 FIFO 成本、晚於資料日的交易照自己的日期取最大值、先判 −100% 再判門檻，各看一次紅。
-
-- [ ] **Step 6：停下等「提交」。** `feat: 年化報酬改用 XIRR，投入的資金累積滿一年才顯示`（內文：為什麼舊門檻擋不住外推、投入天數的定義、定期定額要約 24 個月）。
+- [ ] **Step 2：跑，確認紅。** 分批加碼拿到 10；分批未滿一年拿到 2.47。
+- [ ] **Step 3：實作。** `_PeriodReturnCalculator.calculate({required double marketValue})` 呼叫 `InvestedCapital(...).annualReturn(marketValue)`，null 照回 null，否則 ×100。
+- [ ] **Step 4：跑，確認綠；`flutter analyze` 0；每個條件各做一次突變；用獨立的模型對照隨機交易。**
+- [ ] **Step 5：停下等「提交」。** `feat: 年化報酬改用 XIRR，換算沒有意義時顯示「—」`（內文：舊算法為什麼偏低、跟標準 XIRR 差在哪、兩個條件各擋什麼、定期定額要約 16 個月）。
 
 ---
 
@@ -563,4 +512,5 @@ i18n（zh-TW／en）：
 - [ ] 總審查（opus），範圍是這個計畫的所有 commit。Critical／Important 修完才算完成。
 - [ ] 實機核對，**先問 user**：唯讀備份 app 資料庫後，對一檔持股補記一筆過去日期的調整，看持股、總報酬、交易紀錄列，再刪掉。
 - [ ] 刪掉 `.superpowers/sdd/2026-12-11-portfolio-display-errors/`（查證用的 probe）與本計畫的帳本目錄。
+- [ ] `CHANGELOG.md` 的 `[Unreleased]` 補股數調整、編輯時鎖住股票與類型（年化在 Task 5 已改）。
 - [ ] 檢查 `CLAUDE.md`、`.claude/rules/` 有沒有寫到交易類型只有四種或年化門檻，有就照 claude-md-management skill 更新。
