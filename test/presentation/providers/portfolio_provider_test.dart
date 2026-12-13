@@ -5,6 +5,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/utils/calendar_month.dart';
 import 'package:daredevil/core/utils/clock.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/portfolio_repository.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
@@ -1105,6 +1106,8 @@ void main() {
     group('寫入交易後重讀交易紀錄', () {
       final date = DateTime(2026, 11, 2);
 
+      final deletedTx = createTestPortfolioTransaction(symbol: '2330');
+
       /// 明細頁開著（有人在看這檔的交易紀錄）時執行 [write]，回傳重讀幾次
       Future<int> rereadsAfter(
         Future<void> Function(PortfolioNotifier notifier) write,
@@ -1182,6 +1185,9 @@ void main() {
         when(
           () => mockRepo.deleteTransaction(any(), any()),
         ).thenAnswer((_) async {});
+        when(
+          () => mockRepo.restoreTransaction(deletedTx),
+        ).thenAnswer((_) async {});
       });
 
       final writes = <String, Future<void> Function(PortfolioNotifier)>{
@@ -1205,6 +1211,7 @@ void main() {
           price: 500,
         ),
         '刪除': (n) => n.deleteTransaction(1, '2330'),
+        '復原': (n) => n.restoreTransaction(deletedTx),
       };
       for (final MapEntry(key: name, value: write) in writes.entries) {
         test(name, () async {
@@ -1212,18 +1219,24 @@ void main() {
         });
       }
 
-      test('寫入成功、重載持股失敗：照樣重讀', () async {
-        when(
-          () => mockDb.getPortfolioPositions(),
-        ).thenAnswer((_) async => throw Exception('DB Error'));
+      for (final MapEntry(key: name, value: write) in writes.entries) {
+        test('$name寫入成功、重載持股失敗：照樣重讀，拋出的是「已儲存」', () async {
+          when(
+            () => mockDb.getPortfolioPositions(),
+          ).thenAnswer((_) async => throw Exception('DB Error'));
 
-        final rereads = await rereadsAfter(
-          (n) => expectLater(
-            n.addBuy(symbol: '2330', date: date, quantity: 1000, price: 500),
-            throwsStateError,
-          ),
-        );
-        expect(rereads, 1);
+          final rereads = await rereadsAfter(
+            (n) =>
+                expectLater(write(n), throwsA(isA<SavedButStaleException>())),
+          );
+          expect(rereads, 1);
+        });
+      }
+
+      test('復原：把刪掉的那一筆交給 repository', () async {
+        await rereadsAfter((n) => n.restoreTransaction(deletedTx));
+
+        verify(() => mockRepo.restoreTransaction(deletedTx)).called(1);
       });
 
       test('寫入失敗：不重讀', () async {

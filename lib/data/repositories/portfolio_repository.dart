@@ -50,12 +50,7 @@ class PortfolioRepository {
     double? fee,
     String? note,
   }) async {
-    if (quantity <= 0) {
-      throw const ValidationException('portfolio.quantityMustBePositive');
-    }
-    if (price <= 0) {
-      throw const ValidationException('portfolio.priceMustBePositive');
-    }
+    _validateTrade(quantity, price);
 
     final actualFee = fee ?? calculateFee(quantity, price);
 
@@ -90,12 +85,7 @@ class PortfolioRepository {
     double? tax,
     String? note,
   }) async {
-    if (quantity <= 0) {
-      throw const ValidationException('portfolio.quantityMustBePositive');
-    }
-    if (price <= 0) {
-      throw const ValidationException('portfolio.priceMustBePositive');
-    }
+    _validateTrade(quantity, price);
 
     final actualFee = fee ?? calculateFee(quantity, price);
     final actualTax = tax ?? calculateTax(quantity, price);
@@ -125,9 +115,7 @@ class PortfolioRepository {
     required bool isCash,
     String? note,
   }) async {
-    if (amount <= 0) {
-      throw const ValidationException('portfolio.amountMustBePositive');
-    }
+    _validateDividend(amount);
 
     await _wrapTransaction('addDividend', symbol, () async {
       await _db.insertTransaction(
@@ -175,6 +163,23 @@ class PortfolioRepository {
     });
   }
 
+  /// 買進、賣出的數值檢查。新增與修改共用。
+  static void _validateTrade(double quantity, double price) {
+    if (quantity <= 0) {
+      throw const ValidationException('portfolio.quantityMustBePositive');
+    }
+    if (price <= 0) {
+      throw const ValidationException('portfolio.priceMustBePositive');
+    }
+  }
+
+  /// 股利金額或配股股數的檢查。新增與修改共用。
+  static void _validateDividend(double amount) {
+    if (amount <= 0) {
+      throw const ValidationException('portfolio.amountMustBePositive');
+    }
+  }
+
   /// 股數調整的數值檢查：調整後股數是大於等於 1 的整數，退款是大於等於 0 的
   /// 有限數。新增與修改共用。
   static void _validateAdjustment(double sharesAfter, double refund) {
@@ -199,13 +204,24 @@ class PortfolioRepository {
     });
   }
 
+  /// 把刪掉的交易 [tx] 原樣放回去，並重新計算
+  ///
+  /// id 與建立時間也用原本的：換成新的，同一天有多筆時順序會跟刪除前不同
+  /// （見 [comparePortfolioTransactions]），已實現損益就跟著變。
+  Future<void> restoreTransaction(PortfolioTransactionEntry tx) async {
+    await _wrapTransaction('restore', tx.symbol, () async {
+      await _db.insertTransaction(tx.toCompanion(false));
+      await _recalculatePosition(tx.symbol);
+    });
+  }
+
   /// 更新交易紀錄並重新計算 FIFO
   ///
   /// 只改日期、數量、價格、手續費、交易稅與備註；股票與類型不能改。交易不存在、
   /// 或 [symbol] 不是它的股票時拋 [ArgumentError]（見 [_readOriginal]）。
   ///
-  /// 原交易是股數調整時：[quantity]、[price] 是調整後股數與退款，數值檢查同
-  /// [addAdjustTransaction]；日期存成當天午夜，手續費與交易稅存 0。
+  /// 數值檢查依原交易的類型，跟新增時相同。原交易是股數調整時：[quantity]、
+  /// [price] 是調整後股數與退款，日期存成當天午夜，手續費與交易稅存 0。
   Future<void> updateTransaction({
     required int txId,
     required String symbol,
@@ -219,7 +235,14 @@ class PortfolioRepository {
     await _wrapTransaction('update', symbol, () async {
       final original = await _readOriginal(txId, symbol);
       final isAdjust = original.txType == TransactionTypes.adjust;
-      if (isAdjust) _validateAdjustment(quantity, price);
+      switch (original.txType) {
+        case TransactionTypes.buy || TransactionTypes.sell:
+          _validateTrade(quantity, price);
+        case TransactionTypes.dividendCash || TransactionTypes.dividendStock:
+          _validateDividend(quantity);
+        case TransactionTypes.adjust:
+          _validateAdjustment(quantity, price);
+      }
       await (_db.update(
         _db.portfolioTransaction,
       )..where((t) => t.id.equals(txId))).write(
@@ -357,8 +380,8 @@ class PortfolioRepository {
             lots.add(_FifoLot(quantity: tx.quantity, costPerShare: 0));
           }
         case TransactionTypes.adjust:
-          // 同一天兩筆只能靠 createdAt 排：刪掉其中一筆再復原，它會變成最後
-          // 一筆，最終股數就換成它的。新增、修改、復原都會重算，在這裡一起擋。
+          // 同一天兩筆只能靠 createdAt 排，最終股數就看哪一筆後記。新增、修改、
+          // 復原都會重算，在這裡一起擋。
           if (!adjustDays.add(DateContext.normalize(tx.date))) {
             throw const ValidationException('portfolio.adjustDuplicateDay');
           }

@@ -20,10 +20,10 @@ import '../../../helpers/widget_test_helpers.dart';
 class MockStockRepository extends Mock implements StockRepository {}
 
 class FakePortfolioNotifier extends PortfolioNotifier {
-  final addCalls = <Map<String, Object?>>[];
+  final restored = <PortfolioTransactionEntry>[];
 
-  /// 設了就在 [addAdjust] 拋出
-  Object? addAdjustError;
+  /// 設了就在 [restoreTransaction] 拋出
+  Object? restoreError;
 
   @override
   PortfolioState build() => const PortfolioState(
@@ -51,81 +51,9 @@ class FakePortfolioNotifier extends PortfolioNotifier {
   }
 
   @override
-  Future<void> addBuy({
-    required String symbol,
-    required DateTime date,
-    required double quantity,
-    required double price,
-    double? fee,
-    String? note,
-  }) async {
-    addCalls.add({
-      'type': 'BUY',
-      'symbol': symbol,
-      'date': date,
-      'quantity': quantity,
-      'price': price,
-      'fee': fee,
-      'note': note,
-    });
-  }
-
-  @override
-  Future<void> addSell({
-    required String symbol,
-    required DateTime date,
-    required double quantity,
-    required double price,
-    double? fee,
-    double? tax,
-    String? note,
-  }) async {
-    addCalls.add({
-      'type': 'SELL',
-      'symbol': symbol,
-      'date': date,
-      'quantity': quantity,
-      'price': price,
-      'fee': fee,
-      'tax': tax,
-      'note': note,
-    });
-  }
-
-  @override
-  Future<void> addDividend({
-    required String symbol,
-    required DateTime date,
-    required double amount,
-    required bool isCash,
-    String? note,
-  }) async {
-    addCalls.add({
-      'type': isCash ? 'DIVIDEND_CASH' : 'DIVIDEND_STOCK',
-      'symbol': symbol,
-      'date': date,
-      'quantity': amount,
-      'note': note,
-    });
-  }
-
-  @override
-  Future<void> addAdjust({
-    required String symbol,
-    required DateTime date,
-    required int sharesAfter,
-    required double refund,
-    String? note,
-  }) async {
-    if (addAdjustError case final error?) throw error;
-    addCalls.add({
-      'type': 'ADJUST',
-      'symbol': symbol,
-      'date': date,
-      'quantity': sharesAfter,
-      'price': refund,
-      'note': note,
-    });
+  Future<void> restoreTransaction(PortfolioTransactionEntry tx) async {
+    if (restoreError case final error?) throw error;
+    restored.add(tx);
   }
 }
 
@@ -226,6 +154,7 @@ void main() {
     ('BUY', '1000 @ NT\$500.5'),
     ('SELL', '1000 @ NT\$500.5'),
     ('DIVIDEND_CASH', '+NT\$1,000'),
+    ('DIVIDEND_STOCK', '+1000 shares'),
   ]) {
     testWidgets('$type 列的內容是「$text」', (tester) async {
       await openPage(tester, [
@@ -315,42 +244,22 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final date = DateTime(2026, 11, 2);
-    final rebuilt = <String, Map<String, Object?>>{
-      'BUY': {'quantity': 1000.0, 'price': 500.0, 'fee': 20.0},
-      'SELL': {'quantity': 1000.0, 'price': 500.0, 'fee': 20.0, 'tax': 30.0},
-      'DIVIDEND_CASH': {'quantity': 1000.0},
-      'DIVIDEND_STOCK': {'quantity': 1000.0},
-      'ADJUST': {'quantity': 1000, 'price': 500.0},
-    };
-    for (final MapEntry(key: type, value: fields) in rebuilt.entries) {
-      testWidgets('$type：用原本的內容重建', (tester) async {
-        await openPage(tester, [
-          createTestPortfolioTransaction(
-            symbol: '2330',
-            txType: type,
-            date: date,
-            quantity: 1000,
-            price: 500,
-            fee: 20,
-            tax: 30,
-            note: '備註',
-          ),
-        ]);
-        await deleteRow(tester);
-        await undo(tester);
+    testWidgets('把刪掉的那一筆原樣交回去', (tester) async {
+      await openPage(tester, [buySameDay]);
+      await deleteRow(tester);
+      await undo(tester);
 
-        expect(notifier.addCalls, [
-          {
-            'type': type,
-            'symbol': '2330',
-            'date': date,
-            ...fields,
-            'note': '備註',
-          },
-        ]);
-      });
-    }
+      expect(notifier.restored, [buySameDay]);
+    });
+
+    testWidgets('已刪除、持股沒更新成功：說明已儲存，仍可復原', (tester) async {
+      notifier.deleteError = const SavedButStaleException();
+      await openPage(tester, [adjust()]);
+      await deleteRow(tester);
+
+      expect(find.textContaining('Saved, but'), findsOneWidget);
+      expect(find.text('Undo'), findsOneWidget);
+    });
 
     testWidgets('復原的提示列過幾秒自己消失', (tester) async {
       await openPage(tester, [adjust()]);
@@ -378,7 +287,7 @@ void main() {
       );
     });
 
-    testWidgets('離開明細頁才按復原：照樣重建', (tester) async {
+    testWidgets('離開明細頁才按復原：照樣復原', (tester) async {
       await openPage(tester, [adjust(refund: 1000)]);
       await deleteRow(tester);
       await tester.pageBack();
@@ -386,11 +295,11 @@ void main() {
       expect(find.byType(PositionDetailScreen), findsNothing);
       await undo(tester);
 
-      expect(notifier.addCalls, hasLength(1));
+      expect(notifier.restored, hasLength(1));
     });
 
-    testWidgets('離開明細頁才按復原、重建失敗：顯示原因', (tester) async {
-      notifier.addAdjustError = const ValidationException(
+    testWidgets('離開明細頁才按復原、復原失敗：顯示原因', (tester) async {
+      notifier.restoreError = const ValidationException(
         'portfolio.adjustDuplicateDay',
       );
       await openPage(tester, [adjust()]);

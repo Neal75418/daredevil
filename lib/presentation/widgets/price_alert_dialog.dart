@@ -7,6 +7,7 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
+import 'package:daredevil/presentation/widgets/number_text_field.dart';
 import 'package:daredevil/core/constants/rule_params_alert.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
@@ -183,7 +184,7 @@ class _CreatePriceAlertDialogState
 
               // 目標值輸入（自動觸發型不需要，整欄隱藏）
               if (_selectedType.requiresTargetValue) ...[
-                TextField(
+                NumberTextField(
                   controller: _valueController,
                   decoration: InputDecoration(
                     labelText: _getValueLabel(),
@@ -191,14 +192,6 @@ class _CreatePriceAlertDialogState
                     suffixText: _getValueSuffix(),
                     border: const OutlineInputBorder(),
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                      RegExp(r'^\d*\.?\d{0,2}'),
-                    ),
-                  ],
                 ),
                 const SizedBox(height: DesignTokens.spacing16),
               ],

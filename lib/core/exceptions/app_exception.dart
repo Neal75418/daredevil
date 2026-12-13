@@ -71,3 +71,12 @@ final class ValidationException extends AppException {
   /// i18n translation key（如 `portfolio.quantityMustBePositive`）
   final String messageKey;
 }
+
+/// 寫入已經完成，但重新讀取失敗：資料存好了，畫面上的數字還是舊的
+///
+/// 呼叫端不能當成寫入失敗：留在原地讓人再按一次，同一筆會寫入兩次。
+/// [message] 是 i18n key，[ErrorDisplay] 會翻譯。
+final class SavedButStaleException extends AppException {
+  const SavedButStaleException([Object? cause])
+    : super('portfolio.savedButStale', cause);
+}

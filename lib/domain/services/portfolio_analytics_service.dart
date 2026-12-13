@@ -59,12 +59,16 @@ class PortfolioAnalyticsService {
     double totalHistoricalBuyCost = 0;
     double totalSellProceeds = 0;
     double totalCapitalReturned = 0;
+    // 從交易紀錄加總：[positions] 只有還在的持股，已賣光的股票領過的股利不在裡面
+    double totalCashDividends = 0;
     for (final tx in transactions) {
       switch (tx.txType) {
         case TransactionTypes.buy:
           totalHistoricalBuyCost += tx.quantity * tx.price + tx.fee;
         case TransactionTypes.sell:
           totalSellProceeds += tx.quantity * tx.price - tx.fee - tx.tax;
+        case TransactionTypes.dividendCash:
+          totalCashDividends += tx.quantity;
         case TransactionTypes.adjust:
           totalCapitalReturned += tx.price;
       }
@@ -74,7 +78,7 @@ class PortfolioAnalyticsService {
     // / 歷史總買入成本
     final totalReturn = totalHistoricalBuyCost > 0
         ? ((totalMarketValue +
-                      totalDividends +
+                      totalCashDividends +
                       totalSellProceeds +
                       totalCapitalReturned -
                       totalHistoricalBuyCost) /

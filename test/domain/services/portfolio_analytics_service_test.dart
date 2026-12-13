@@ -56,6 +56,14 @@ void main() {
           tax: 0,
           date: DeviceTime.now().subtract(const Duration(days: 50)),
         ),
+        createTestPortfolioTransaction(
+          symbol: '2330',
+          txType: 'DIVIDEND_CASH',
+          quantity: 10000,
+          price: 0,
+          fee: 0,
+          date: DeviceTime.now().subtract(const Duration(days: 40)),
+        ),
       ];
 
       final result = service.calculatePerformance(
@@ -74,6 +82,47 @@ void main() {
       expect(result.totalReturn, closeTo(15.33, 0.1));
       expect(result.totalMarketValue, equals(600000.0));
       expect(result.totalCostBasis, equals(500000.0)); // 持倉成本不變
+    });
+
+    test('總報酬加上已賣光的股票領過的現金股利；股票股利不是錢，不加', () {
+      // A 買 1000 @100、領 5000、原價賣光；B 還在、沒賺沒賠
+      final day = DateTime(2026, 11, 2);
+      PortfolioTransactionEntry tx(
+        String symbol,
+        String type,
+        double quantity,
+        double price,
+      ) => createTestPortfolioTransaction(
+        symbol: symbol,
+        txType: type,
+        date: day,
+        quantity: quantity,
+        price: price,
+        fee: 0,
+        tax: 0,
+      );
+      final result = service.calculatePerformance(
+        transactions: [
+          tx('A', 'BUY', 1000, 100),
+          tx('A', 'DIVIDEND_CASH', 5000, 0),
+          tx('A', 'DIVIDEND_STOCK', 100, 0),
+          tx('A', 'SELL', 1100, 100000 / 1100),
+          tx('B', 'BUY', 1000, 100),
+        ],
+        positions: [
+          createTestPortfolioPosition(
+            symbol: 'B',
+            quantity: 1000,
+            avgCost: 100,
+          ),
+        ],
+        currentPrices: {'B': 100},
+        stocksMap: {},
+        periodInputs: null,
+      );
+
+      // 5000 ÷ (100000 + 100000)
+      expect(result.totalReturn, closeTo(2.5, 1e-9));
     });
 
     test('總報酬加上退還股款', () {

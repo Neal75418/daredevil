@@ -867,6 +867,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
             SnackBar(
               content: Text('calendar.eventDeleted'.tr()),
               behavior: SnackBarBehavior.floating,
+              persist: false,
               action: SnackBarAction(
                 label: 'common.undo'.tr(),
                 onPressed: () async {

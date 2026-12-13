@@ -331,6 +331,21 @@ void main() {
       expect(check.unrealizedPnl, closeTo(900, 1e-9));
     });
 
+    test('調整那天賣光再買回：進場日就是調整日，之後的日線都是調整後的，照常算', () {
+      final check = checkHolding(
+        position: position,
+        transactions: [
+          txOn(0, TransactionTypes.buy, 1000),
+          txOn(20, TransactionTypes.adjust, 4000, price: 0),
+          txOn(20, TransactionTypes.sell, 4000),
+          txOn(20, TransactionTypes.buy, 1000),
+        ],
+        bars: bars,
+      )!;
+      expect(check.stopPrice, 92);
+      expect(check.timeStop, TimeStopState.lifted);
+    });
+
     test('調整在這次進場之前、進場後只有買賣與股利：照常算', () {
       final check = checkHolding(
         position: position,

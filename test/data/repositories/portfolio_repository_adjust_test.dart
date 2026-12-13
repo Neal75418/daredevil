@@ -2,6 +2,7 @@
 //
 // mock 版（portfolio_repository_test.dart）驗不到 transaction rollback 與
 // 「寫進哪一筆、重算哪一檔」，這裡用真的 DB 量資料有沒有變。
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
@@ -220,6 +221,54 @@ void main() {
       );
     });
 
+    for (final (type, quantity, price, key) in [
+      ('BUY', 0.0, 500.0, 'portfolio.quantityMustBePositive'),
+      ('BUY', -1.0, 500.0, 'portfolio.quantityMustBePositive'),
+      ('BUY', 100.0, 0.0, 'portfolio.priceMustBePositive'),
+      ('BUY', 100.0, -1.0, 'portfolio.priceMustBePositive'),
+      ('SELL', 0.0, 520.0, 'portfolio.quantityMustBePositive'),
+      ('SELL', 50.0, 0.0, 'portfolio.priceMustBePositive'),
+    ]) {
+      test('$type 改成數量 $quantity、價格 $price：擋下，資料不變', () async {
+        final before = await rowOf(type);
+        await expectLater(
+          () => updateRow(before, quantity: quantity, price: price),
+          throwsValidation(key),
+        );
+
+        expect(await rowOf(type), before);
+        expect(await heldQuantity('2330'), 50);
+      });
+    }
+
+    for (final isCash in [true, false]) {
+      test('股利（現金：$isCash）改成 0：擋下，資料不變；改成正數可以', () async {
+        await repo.addDividendTransaction(
+          symbol: '2330',
+          date: DateTime(2026, 12, 3),
+          amount: 10,
+          isCash: isCash,
+        );
+        final type = isCash ? 'DIVIDEND_CASH' : 'DIVIDEND_STOCK';
+        final before = await rowOf(type);
+        await expectLater(
+          () => updateRow(before, quantity: 0),
+          throwsValidation('portfolio.amountMustBePositive'),
+        );
+        expect(await rowOf(type), before);
+
+        await updateRow(before, quantity: 20);
+        expect((await rowOf(type)).quantity, 20);
+      });
+    }
+
+    test('同一天先記買進（日期帶時刻）、再記賣出（午夜）：不會被擋', () async {
+      await buy(DateTime(2026, 12, 8, 14, 30), 1000);
+      await sell(DateTime(2026, 12, 8), 1050);
+
+      expect(await heldQuantity('2330'), 0);
+    });
+
     test('交易不存在：修改與刪除都拋 ArgumentError（不是 DatabaseException）', () async {
       await expectLater(
         () => repo.updateTransaction(
@@ -236,6 +285,77 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
       expect(await heldQuantity('2330'), 50);
+    });
+  });
+
+  group('刪除後復原', () {
+    final day = DateTime(2026, 12, 1);
+
+    /// 同一天買兩批、賣一批，建立時間各差一小時
+    setUp(() async {
+      for (final (i, txType, price) in [
+        (0, 'BUY', 10.0),
+        (1, 'BUY', 20.0),
+        (2, 'SELL', 30.0),
+      ]) {
+        await db.insertTransaction(
+          PortfolioTransactionCompanion.insert(
+            symbol: '2330',
+            txType: txType,
+            date: day,
+            quantity: 100,
+            price: price,
+            note: const Value('備註'),
+            createdAt: Value(DateTime(2026, 12, 1, 10 + i)),
+          ),
+        );
+      }
+      // 任改一筆，讓持股從交易重算出來
+      await updateRow((await rows()).first);
+    });
+
+    for (final (i, name) in ['第一批買進', '第二批買進', '賣出'].indexed) {
+      test('$name：交易與持股都跟刪除前一樣', () async {
+        final before = await rows();
+        final positionBefore = await position();
+        expect(positionBefore.realizedPnl, 2000);
+
+        await repo.deleteTransaction(before[i].id, '2330');
+        expect(await rows(), hasLength(2));
+        await repo.restoreTransaction(before[i]);
+
+        expect(await rows(), before);
+        final restored = await position();
+        expect(restored.quantity, positionBefore.quantity);
+        expect(restored.avgCost, positionBefore.avgCost);
+        expect(restored.realizedPnl, positionBefore.realizedPnl);
+      });
+    }
+
+    test('同一筆復原兩次：第二次失敗，不會多一筆', () async {
+      final before = await rows();
+      await repo.deleteTransaction(before.first.id, '2330');
+      await repo.restoreTransaction(before.first);
+
+      await expectLater(
+        () => repo.restoreTransaction(before.first),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(await rows(), before);
+    });
+
+    test('刪掉後這天又補記了股數調整：擋下，不留下兩筆', () async {
+      await adjust(day.add(const Duration(days: 1)), 400);
+      final deleted = await rowOf('ADJUST');
+      await repo.deleteTransaction(deleted.id, '2330');
+      await adjust(day.add(const Duration(days: 1)), 300);
+
+      await expectLater(
+        () => repo.restoreTransaction(deleted),
+        throwsValidation('portfolio.adjustDuplicateDay'),
+      );
+      expect((await rowOf('ADJUST')).quantity, 300);
+      expect((await position()).quantity, 300);
     });
   });
 
@@ -432,9 +552,9 @@ void main() {
       await sell(DateTime(2026, 10, 10), 5000);
       await adjust(DateTime(2026, 11, 2), 2000);
 
-      await repo.deleteTransaction((await rowOf('SELL')).id, '2330');
-      // 復原：用同一筆賣出的內容重新新增
-      await sell(DateTime(2026, 10, 10), 5000);
+      final sold = await rowOf('SELL');
+      await repo.deleteTransaction(sold.id, '2330');
+      await repo.restoreTransaction(sold);
 
       expect((await position()).quantity, 2000);
       expect((await rows()).map((t) => t.txType), ['BUY', 'SELL', 'ADJUST']);

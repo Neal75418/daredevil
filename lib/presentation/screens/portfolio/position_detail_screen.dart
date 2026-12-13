@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/error_display.dart';
@@ -339,15 +340,19 @@ class PositionDetailScreen extends ConsumerWidget {
                 ),
               );
               if (confirmed == true) {
-                // 保留交易資料以供 undo
-                final deletedTx = tx;
                 try {
-                  await notifier.deleteTransaction(tx.id, symbol);
+                  var message = 'portfolio.transactionDeleted'.tr();
+                  try {
+                    await notifier.deleteTransaction(tx.id, symbol);
+                  } on SavedButStaleException catch (e) {
+                    AppLogger.warning('PositionDetailScreen', '已刪除、重載持股失敗', e);
+                    message = ErrorDisplay.message(e);
+                  }
                   if (messenger.mounted) {
                     messenger.clearSnackBars();
                     messenger.showSnackBar(
                       SnackBar(
-                        content: Text('portfolio.transactionDeleted'.tr()),
+                        content: Text(message),
                         behavior: SnackBarBehavior.floating,
                         duration: const Duration(
                           seconds: ApiConfig.longMessageDurationSec,
@@ -360,60 +365,7 @@ class PositionDetailScreen extends ConsumerWidget {
                           label: 'watchlist.undo'.tr(),
                           onPressed: () async {
                             try {
-                              final txType = TransactionType.fromValue(
-                                deletedTx.txType,
-                              );
-                              switch (txType) {
-                                case TransactionType.buy:
-                                  await notifier.addBuy(
-                                    symbol: deletedTx.symbol,
-                                    date: deletedTx.date,
-                                    quantity: deletedTx.quantity,
-                                    price: deletedTx.price,
-                                    fee: deletedTx.fee > 0
-                                        ? deletedTx.fee
-                                        : null,
-                                    note: deletedTx.note,
-                                  );
-                                case TransactionType.sell:
-                                  await notifier.addSell(
-                                    symbol: deletedTx.symbol,
-                                    date: deletedTx.date,
-                                    quantity: deletedTx.quantity,
-                                    price: deletedTx.price,
-                                    fee: deletedTx.fee > 0
-                                        ? deletedTx.fee
-                                        : null,
-                                    tax: deletedTx.tax > 0
-                                        ? deletedTx.tax
-                                        : null,
-                                    note: deletedTx.note,
-                                  );
-                                case TransactionType.dividendCash:
-                                  await notifier.addDividend(
-                                    symbol: deletedTx.symbol,
-                                    date: deletedTx.date,
-                                    amount: deletedTx.quantity,
-                                    isCash: true,
-                                    note: deletedTx.note,
-                                  );
-                                case TransactionType.dividendStock:
-                                  await notifier.addDividend(
-                                    symbol: deletedTx.symbol,
-                                    date: deletedTx.date,
-                                    amount: deletedTx.quantity,
-                                    isCash: false,
-                                    note: deletedTx.note,
-                                  );
-                                case TransactionType.adjust:
-                                  await notifier.addAdjust(
-                                    symbol: deletedTx.symbol,
-                                    date: deletedTx.date,
-                                    sharesAfter: deletedTx.quantity.round(),
-                                    refund: deletedTx.price,
-                                    note: deletedTx.note,
-                                  );
-                              }
+                              await notifier.restoreTransaction(tx);
                             } catch (e) {
                               AppLogger.warning(
                                 'PositionDetailScreen',
@@ -526,8 +478,9 @@ class _TransactionRow extends StatelessWidget {
     TransactionType.buy || TransactionType.sell =>
       '${tx.quantity.toStringAsFixed(0)} @ '
           '${AppNumberFormat.currency(tx.price, decimals: 1)}',
-    TransactionType.dividendCash || TransactionType.dividendStock =>
-      AppNumberFormat.signedCurrency(tx.quantity),
+    TransactionType.dividendCash => AppNumberFormat.signedCurrency(tx.quantity),
+    TransactionType.dividendStock =>
+      '+${'portfolio.sharesDisplay'.tr(namedArgs: {'count': tx.quantity.toStringAsFixed(0)})}',
     TransactionType.adjust => [
       'portfolio.adjustRowShares'.tr(args: [tx.quantity.toStringAsFixed(0)]),
       if (tx.price > 0)

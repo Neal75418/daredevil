@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
@@ -13,6 +13,7 @@ import 'package:daredevil/data/repositories/portfolio_repository.dart';
 import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/widgets/number_text_field.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
@@ -304,7 +305,8 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
 
             // 數量 + 價格
             if (_isAdjust) ...[
-              TextField(
+              NumberTextField(
+                integerOnly: true,
                 controller: _quantityController,
                 decoration: InputDecoration(
                   labelText: 'portfolio.adjustSharesAfter'.tr(),
@@ -312,27 +314,19 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                   helperText: _sharesBeforeText(),
                   helperMaxLines: 2,
                 ),
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               ),
               const SizedBox(height: DesignTokens.spacing12),
-              TextField(
+              NumberTextField(
                 controller: _priceController,
                 decoration: InputDecoration(
                   labelText: 'portfolio.adjustRefund'.tr(),
                   border: const OutlineInputBorder(),
                   suffixText: 'TWD',
                 ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-                ],
               ),
             ] else if (_txType == TransactionType.dividendCash ||
                 _txType == TransactionType.dividendStock) ...[
-              TextField(
+              NumberTextField(
                 controller: _quantityController,
                 decoration: InputDecoration(
                   labelText: _txType == TransactionType.dividendCash
@@ -343,51 +337,29 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                       ? 'TWD'
                       : null,
                 ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-                ],
               ),
             ] else ...[
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: NumberTextField(
                       controller: _quantityController,
                       decoration: InputDecoration(
                         labelText: 'portfolio.txQuantity'.tr(),
                         border: const OutlineInputBorder(),
                       ),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(
-                          RegExp(r'^\d*\.?\d{0,2}'),
-                        ),
-                      ],
                       onChanged: (_) => _autoCalcFees(),
                     ),
                   ),
                   const SizedBox(width: DesignTokens.spacing12),
                   Expanded(
-                    child: TextField(
+                    child: NumberTextField(
                       controller: _priceController,
                       decoration: InputDecoration(
                         labelText: 'portfolio.txPrice'.tr(),
                         border: const OutlineInputBorder(),
                         suffixText: 'TWD',
                       ),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(
-                          RegExp(r'^\d*\.?\d{0,2}'),
-                        ),
-                      ],
                       onChanged: (_) => _autoCalcFees(),
                     ),
                   ),
@@ -399,7 +371,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: NumberTextField(
                       controller: _feeController,
                       decoration: InputDecoration(
                         labelText: 'portfolio.txFee'.tr(),
@@ -407,20 +379,12 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                         helperText: 'portfolio.feeAutoCalc'.tr(),
                         helperMaxLines: 2,
                       ),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(
-                          RegExp(r'^\d*\.?\d{0,2}'),
-                        ),
-                      ],
                       onChanged: (_) => _feeManuallyEdited = true,
                     ),
                   ),
                   const SizedBox(width: DesignTokens.spacing12),
                   Expanded(
-                    child: TextField(
+                    child: NumberTextField(
                       controller: _taxController,
                       decoration: InputDecoration(
                         labelText: 'portfolio.txTax'.tr(),
@@ -430,14 +394,6 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                             : null,
                         helperMaxLines: 2,
                       ),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(
-                          RegExp(r'^\d*\.?\d{0,2}'),
-                        ),
-                      ],
                       onChanged: (_) => _taxManuallyEdited = true,
                     ),
                   ),
@@ -640,18 +596,20 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
           return;
         }
       }
-      await _save(symbol, _date!);
+      var message = widget.isEditing
+          ? 'portfolio.transactionUpdated'.tr()
+          : 'portfolio.transactionAdded'.tr();
+      try {
+        await _save(symbol, _date!);
+      } on SavedButStaleException catch (e) {
+        // 已經存好了：照樣關掉表單，留著讓人再按會記兩筆
+        AppLogger.warning('AddTransactionSheet', '已儲存、重載持股失敗: $symbol', e);
+        message = ErrorDisplay.message(e);
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              widget.isEditing
-                  ? 'portfolio.transactionUpdated'.tr()
-                  : 'portfolio.transactionAdded'.tr(),
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
+          SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
         );
         if (_isOpen) Navigator.of(context).pop();
       }

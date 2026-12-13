@@ -2,13 +2,14 @@ import 'package:daredevil/core/constants/transaction_types.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
 
-/// 交易紀錄的計算順序：日曆日 → 同一天的股數調整排最前 → 原始日期（含時刻）
-/// → 建立時間 → id。
+/// 交易紀錄的計算順序：日曆日 → 同一天的股數調整排最前 → 建立時間 → id。
+///
+/// 同一天不看時刻：日期有的帶時刻（沒選日期、用預設的現在）、有的是午夜（選了
+/// 日期），照時刻排會讓先記的買進排到後記的賣出後面，賣出就被當成賣超擋下。
 ///
 /// 持股重算、期間報酬、收盤摘要的進場日、新增交易表單的「這天交易前持有」
 /// 提示要共用這個順序。股數調整的調整後股數是「公司行動生效後、當天交易之前」
-/// 的股數，所以同一天排最前。沒有股數調整時，這個順序跟
-/// `getTransactionsForSymbol` 的「日期 → 建立時間」相同。
+/// 的股數，所以同一天排最前。
 ///
 /// 放在 data 層：參數是 data 層的型別，放 core 會被分層守門擋下。
 int comparePortfolioTransactions(
@@ -23,8 +24,6 @@ int comparePortfolioTransactions(
   if (aIsAdjust != (b.txType == TransactionTypes.adjust)) {
     return aIsAdjust ? -1 : 1;
   }
-  final byDate = a.date.compareTo(b.date);
-  if (byDate != 0) return byDate;
   final byCreated = a.createdAt.compareTo(b.createdAt);
   if (byCreated != 0) return byCreated;
   return a.id.compareTo(b.id);

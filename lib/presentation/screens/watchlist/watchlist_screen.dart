@@ -197,6 +197,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
           content: Text('watchlist.removed'.tr(namedArgs: {'symbol': symbol})),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: ApiConfig.longMessageDurationSec),
+          persist: false,
           showCloseIcon: true,
           dismissDirection: DismissDirection.horizontal,
           action: SnackBarAction(

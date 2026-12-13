@@ -1,6 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
@@ -11,6 +10,7 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/widgets/alert_type_icon.dart';
+import 'package:daredevil/presentation/widgets/number_text_field.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
@@ -608,12 +608,8 @@ class _AddAlertSheetState extends ConsumerState<_AddAlertSheet> {
             style: theme.textTheme.labelLarge,
           ),
           const SizedBox(height: DesignTokens.spacing8),
-          TextField(
+          NumberTextField(
             controller: _valueController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-            ],
             decoration: InputDecoration(
               hintText: _selectedType == AlertType.changePct
                   ? 'alert.percentHint'.tr()

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/portfolio_params.dart';
 import 'package:daredevil/core/constants/transaction_types.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
@@ -502,17 +503,16 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
 
   /// 重載持倉並檢查是否成功
   ///
-  /// 寫入操作成功後呼叫此方法重載資料；若重載失敗會拋出例外，
-  /// 讓呼叫端知道資料可能未同步（寫入本身已完成）。
+  /// 寫入操作成功後呼叫此方法重載資料；重載失敗時拋
+  /// [SavedButStaleException]，讓呼叫端分得出「沒寫進去」和「寫進去了、畫面
+  /// 沒更新」。
   ///
   /// 交易紀錄也一起失效：它不隨頁面關閉釋放，不失效就一直是舊的，記錄股數
   /// 調整時提示的股數會跟著錯
   Future<void> _reloadOrThrow() async {
     ref.invalidate(positionTransactionsProvider);
     await loadPositions();
-    if (state.error != null) {
-      throw StateError(state.error!);
-    }
+    if (state.error case final error?) throw SavedButStaleException(error);
   }
 
   /// 新增買進交易
@@ -605,6 +605,12 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
   /// 刪除交易
   Future<void> deleteTransaction(int txId, String symbol) async {
     await _repo.deleteTransaction(txId, symbol);
+    await _reloadOrThrow();
+  }
+
+  /// 復原刪掉的交易 [tx]
+  Future<void> restoreTransaction(PortfolioTransactionEntry tx) async {
+    await _repo.restoreTransaction(tx);
     await _reloadOrThrow();
   }
 

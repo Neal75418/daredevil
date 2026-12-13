@@ -24,6 +24,10 @@ abstract final class ErrorDisplay {
       return error.messageKey.tr();
     }
 
+    if (error is SavedButStaleException) {
+      return error.message.tr();
+    }
+
     // AppException 子類別已包含中文訊息
     if (error is AppException) {
       return error.message;

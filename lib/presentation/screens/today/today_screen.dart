@@ -1231,6 +1231,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           behavior: SnackBarBehavior.floating,
           duration: duration,
           action: action,
+          persist: false,
           backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
           showCloseIcon: action != null, // 有動作按鈕時顯示關閉圖示
           dismissDirection: DismissDirection.horizontal,
@@ -1266,6 +1267,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     onPressed: () => _showWarningDetails(result.errors),
                   )
                 : null,
+            persist: false,
             showCloseIcon: result.hasWarnings,
           ),
         );

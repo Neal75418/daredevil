@@ -70,13 +70,40 @@ void main() {
       expectSortedIds(txs, [2, 1]);
     });
 
-    test('沒有 ADJUST 時跟「日期 → createdAt」相同', () {
+    test('不同天依日期，不論 createdAt', () {
       final txs = [
-        tx(1, TransactionTypes.buy, DateTime(2026, 11, 3)),
-        tx(2, TransactionTypes.sell, DateTime(2026, 11, 2, 14)),
-        tx(3, TransactionTypes.buy, DateTime(2026, 11, 2, 9)),
+        tx(
+          1,
+          TransactionTypes.buy,
+          DateTime(2026, 11, 3),
+          createdAt: DateTime(2026, 12, 1),
+        ),
+        tx(
+          2,
+          TransactionTypes.buy,
+          DateTime(2026, 11, 2),
+          createdAt: DateTime(2026, 12, 2),
+        ),
       ];
-      expectSortedIds(txs, [3, 2, 1]);
+      expectSortedIds(txs, [2, 1]);
+    });
+
+    test('同一天不看時刻，依 createdAt', () {
+      final txs = [
+        tx(
+          1,
+          TransactionTypes.buy,
+          DateTime(2026, 11, 2, 14, 30),
+          createdAt: DateTime(2026, 12, 1, 9),
+        ),
+        tx(
+          2,
+          TransactionTypes.sell,
+          DateTime(2026, 11, 2),
+          createdAt: DateTime(2026, 12, 1, 10),
+        ),
+      ];
+      expectSortedIds(txs, [1, 2]);
     });
 
     test('同一個時刻依 createdAt', () {

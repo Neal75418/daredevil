@@ -26,6 +26,9 @@ class FakePortfolioNotifier extends PortfolioNotifier {
   /// 設了就讓 [addBuy] 等它完成
   Completer<void>? addBuyGate;
 
+  /// 設了就在 [addBuy] 拋出
+  Object? addBuyError;
+
   /// 只有股數調整會比對收盤日期；這裡固定回很舊的日期，買賣、股利不能被它擋下
   @override
   Future<DateTime?> latestCloseDate(String symbol) async => DateTime(2020);
@@ -49,6 +52,7 @@ class FakePortfolioNotifier extends PortfolioNotifier {
       'note': note,
     });
     await addBuyGate?.future;
+    if (addBuyError case final error?) throw error;
   }
 
   @override
@@ -193,7 +197,7 @@ void main() {
     expect(typeSelector(tester).onSelectionChanged, isNull);
   });
 
-  testWidgets('編輯模式不改就送出：每個欄位都跟原交易相同', (tester) async {
+  testWidgets('編輯模式不改就送出：每個欄位都跟原交易相同，提示已更新', (tester) async {
     final tx = createTestPortfolioTransaction(
       id: 7,
       symbol: '2330',
@@ -223,6 +227,7 @@ void main() {
       },
     ]);
     expect(find.byType(AddTransactionSheet), findsNothing);
+    expect(find.text('portfolio.transactionUpdated'), findsOneWidget);
   });
 
   testWidgets('新增模式：股票可以清除、類型可以切換', (tester) async {
@@ -407,13 +412,14 @@ void main() {
             ),
         ];
     for (final (type, fields, expected) in saved) {
-      testWidgets('${type.value}：照填的內容寫入後關閉', (tester) async {
+      testWidgets('${type.value}：照填的內容寫入後關閉，提示已新增', (tester) async {
         await submit(tester, type, fields);
 
         expect(notifier.addCalls, [
           {...expected, 'date': firstOfMonth()},
         ]);
         expect(find.byType(AddTransactionSheet), findsNothing);
+        expect(find.text('portfolio.transactionAdded'), findsOneWidget);
       });
     }
 
@@ -475,6 +481,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(notifier.addCalls, hasLength(1));
+    });
+
+    testWidgets('已存好、持股沒更新成功：關掉表單並說明，不留著讓人再按', (tester) async {
+      notifier.addBuyError = const SavedButStaleException();
+      await fillBuy(tester);
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AddTransactionSheet), findsNothing);
+      expect(find.text('portfolio.savedButStale'), findsOneWidget);
+      expect(find.text('portfolio.transactionAdded'), findsNothing);
     });
 
     testWidgets('寫入完成時表單正在關閉：只關表單，不多關一頁', (tester) async {
