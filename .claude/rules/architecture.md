@@ -20,13 +20,13 @@ flowchart TB
     Data["<b>data/</b>"]
     Core["<b>core/</b>"]
 
-    Pres ==>|142 檔| Core
-    Pres ==>|68 檔| Data
-    Pres ==>|42 檔| Domain
-    Domain ==>|62 檔| Data
-    Data -.->|10 檔 反向| Domain
-    Domain ==>|70 檔| Core
-    Data ==>|67 檔| Core
+    Pres ==> Core
+    Pres ==> Data
+    Pres ==> Domain
+    Domain ==> Data
+    Data -.->|反向| Domain
+    Domain ==> Core
+    Data ==> Core
 
     classDef core fill:#8B5CF6,stroke:#4C1D95,stroke-width:2px,color:#FFFFFF
     classDef data fill:#F59E0B,stroke:#78350F,stroke-width:2px,color:#FFFFFF
@@ -39,16 +39,16 @@ flowchart TB
     class Pres pres
 ```
 
-| 層 | 檔數 | 子目錄 |
-|:--|--:|:--|
-| `core/` | 73 | constants · exceptions · utils · extensions · l10n · services · theme |
-| `data/` | 132 | database · remote · repositories · models · loaders · network · mappers |
-| `domain/` | 95 | models · repositories(介面) · services（含 services/rules 的 **70 rules**、services/update） |
-| `presentation/` | 156 | providers · screens · widgets · mappers |
+| 層 | 子目錄 |
+|:--|:--|
+| `core/` | constants · exceptions · utils · extensions · l10n · services · theme |
+| `data/` | database · remote · repositories · models · loaders · network · mappers |
+| `domain/` | models · repositories(介面) · services（含 services/rules 的 **70 rules**、services/update） |
+| `presentation/` | providers · screens · widgets · mappers（另有只放 `.gitkeep` 的空目錄 `controllers/`） |
 
-**箭頭＝「A import B」**（標準依賴方向），數字＝A 之中 import 到 B 的檔案數。所以最上層是 presentation、最底層是 core。
+**箭頭＝「A import B」**（標準依賴方向），所以最上層是 presentation、最底層是 core。
 
-> 下列數字是 2026-08-23 的快照，**會隨檔案增減漂移**。重新量（會自動列出所有存在的邊，
+> 檔數與每條邊的檔案數會隨檔案增減變動，這裡不記數字。要看當下的數字就重新量（會自動列出所有存在的邊，
 > 未來新增的依賴方向也會自己冒出來）：
 >
 > ```bash
@@ -64,12 +64,12 @@ flowchart TB
 
 三件會讓人推錯的事：
 
-1. **`presentation` 直接吃 `data/` 比吃 `domain/` 還多**（68 vs 42）。Provider 常繞過
-   domain 直接打 DAO，甚至直接用 remote client。「UI 只跟 domain 講話」是錯的。
-2. **`data` 與 `domain` 互相 import**（domain 有 62 檔 import data、data 有 10 檔
-   import domain），是環不是單向。
-3. **`domain/repositories/` 的「介面」沒有隔開 Drift**——7 個檔裡 6 個直接 import
-   `data/database/app_database.dart` 拿 row type。那層抽象邊界實際上不存在。
+1. **`presentation` 大量直接 import `data/`**，檔案數跟 import `domain/` 的同一個量級（用上面的指令量）。
+   Provider 常繞過 domain 直接打 DAO，甚至直接用 remote client。「UI 只跟 domain 講話」是錯的。
+2. **`data` 與 `domain` 互相 import**（兩個方向都有檔案，`data → domain` 那邊少很多），是環不是單向。
+3. **`domain/repositories/` 的「介面」沒有隔開 Drift**——大多數檔案直接 import
+   `data/database/app_database.dart` 拿 row type（`grep -l app_database lib/domain/repositories/*.dart`）。
+   那層抽象邊界實際上不存在。
 
 **唯一真正單向的是 `core/`**：它不 import 上面任何一層（守門：
 `test/core/core_layer_purity_test.dart`，含 >30 檔的 sanity floor 防假綠）。跨層共用的
@@ -107,7 +107,7 @@ flowchart TB
 | ① Provider | 標準路徑，但**不是多數** |
 | ② DAO 直取 | Provider 繞過 domain 直接讀 DAO（法人排行、營收總覽、季報總覽等） |
 | ③ client 直取 | 個股詳情、大盤總覽直接打 remote client，不經 DB |
-| headless | `lib/app/headless_update_runner.dart` **完全不建 Riverpod container**——launchd CLI 與 WorkManager 背景 isolate 的唯一入口 |
+| headless | `lib/app/headless_update_runner.dart` **完全不建 Riverpod container**——每日更新的 launchd CLI 與 WorkManager 背景 isolate 的唯一入口（盤中提醒 CLI `tool/intraday_alert_check.dart` 不經它，直接用 `IntradayAlertMonitor`） |
 
 **Scoring 在獨立 isolate**（`Isolate.run()`）：static 不跨界，曾造成 AOT CLI 的
 規則／評分日誌全部靜默，見 `scoring_isolate.dart` 的註解。

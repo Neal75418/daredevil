@@ -15,7 +15,7 @@ flowchart LR
     US(["<b>UpdateService</b><br/>Coordinator"])
     Sync["<b>11 Syncer / Updater</b><br/>StockList<br/>HistoricalPrice<br/>Institutional<br/>MarketData<br/>Fundamental<br/>QuarterlyReport<br/>Dividend<br/>MarketIndex<br/>News<br/>TdccHolding<br/>InsiderTransfer"]
     Help["<b>3 Helpers</b><br/>BatchDataBuilder<br/>BatchDataLoader<br/>CandidateSelector"]
-    Post["<b>Post-Update</b><br/><i>fail-safe</i><br/>RuleAccuracy<br/>ThesisMonitor<br/>TrailingMaAlert<br/>NewsMentionSnapshot<br/>ZeroingImpactReporter"]
+    Post["<b>Post-Update</b><br/><i>fail-safe</i><br/>RuleAccuracy<br/>ThesisMonitor<br/>TrailingMaAlert<br/>NewsMentionSnapshot<br/>ZeroingImpact"]
 
     US ==> Sync ==> Help
     US -.->|錯誤不中斷更新| Post
@@ -199,7 +199,7 @@ TDCC holding、dividend、insider transfer、quarterly report。
   成清單上下一個要抓的日子——`days` 新→舊，即前一個交易日；沒有就留 null）；
   Phase 0 → warning 計
   「平盤價缺」天數、限流中止
-- **每輪摘要計數**（`PriceDao.getBasePriceGap`，post-update fail-safe）：上市
+- **每輪摘要計數**（`PriceDaoMixin.getBasePriceGap`，post-update fail-safe）：上市
   「收盤非空、漲跌空值」、上櫃「配發表有這檔這天、收盤非空、漲跌空值」的列數與
   日期範圍（exDailyQ 清單不全而配發表也沒有的上櫃列不計，只在寫入當下的 warning
   看得到；主檔已轉上市的股票，掛牌前的 FinMind 空值列會算進上市、修復工具修不
@@ -307,8 +307,10 @@ TDCC holding、dividend、insider transfer、quarterly report。
 
 ### Post-Update（5 個 fail-safe service）
 
-caller 仍 await，但錯誤不會中斷更新。**刻意不做成可選注入**——其餘 fail-safe service 為
-null 時整段靜默跳過，而本專案有「自動更新靜默斷 13 天」的前科。
+caller 仍 await，但錯誤不會中斷更新。fail-safe 是「不中斷」不是「不留痕跡」：除歸零觀測只記
+warning，其餘失敗都 `recordError`（本輪 PARTIAL）。`RuleAccuracyService`、`ThesisMonitorService`、
+`NewsMentionSnapshotService` 是可選注入，為 null 時整段靜默跳過；**`TrailingMaAlertService`
+刻意不做成可選注入**（`UpdateService` 自己建）——本專案有「自動更新靜默斷 13 天」的前科。
 
 **`RuleAccuracyService`** — 從 `daily_reason` 聚合 per-rule 命中率寫 `rule_accuracy`，
 供個股詳情的規則表現顯示。
@@ -332,5 +334,6 @@ null 時整段靜默跳過，而本專案有「自動更新靜默斷 13 天」�
 ⚠️ **唯一例外是新聞來源整段為空時 early return 且不碰 DB**——空陣列視為讀取失敗的保守訊號，
 否則一次抓取失敗就會清空整個窗。
 
-**`ZeroingImpactReporter`** — 每日輸出負證據歸零的三個數，讓「歸零有沒有生效、量級多大」
+**`computeZeroingImpact`**（`zeroing_impact_reporter.dart`，由 `UpdateService._reportZeroingImpactFailSafe`
+呼叫）— 每日輸出負證據歸零的三個數（`CalibratedScoresRegistry` 沒有被歸零的短線規則時——含分數表沒載入——不算、不輸出），讓「歸零有沒有生效、量級多大」
 每天可從 log 驗證（2026-07-29 三態 lookup 的配套觀測）。

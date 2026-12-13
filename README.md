@@ -36,16 +36,18 @@ _See what changed, without noise._
 | 頁面                   | 功能                                                    |
 |:-----------------------|:--------------------------------------------------------|
 | **Today**              | 市場摘要 + 三模式選股（起漲候選 / 強勢觀察 / 回檔觀察） |
+| **Close Summary**      | 收盤摘要：一頁看完持股與自選股當天的事件（入口在 Today）  |
 | **Market**             | 大盤總覽 + 大盤熱力圖（市值前 30 檔、市值面積、漲跌配色） |
 | **Scan**               | 上市櫃全市場掃描，依評分排序                            |
 | **Watchlist**          | 自選清單狀態追蹤 + 無限滾動分頁                         |
-| **Stock Detail**       | 趨勢、關鍵價位、觸發訊號、新聞                          |
+| **Stock Detail**       | 頁首：趨勢、關鍵價位、觸發訊號；分頁：技術面、籌碼、董監、基本面、新聞、提醒 |
 | **Comparison**         | 多檔股票並列比較                                        |
-| **Portfolio**          | 持倉追蹤與損益計算                                      |
+| **Portfolio**          | 持倉與交易紀錄、損益、日／週／月報酬、年化報酬（以 XIRR 為基礎）；可補記分割／減資 |
 | **News**               | 多源 RSS 新聞彙整                                       |
-| **Alerts**             | 23 種價格與技術指標警示                                 |
+| **Alerts**             | 23 種提醒（價格、成交量、技術指標、基本面、注意／處置股、董監與質押）+ 自選股的均線階梯自動提醒 |
 | **Calendar**           | 事件行事曆                                              |
 | **Industry**           | 產業概覽                                                |
+| **Industry EPS**       | 產業別 EPS 排名                                         |
 | **Short Sell Ranking** | 融券排行                                                |
 | **Institutional**      | 法人買賣超                                              |
 | **Quarterly**          | 季報財務                                                |
@@ -81,6 +83,7 @@ _See what changed, without noise._
 | 基本面   | TWSE / TPEX / FinMind                                  | 每日 |
 | 集保分布 | TDCC                                                   | 每週 |
 | 新聞     | 多源 RSS                                               | 即時 |
+| 盤中報價 | TWSE MIS：App 開著時抓畫面上顯示的股票；有還沒觸發的到價提醒（高於／低於）時另查那些股票——App 開著時由 App 查，macOS 另有 launchd 排程（App 關著也跑） | 畫面約 15 秒一輪（股票多時拉長）；到價提醒每 5 分鐘 |
 
 ---
 
@@ -88,7 +91,7 @@ _See what changed, without noise._
 
 ### 資料流
 
-簡化圖：省略 Presentation 直接讀 DAO／API client 的少數路徑。
+簡化圖：省略 Presentation 直接讀 DAO／API client 的路徑（這類路徑不少，Provider 常繞過 Repository 直接打 DAO）。
 
 ```mermaid
 flowchart LR
@@ -151,13 +154,12 @@ lib/
 │   ├── repositories/    # 抽象介面
 │   └── services/
 │       ├── rules/       # 規則引擎（權威數字見 RuleRegistry.defaultRules）
-│       ├── update/      # syncers + helpers + coordinator
+│       ├── update/      # syncers + helpers（coordinator UpdateService 在上一層 services/）
 │       ├── analysis/    # 分析子服務
 │       └── ...          # Scoring / Screening / RuleAccuracy 等服務
 └── presentation/
     ├── providers/       # Riverpod Notifiers / Loaders / State
     ├── screens/         # 各功能頁面
-    ├── controllers/     # Business logic facades
     ├── mappers/         # DTO → UI model 轉換
     └── widgets/         # 共用 UI 元件
 ```

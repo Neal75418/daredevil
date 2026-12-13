@@ -77,7 +77,7 @@
 | 原則                      | 規範                                                      |
 |:--------------------------|:----------------------------------------------------------|
 | **Request Deduplication** | Repository 層使用 `RequestDeduplicator` 避免重複 API 呼叫 |
-| **狀態管理**              | `AsyncNotifier` / `StateNotifier`，避免 `StateProvider`   |
+| **狀態管理**              | `Notifier` / `AsyncNotifier`；不用 Riverpod 3 移到 `legacy.dart` 的 `StateNotifier`／`StateProvider` |
 | **Rule Engine**           | 純函數：輸入 `AnalysisContext` → 輸出 `TriggeredReason`   |
 | **配置集中**              | 所有閾值放 `lib/core/constants/`，禁止魔術數字            |
 | **路由**                  | 使用 `AppRoutes` 常數，禁止硬編碼路由字串                 |
