@@ -1,5 +1,7 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
@@ -13,6 +15,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/screens/alerts/alerts_screen.dart';
+import 'package:daredevil/presentation/widgets/price_alert_dialog.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 
@@ -606,6 +609,90 @@ void main() {
     }
   });
 
+  group('新增提醒：對話框拿到這一檔的盤後最新一筆與市場別', () {
+    const symbol = '9871';
+
+    /// 主檔與價格寫進共用的測試 DB（代號只有這裡用、測完刪掉），按「+」、
+    /// 輸入代號、按下一步
+    Future<_LiveCenter> enterSymbol(
+      WidgetTester tester, {
+      required bool listed,
+    }) async {
+      widenViewport(tester);
+      final center = _LiveCenter(const LiveQuoteState());
+      await tester.pumpWidget(
+        buildTestWidget(liveCenter: center, now: DateTime(2026, 10, 6, 10, 15)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final db = ProviderScope.containerOf(
+        tester.element(find.byType(AlertsScreen)),
+      ).read(databaseProvider);
+      addTearDown(() async {
+        await (db.delete(
+          db.dailyPrice,
+        )..where((t) => t.symbol.equals(symbol))).go();
+        await (db.delete(
+          db.stockMaster,
+        )..where((t) => t.symbol.equals(symbol))).go();
+      });
+      await tester.runAsync(() async {
+        await db.upsertStock(
+          StockMasterCompanion.insert(
+            symbol: symbol,
+            name: 'x',
+            market: 'TWSE',
+            isActive: Value(listed),
+          ),
+        );
+        await db
+            .into(db.dailyPrice)
+            .insert(
+              DailyPriceCompanion.insert(
+                symbol: symbol,
+                date: DateTime(2026, 10, 5),
+                close: const Value(50),
+              ),
+            );
+      });
+
+      // 頁面有持續的動畫，pumpAndSettle 等不到靜止：用固定時間推進
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.enterText(find.byType(TextField), symbol);
+      await tester.tap(find.text('common.next'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      return center;
+    }
+
+    testWidgets('🚨 對話框開著時登記這一檔；價格標成最近收盤並預填', (tester) async {
+      final center = await enterSymbol(tester, listed: true);
+      expect(find.byType(CreatePriceAlertDialog), findsOneWidget);
+      expect(
+        center.registered.values
+            .expand((e) => e)
+            .map((r) => (r.symbol, r.market, r.hasOfficialToday)),
+        [(symbol, 'TWSE', false)],
+      );
+      expect(find.text('alert.lastClosePrice'), findsOneWidget);
+      final field = tester.widget<TextField>(
+        find
+            .descendant(
+              of: find.byType(CreatePriceAlertDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+      );
+      expect(field.controller!.text, '50.00');
+    });
+
+    testWidgets('🚨 已下市：輸入代號那步就擋下（不會再有價格，提醒不會觸發）', (tester) async {
+      await enterSymbol(tester, listed: false);
+      expect(find.text('alert.delisted'), findsOneWidget);
+      expect(find.byType(CreatePriceAlertDialog), findsNothing);
+    });
+  });
+
   group('距現價多少(2026-10-06,路線圖第 2 項)', () {
     final morning = DateTime(2026, 10, 6, 10, 15);
     // 2330 跌破 885:盤後收 880 已越過;即時 890 還沒——用了即時才顯示距離
@@ -689,6 +776,20 @@ void main() {
       expect(find.text('alert.distanceFromPrice'), findsOneWidget);
       expect(find.text('alert.reached'), findsNothing);
       expect(find.text('liveQuote.quoteTime'), findsOneWidget);
+    });
+
+    testWidgets('🚨 無法監控的股票不顯示距離：提醒永遠不會響，「已達到」會誤導', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          alertState: state.copyWith(unmonitorableSymbols: const {'2330'}),
+          now: morning,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('alert.unmonitorable'), findsOneWidget);
+      expect(find.text('alert.reached'), findsNothing);
+      expect(find.text('alert.distanceFromPrice'), findsNothing);
     });
 
     testWidgets('沒有即時 → 用盤後最新一筆(已越過 → 已達到)', (tester) async {

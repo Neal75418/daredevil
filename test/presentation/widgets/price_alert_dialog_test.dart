@@ -2,13 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/rule_params_alert.dart';
+import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/models/live_quote.dart';
+import 'package:daredevil/presentation/providers/live_quote_provider.dart';
+import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/widgets/price_alert_dialog.dart';
 
 import '../../helpers/provider_test_helpers.dart';
 import '../../helpers/widget_test_helpers.dart';
+
+/// 盤後最新一筆（預設是過去的日子：預填照樣用它）
+DailyPriceEntry closeOf(double close, {DateTime? date}) => DailyPriceEntry(
+  symbol: '2330',
+  date: date ?? DateTime(2026, 10, 5),
+  close: close,
+  priceChange: 0,
+);
 
 void main() {
   setUpAll(() async {
@@ -54,11 +66,11 @@ void main() {
       expect(find.text('台積電'), findsNothing);
     });
 
-    testWidgets('pre-fills value field with currentPrice', (tester) async {
+    testWidgets('pre-fills value field with the latest price', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
         buildProviderTestApp(
-          const CreatePriceAlertDialog(symbol: '2330', currentPrice: 850.00),
+          CreatePriceAlertDialog(symbol: '2330', latestPrice: closeOf(850)),
         ),
       );
       await tester.pump();
@@ -70,7 +82,7 @@ void main() {
       widenViewport(tester);
       await tester.pumpWidget(
         buildProviderTestApp(
-          const CreatePriceAlertDialog(symbol: '2330', currentPrice: 850.00),
+          CreatePriceAlertDialog(symbol: '2330', latestPrice: closeOf(850)),
         ),
       );
       await tester.pump();
@@ -256,12 +268,15 @@ void main() {
   // 建立模式會把現價預填進數值欄;切換類型時欄位原本不跟著換,於是
   // 「850 元」被當成任何類型的門檻存下去——質押比 ≥850% 永不觸發、
   // RSI ≥850 永不觸發、PE ≤850 幾乎天天觸發。
+  String valueFieldText(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text;
+
   group('切換類型時目標值要跟著類型走', () {
     late _RecordingAlertNotifier alerts;
 
     Future<void> openDialog(
       WidgetTester tester, {
-      double? currentPrice = 850,
+      double? close = 850,
       PriceAlertEntry? existingAlert,
     }) async {
       widenViewport(tester);
@@ -273,7 +288,7 @@ void main() {
               onPressed: () => showCreatePriceAlertDialog(
                 context: context,
                 symbol: '2330',
-                currentPrice: currentPrice,
+                latestPrice: close == null ? null : closeOf(close),
                 existingAlert: existingAlert,
               ),
               child: const Text('open'),
@@ -288,9 +303,6 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
     }
-
-    String valueFieldText(WidgetTester tester) =>
-        tester.widget<TextField>(find.byType(TextField).first).controller!.text;
 
     testWidgets('🚨 切到不需目標值的類型後儲存,不得把預填現價存成門檻', (tester) async {
       await openDialog(tester);
@@ -351,7 +363,7 @@ void main() {
     testWidgets('🚨 編輯模式不可切換類型——editAlert 只存數值,切了也不會生效', (tester) async {
       await openDialog(
         tester,
-        currentPrice: null,
+        close: null,
         existingAlert: PriceAlertEntry(
           id: 7,
           symbol: '2330',
@@ -374,7 +386,7 @@ void main() {
     testWidgets('🚨 編輯舊版存了現價的質押提醒,儲存時洗回 0', (tester) async {
       await openDialog(
         tester,
-        currentPrice: null,
+        close: null,
         existingAlert: PriceAlertEntry(
           id: 7,
           symbol: '2330',
@@ -391,6 +403,165 @@ void main() {
       expect(alerts.edited, [0]);
     });
   });
+
+  group('價格參考：跟提醒頁同一個規則，盤中用即時價', () {
+    final morning = DateTime(2026, 10, 6, 10, 15);
+    LiveQuoteEntry quote(double price) => LiveQuoteEntry(
+      symbol: '2330',
+      date: DateTime(2026, 10, 6),
+      price: price,
+      displaySource: LiveDisplaySource.trade,
+      previousClose: 850,
+      quoteTime: '10:14:50',
+      isClosingQuote: false,
+    );
+
+    Future<_LiveCenter> open(
+      WidgetTester tester, {
+      required DailyPriceEntry latest,
+      LiveQuoteEntry? live,
+      String? market = 'TWSE',
+    }) async {
+      widenViewport(tester);
+      final center = _LiveCenter(LiveQuoteState(entries: {'2330': ?live}));
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showCreatePriceAlertDialog(
+                context: context,
+                symbol: '2330',
+                latestPrice: latest,
+                market: market,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+          overrides: [appClockProvider.overrideWithValue(_Clock(morning))],
+          liveQuoteCenter: () => center,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return center;
+    }
+
+    testWidgets('盤後價是昨天、沒有即時：寫「最近收盤」，不寫「目前價格」', (tester) async {
+      await open(tester, latest: closeOf(850));
+      expect(find.text('alert.lastClosePrice'), findsOneWidget);
+      expect(find.text('alert.currentPrice'), findsNothing);
+    });
+
+    testWidgets('盤後價就是今天：寫「目前價格」', (tester) async {
+      await open(tester, latest: closeOf(850, date: DateTime(2026, 10, 6)));
+      expect(find.text('alert.currentPrice'), findsOneWidget);
+      expect(find.text('alert.lastClosePrice'), findsNothing);
+    });
+
+    testWidgets('🚨 已有即時價：目前價格與預填都用即時價', (tester) async {
+      await open(tester, latest: closeOf(850), live: quote(880));
+      expect(find.text('alert.currentPrice'), findsOneWidget);
+      expect(valueFieldText(tester), '880.00');
+    });
+
+    testWidgets('即時價晚到、欄位還是預填值：預填跟著換', (tester) async {
+      final center = await open(tester, latest: closeOf(850));
+      expect(valueFieldText(tester), '850.00');
+
+      center.push(quote(880));
+      await tester.pumpAndSettle();
+      expect(valueFieldText(tester), '880.00');
+      expect(find.text('alert.currentPrice'), findsOneWidget);
+    });
+
+    testWidgets('切換類型再切回價位：用即時價', (tester) async {
+      await open(tester, latest: closeOf(850), live: quote(880));
+      await tester.tap(find.text('alert.alertType.rsiOverbought'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('alert.alertType.below'));
+      await tester.pumpAndSettle();
+      expect(valueFieldText(tester), '880.00');
+    });
+
+    testWidgets('🚨 報價每輪都換新、價格沒變：不動欄位（游標留在原處）', (tester) async {
+      final center = await open(tester, latest: closeOf(850), live: quote(880));
+      final controller = tester
+          .widget<TextField>(find.byType(TextField).first)
+          .controller!;
+      expect(controller.text, '880.00');
+      controller.selection = const TextSelection.collapsed(offset: 3);
+
+      center.push(quote(880));
+      await tester.pumpAndSettle();
+      expect(controller.text, '880.00');
+      expect(controller.selection, const TextSelection.collapsed(offset: 3));
+    });
+
+    testWidgets('即時價晚到、欄位已經改過：不動使用者填的', (tester) async {
+      final center = await open(tester, latest: closeOf(850));
+      await tester.enterText(find.byType(TextField).first, '900');
+
+      center.push(quote(880));
+      await tester.pumpAndSettle();
+      expect(valueFieldText(tester), '900');
+    });
+
+    testWidgets('🚨 開著時登記這一檔；盤後價不是今天 → 沒有今天正式資料', (tester) async {
+      final center = await open(tester, latest: closeOf(850));
+      final entries = center.registered.values.expand((e) => e).toList();
+      expect(entries.map((r) => (r.symbol, r.market, r.hasOfficialToday)), [
+        ('2330', 'TWSE', false),
+      ]);
+
+      await tester.tap(find.text('common.cancel'));
+      await tester.pumpAndSettle();
+      expect(center.registered, isEmpty);
+    });
+
+    testWidgets('盤後價就是今天：登記時標明已有今天正式資料', (tester) async {
+      final center = await open(
+        tester,
+        latest: closeOf(850, date: DateTime(2026, 10, 6)),
+      );
+      final entries = center.registered.values.expand((e) => e).toList();
+      expect(entries.map((r) => r.hasOfficialToday), [true]);
+    });
+
+    testWidgets('不知道市場別：不登記', (tester) async {
+      final center = await open(tester, latest: closeOf(850), market: null);
+      expect(center.registered, isEmpty);
+    });
+  });
+}
+
+class _Clock implements AppClock {
+  _Clock(this.value);
+  final DateTime value;
+  @override
+  DateTime now() => value;
+}
+
+/// 記錄登記、不發請求的報價中心；[push] 模擬下一輪報價
+class _LiveCenter extends LiveQuoteCenter {
+  _LiveCenter(this.initial);
+  final LiveQuoteState initial;
+  final registered = <Object, List<LiveQuoteRegistration>>{};
+
+  @override
+  LiveQuoteState build() => initial;
+
+  @override
+  void register(Object owner, List<LiveQuoteRegistration> entries) =>
+      registered[owner] = entries;
+
+  @override
+  void unregister(Object owner) => registered.remove(owner);
+
+  @override
+  void setAppVisible(bool visible) {}
+
+  void push(LiveQuoteEntry entry) =>
+      state = LiveQuoteState(entries: {...state.entries, entry.symbol: entry});
 }
 
 class _RecordingAlertNotifier extends PriceAlertNotifier {

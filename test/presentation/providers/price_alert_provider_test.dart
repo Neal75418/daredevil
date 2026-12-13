@@ -298,6 +298,135 @@ void main() {
       expect(state.alerts.first.id, 99);
     });
 
+    group('補上這一檔的名稱、市場別、最新價（個股頁快捷新增後，提醒頁才有距離）', () {
+      StockMasterEntry stockRow({bool isActive = true}) => StockMasterEntry(
+        symbol: '6488',
+        name: '環球晶',
+        market: 'TPEx',
+        industry: '半導體業',
+        isActive: isActive,
+        updatedAt: _now,
+      );
+      final price = DailyPriceEntry(
+        symbol: '6488',
+        date: DateTime(2026, 10, 5),
+        close: 420,
+        priceChange: 5,
+      );
+
+      Future<PriceAlertState> createFor6488() async {
+        when(
+          () => mockDb.createPriceAlert(
+            symbol: any(named: 'symbol'),
+            alertType: any(named: 'alertType'),
+            targetValue: any(named: 'targetValue'),
+            note: any(named: 'note'),
+          ),
+        ).thenAnswer((_) async => 7);
+        when(
+          () => mockDb.getAlertById(7),
+        ).thenAnswer((_) async => createAlert(id: 7, symbol: '6488'));
+        // 先載入另一檔的提醒：補資料不能蓋掉它的
+        when(
+          () => mockDb.getAllAlerts(),
+        ).thenAnswer((_) async => [createAlert(id: 1, symbol: '2330')]);
+        when(() => mockDb.getStock('2330')).thenAnswer(
+          (_) async => StockMasterEntry(
+            symbol: '2330',
+            name: '台積電',
+            market: 'TWSE',
+            industry: '半導體業',
+            isActive: true,
+            updatedAt: _now,
+          ),
+        );
+        when(() => mockDb.getLatestPricesBatch(['2330'])).thenAnswer(
+          (_) async => {
+            '2330': DailyPriceEntry(
+              symbol: '2330',
+              date: DateTime(2026, 10, 5),
+              close: 880,
+            ),
+          },
+        );
+        final notifier = container.read(priceAlertProvider.notifier);
+        await notifier.loadAlerts();
+        expect(
+          await notifier.createAlert(
+            symbol: '6488',
+            alertType: AlertType.above,
+            targetValue: 450,
+          ),
+          isTrue,
+        );
+        return container.read(priceAlertProvider);
+      }
+
+      test('查得到：名稱、市場別、最新價都補上，原本那檔的不變', () async {
+        when(() => mockDb.getStock('6488')).thenAnswer((_) async => stockRow());
+        when(
+          () => mockDb.getLatestPricesBatch(['6488']),
+        ).thenAnswer((_) async => {'6488': price});
+
+        final state = await createFor6488();
+        expect(state.stockNames, {'2330': '台積電', '6488': '環球晶'});
+        expect(state.stockMarkets, {'2330': 'TWSE', '6488': 'TPEx'});
+        expect(state.latestPrices.keys, {'2330', '6488'});
+        expect(state.latestPrices['6488'], same(price));
+        expect(state.unmonitorableSymbols, isEmpty);
+      });
+
+      test('已下市：標成無法監控', () async {
+        when(
+          () => mockDb.getStock('6488'),
+        ).thenAnswer((_) async => stockRow(isActive: false));
+        when(
+          () => mockDb.getLatestPricesBatch(['6488']),
+        ).thenAnswer((_) async => {'6488': price});
+
+        final state = await createFor6488();
+        expect(state.unmonitorableSymbols, {'6488'});
+      });
+
+      test('查詢失敗：提醒照樣加進清單，回傳成功', () async {
+        when(
+          () => mockDb.getStock('6488'),
+        ).thenAnswer((_) async => throw Exception('DB error'));
+        when(
+          () => mockDb.getLatestPricesBatch(['6488']),
+        ).thenAnswer((_) async => throw Exception('DB error'));
+
+        final state = await createFor6488();
+        expect(state.alerts.map((a) => a.id), [7, 1]);
+        expect(state.error, isNull);
+      });
+
+      test('🚨 補資料期間清單剛好重新載入（已含這筆）：不重複', () async {
+        when(
+          () => mockDb.getLatestPricesBatch(['6488']),
+        ).thenAnswer((_) async => {'6488': price});
+        var reloaded = false;
+        when(() => mockDb.getStock('6488')).thenAnswer((_) async {
+          // 第一次是 createAlert 補資料：這時每日更新完成之類的重新載入
+          // 剛好跑完，清單已含新提醒
+          if (!reloaded) {
+            reloaded = true;
+            when(() => mockDb.getAllAlerts()).thenAnswer(
+              (_) async => [
+                createAlert(id: 7, symbol: '6488'),
+                createAlert(id: 1, symbol: '2330'),
+              ],
+            );
+            await container.read(priceAlertProvider.notifier).loadAlerts();
+          }
+          return stockRow();
+        });
+
+        final state = await createFor6488();
+        expect(state.alerts.map((a) => a.id), [7, 1]);
+      });
+    });
+
     test('returns false on error', () async {
       when(
         () => mockDb.createPriceAlert(

@@ -390,22 +390,24 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-            // 距現價多少(只在啟用中、未觸發的價位提醒;中性灰字)
-            Consumer(
-              builder: (context, ref, _) {
-                final distance = AlertDistanceText.forAlert(
-                  alert,
-                  ref.watch(alertLivePriceProvider(alert.symbol)).price,
-                );
-                if (distance == null) return const SizedBox.shrink();
-                return Text(
-                  distance,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                );
-              },
-            ),
+            // 距現價多少(只在啟用中、未觸發的價位提醒;中性灰字)。無法監控的
+            // 不顯示:提醒永遠不會響,「已達到」會讓人以為它還在盯
+            if (!unmonitorable)
+              Consumer(
+                builder: (context, ref, _) {
+                  final distance = AlertDistanceText.forAlert(
+                    alert,
+                    ref.watch(alertLivePriceProvider(alert.symbol)).price,
+                  );
+                  if (distance == null) return const SizedBox.shrink();
+                  return Text(
+                    distance,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  );
+                },
+              ),
             Row(
               children: [
                 Container(
@@ -629,7 +631,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       context: context,
       symbol: symbol,
       stockName: stock?.name,
-      currentPrice: latestPrice?.close,
+      latestPrice: latestPrice,
+      market: stock?.market,
     );
 
     if (created == true) {
@@ -674,12 +677,18 @@ class _StockSymbolInputDialogState extends State<_StockSymbolInputDialog> {
       final stock = await widget.db.getStock(input);
       if (!mounted) return;
 
-      if (stock != null) {
+      // 已下市(不在交易所名單)不會再有價格,提醒不會觸發:這裡就擋下
+      final error = switch (stock) {
+        null => 'alert.stockNotFound'.tr(),
+        StockMasterEntry(isActive: false) => 'alert.delisted'.tr(),
+        _ => null,
+      };
+      if (error == null) {
         Navigator.pop(context, input);
       } else {
         setState(() {
           _isSearching = false;
-          _errorText = 'alert.stockNotFound'.tr();
+          _errorText = error;
         });
       }
     } catch (e) {

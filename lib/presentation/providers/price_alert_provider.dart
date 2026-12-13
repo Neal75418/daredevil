@@ -328,50 +328,68 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final alerts = await _db.getAllAlerts();
-      // 名稱是**純裝飾**:查不到就不顯示,絕不可讓它拖垮主功能。
-      // 第一版沒包 try,mock DB 沒實作 getStock 就讓整個 loadAlerts 進
-      // catch、清單變空——一個顯示用的加值把核心功能弄壞,正是這個專案
-      // 反覆吃虧的形狀(2026-08-08)。
-      final names = <String, String>{};
-      // 同一趟迴圈順帶判定監控性:無 row 或 isActive=false ⟺ monitor 的
-      // getAllActiveStocks 查不到 ⟺ 這檔的提醒永遠不會觸發。兩個判準必須
-      // 同源,否則 UI 說可監控、monitor 說查無此檔會漂移。
-      final unmonitorable = <String>{};
-      final markets = <String, String>{};
-      try {
-        for (final sym in alerts.map((a) => a.symbol).toSet()) {
-          final stock = await _db.getStock(sym);
-          if (stock != null) {
-            names[sym] = stock.name;
-            markets[sym] = stock.market;
-          }
-          if (stock == null || !stock.isActive) unmonitorable.add(sym);
-        }
-      } catch (e) {
-        // 查詢失敗時 unmonitorable 只有失敗前已判定的部分——寧可少標
-        // 不誤標(標了使用者會去刪提醒,誤標的代價比漏標高)
-        AppLogger.warning('PriceAlertNotifier', '查詢股票名稱失敗,清單只顯示代碼', e);
-      }
-      // 最新一筆價格(距現價多少用):同樣是裝飾,失敗只是不顯示距離
-      var latestPrices = const <String, DailyPriceEntry>{};
-      try {
-        latestPrices = await _db.getLatestPricesBatch(
-          alerts.map((a) => a.symbol).toSet().toList(),
-        );
-      } catch (e) {
-        AppLogger.warning('PriceAlertNotifier', '查詢最新價格失敗,不顯示距現價', e);
-      }
+      final symbols = alerts.map((a) => a.symbol).toSet().toList();
+      final stocks = await _lookUpStocks(symbols);
+      final latestPrices = await _latestPrices(symbols);
       state = state.copyWith(
         alerts: alerts,
-        stockNames: names,
-        unmonitorableSymbols: unmonitorable,
-        stockMarkets: markets,
+        stockNames: stocks.names,
+        unmonitorableSymbols: stocks.unmonitorable,
+        stockMarkets: stocks.markets,
         latestPrices: latestPrices,
         isLoading: false,
       );
     } catch (e) {
       AppLogger.warning('PriceAlertNotifier', '載入警示失敗', e);
       state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));
+    }
+  }
+
+  /// [symbols] 的名稱、市場別與無法監控的代碼
+  Future<
+    ({
+      Map<String, String> names,
+      Map<String, String> markets,
+      Set<String> unmonitorable,
+    })
+  >
+  _lookUpStocks(List<String> symbols) async {
+    // 名稱是**純裝飾**:查不到就不顯示,絕不可讓它拖垮主功能。
+    // 第一版沒包 try,mock DB 沒實作 getStock 就讓整個 loadAlerts 進
+    // catch、清單變空——一個顯示用的加值把核心功能弄壞,正是這個專案
+    // 反覆吃虧的形狀(2026-08-08)。
+    final names = <String, String>{};
+    // 同一趟迴圈順帶判定監控性:無 row 或 isActive=false ⟺ monitor 的
+    // getAllActiveStocks 查不到 ⟺ 這檔的提醒永遠不會觸發。兩個判準必須
+    // 同源,否則 UI 說可監控、monitor 說查無此檔會漂移。
+    final unmonitorable = <String>{};
+    final markets = <String, String>{};
+    try {
+      for (final sym in symbols) {
+        final stock = await _db.getStock(sym);
+        if (stock != null) {
+          names[sym] = stock.name;
+          markets[sym] = stock.market;
+        }
+        if (stock == null || !stock.isActive) unmonitorable.add(sym);
+      }
+    } catch (e) {
+      // 查詢失敗時 unmonitorable 只有失敗前已判定的部分——寧可少標
+      // 不誤標(標了使用者會去刪提醒,誤標的代價比漏標高)
+      AppLogger.warning('PriceAlertNotifier', '查詢股票名稱失敗,清單只顯示代碼', e);
+    }
+    return (names: names, markets: markets, unmonitorable: unmonitorable);
+  }
+
+  /// 最新一筆價格(距現價多少用):同樣是裝飾,失敗只是不顯示距離
+  Future<Map<String, DailyPriceEntry>> _latestPrices(
+    List<String> symbols,
+  ) async {
+    try {
+      return await _db.getLatestPricesBatch(symbols);
+    } catch (e) {
+      AppLogger.warning('PriceAlertNotifier', '查詢最新價格失敗,不顯示距現價', e);
+      return const {};
     }
   }
 
@@ -417,7 +435,21 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
       // 插入開頭以維持建立時間降冪
       final newAlert = await _db.getAlertById(id);
       if (newAlert != null) {
-        state = state.copyWith(alerts: [newAlert, ...state.alerts]);
+        // 這一檔可能還沒有其他提醒：名稱、市場別、最新價一起補上，提醒頁
+        // 才算得出距離、登記得到即時報價（個股頁的快捷新增不會重新載入）
+        final stocks = await _lookUpStocks([symbol]);
+        final prices = await _latestPrices([symbol]);
+        state = state.copyWith(
+          // 補資料要等查詢，期間重新載入的清單可能已含這筆：先去掉再放前面
+          alerts: [newAlert, ...state.alerts.where((a) => a.id != newAlert.id)],
+          stockNames: {...state.stockNames, ...stocks.names},
+          stockMarkets: {...state.stockMarkets, ...stocks.markets},
+          unmonitorableSymbols: {
+            ...state.unmonitorableSymbols,
+            ...stocks.unmonitorable,
+          },
+          latestPrices: {...state.latestPrices, ...prices},
+        );
       }
       return true;
     } catch (e) {

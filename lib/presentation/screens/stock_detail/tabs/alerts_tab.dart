@@ -51,6 +51,13 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
       stockDetailProvider(widget.symbol).select((s) => s.price.priceHistory),
     );
     final alertState = ref.watch(priceAlertProvider);
+    // 已下市(不在交易所名單)不會再有價格,提醒不會觸發:不給新增,已建的
+    // 照列、可刪。主檔還沒載入(不知道)時照常顯示
+    final delisted = ref.watch(
+      stockDetailProvider(
+        widget.symbol,
+      ).select((s) => s.price.stock?.isActive == false),
+    );
 
     // 篩選此股票的警示
     final stockAlerts = alertState.alerts
@@ -71,22 +78,30 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
 
           // 快捷提醒(2026-08-07):價位 app 算好,使用者點一下就掛——
           // 主動權仍在使用者,app 不自動決定要盯什麼
-          AlertQuickSet(
-            bars: AlertQuickSet.toOhlc(priceHistory),
-            currentPrice: currentPrice,
-            priceIsToday: merged.kind != MergedPriceKind.fallback,
-            now: ref.read(appClockProvider).now(),
-            // 已存在的目標價 → 該種類停用,避免建出一模一樣的第二筆
-            existingTargets: {
-              // 必須帶方向:同一個價位可以同時是「跌破」與「突破」兩種
-              // 提醒(月線最典型),只比價格會把沒建過的那一種也封死
-              for (final a in stockAlerts)
-                if (a.isActive && a.triggeredAt == null)
-                  (a.alertType, a.targetValue),
-            },
-            onSelected: (kind, target) =>
-                _createQuickAlert(context, ref, kind, target),
-          ),
+          if (delisted)
+            Text(
+              'alert.delisted'.tr(),
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            AlertQuickSet(
+              bars: AlertQuickSet.toOhlc(priceHistory),
+              currentPrice: currentPrice,
+              priceIsToday: merged.kind != MergedPriceKind.fallback,
+              now: ref.read(appClockProvider).now(),
+              // 已存在的目標價 → 該種類停用,避免建出一模一樣的第二筆
+              existingTargets: {
+                // 必須帶方向:同一個價位可以同時是「跌破」與「突破」兩種
+                // 提醒(月線最典型),只比價格會把沒建過的那一種也封死
+                for (final a in stockAlerts)
+                  if (a.isActive && a.triggeredAt == null)
+                    (a.alertType, a.targetValue),
+              },
+              onSelected: (kind, target) =>
+                  _createQuickAlert(context, ref, kind, target),
+            ),
           const SizedBox(height: DesignTokens.spacing20),
 
           // Alerts list
@@ -134,22 +149,31 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
                   ],
                 ),
               ),
+            // 無法監控(下市等)的提醒永遠不會響:不顯示距離
             ...stockAlerts.map(
-              (alert) => _buildAlertCard(context, ref, alert, currentPrice),
+              (alert) => _buildAlertCard(
+                context,
+                ref,
+                alert,
+                alertState.unmonitorableSymbols.contains(widget.symbol)
+                    ? null
+                    : currentPrice,
+              ),
             ),
           ],
 
           const SizedBox(height: DesignTokens.spacing16),
 
           // 新增警示按鈕
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => _showAddAlertDialog(context, ref),
-              icon: const Icon(Icons.add),
-              label: Text('alert.create'.tr()),
+          if (!delisted)
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => _showAddAlertDialog(context, ref),
+                icon: const Icon(Icons.add),
+                label: Text('alert.create'.tr()),
+              ),
             ),
-          ),
         ],
       ),
     );

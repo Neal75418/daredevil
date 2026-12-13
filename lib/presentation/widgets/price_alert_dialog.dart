@@ -4,9 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
+import 'package:daredevil/presentation/providers/alert_live_provider.dart';
+import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
+import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/number_text_field.dart';
 import 'package:daredevil/core/constants/rule_params_alert.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
@@ -18,7 +22,8 @@ Future<bool?> showCreatePriceAlertDialog({
   required BuildContext context,
   required String symbol,
   String? stockName,
-  double? currentPrice,
+  DailyPriceEntry? latestPrice,
+  String? market,
   PriceAlertEntry? existingAlert,
 }) {
   return showDialog<bool>(
@@ -26,7 +31,8 @@ Future<bool?> showCreatePriceAlertDialog({
     builder: (context) => CreatePriceAlertDialog(
       symbol: symbol,
       stockName: stockName,
-      currentPrice: currentPrice,
+      latestPrice: latestPrice,
+      market: market,
       existingAlert: existingAlert,
     ),
   );
@@ -38,13 +44,20 @@ class CreatePriceAlertDialog extends ConsumerStatefulWidget {
     super.key,
     required this.symbol,
     this.stockName,
-    this.currentPrice,
+    this.latestPrice,
+    this.market,
     this.existingAlert,
   });
 
   final String symbol;
   final String? stockName;
-  final double? currentPrice;
+
+  /// 這一檔盤後最新一筆;對話框開著時依合併規則換成即時價,用來預填價位與
+  /// 顯示價格參考
+  final DailyPriceEntry? latestPrice;
+
+  /// 市場別;有值時對話框開著就向報價中心登記這一檔
+  final String? market;
   final PriceAlertEntry? existingAlert;
 
   bool get isEditing => existingAlert != null;
@@ -61,6 +74,21 @@ class _CreatePriceAlertDialogState
   final _noteController = TextEditingController();
   bool _isCreating = false;
 
+  /// 最近一次自動填進目標值欄的內容:欄位還是它時,價格更新跟著換;使用者
+  /// 改過就不動。編輯模式不自動填,一直是 null
+  String? _prefill;
+
+  (String, DailyPriceEntry?) get _priceKey =>
+      (widget.symbol, widget.latestPrice);
+
+  /// 依目前選的類型填目標值欄(價位型填價格,其餘填類型預設門檻)
+  void _fill(double? price) {
+    final text = _selectedType.initialInputText(currentPrice: price);
+    _prefill = text;
+    // 報價每輪都是新的一筆、價格常常沒變:內容一樣就不寫,寫了游標會被重設
+    if (_valueController.text != text) _valueController.text = text;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -72,9 +100,7 @@ class _CreatePriceAlertDialogState
     } else {
       // 建立模式
       _selectedType = AlertType.above;
-      _valueController.text = _selectedType.initialInputText(
-        currentPrice: widget.currentPrice,
-      );
+      _fill(ref.read(alertDialogPriceProvider(_priceKey)).price);
     }
   }
 
@@ -88,8 +114,12 @@ class _CreatePriceAlertDialogState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final merged = ref.watch(alertDialogPriceProvider(_priceKey));
+    ref.listen(alertDialogPriceProvider(_priceKey), (_, next) {
+      if (_valueController.text == _prefill) _fill(next.price);
+    });
 
-    return AlertDialog(
+    final dialog = AlertDialog(
       title: Text(widget.isEditing ? 'alert.edit'.tr() : 'alert.create'.tr()),
       content: ConstrainedBox(
         // 對話框需要寬度上限(2026-08-08 實機:3740px 的視窗下整個拉滿,
@@ -208,11 +238,11 @@ class _CreatePriceAlertDialogState
                 maxLength: 500,
               ),
 
-              // 當前價格提示
-              if (widget.currentPrice case final price?) ...[
+              // 價格參考
+              if (merged.price case final price?) ...[
                 const SizedBox(height: DesignTokens.spacing12),
                 Text(
-                  'alert.currentPrice'.tr(args: [price.toStringAsFixed(2)]),
+                  _priceText(merged.kind, price),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -241,6 +271,31 @@ class _CreatePriceAlertDialogState
         ),
       ],
     );
+
+    final market = widget.market;
+    if (market == null) return dialog;
+    return LiveQuoteScope(
+      registrations: [
+        LiveQuoteRegistration(
+          symbol: widget.symbol,
+          market: market,
+          hasOfficialToday: merged.kind == MergedPriceKind.official,
+        ),
+      ],
+      child: dialog,
+    );
+  }
+
+  /// 不是今天的價格(沒有即時報價、盤後還停在之前的交易日)寫「最近收盤」
+  /// 加日期,不寫「目前價格」
+  String _priceText(MergedPriceKind kind, double price) {
+    final text = price.toStringAsFixed(2);
+    return switch ((kind, widget.latestPrice)) {
+      (MergedPriceKind.fallback, final latest?) => 'alert.lastClosePrice'.tr(
+        args: ['${latest.date.month}/${latest.date.day}', text],
+      ),
+      _ => 'alert.currentPrice'.tr(args: [text]),
+    };
   }
 
   Widget _buildTypeGroup(
@@ -287,8 +342,8 @@ class _CreatePriceAlertDialogState
                         if (!picked) return; // 互斥:不允許取消選取
                         setState(() {
                           _selectedType = type;
-                          _valueController.text = type.initialInputText(
-                            currentPrice: widget.currentPrice,
+                          _fill(
+                            ref.read(alertDialogPriceProvider(_priceKey)).price,
                           );
                         });
                       },

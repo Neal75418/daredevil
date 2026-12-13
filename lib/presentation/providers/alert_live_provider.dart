@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
@@ -33,6 +34,24 @@ final alertLivePriceProvider = Provider.autoDispose.family<MergedPrice, String>(
     );
   },
 );
+
+/// 新增提醒對話框的價格參考:這一檔盤後最新一筆依同一個合併規則換成即時價。
+/// 這一檔不一定有提醒,`priceAlertProvider.latestPrices` 裡沒有它,盤後價由
+/// 開對話框的地方查好帶進來
+final alertDialogPriceProvider = Provider.autoDispose
+    .family<MergedPrice, (String, DailyPriceEntry?)>((ref, arg) {
+      final (symbol, latest) = arg;
+      ref.watch(liveQuoteBoundaryProvider);
+      final live = ref.watch(
+        liveQuoteCenterProvider.select((s) => s.entries[symbol]),
+      );
+      return LiveQuoteMerge.merge(
+        // 只用價格,不用漲跌幅:不帶價差
+        official: OfficialPrice(date: latest?.date, close: latest?.close),
+        live: live,
+        now: ref.read(appClockProvider).now(),
+      );
+    });
 
 /// 要顯示距現價的股票:有啟用中、還沒觸發的價位提醒(突破／跌破),主檔查得到
 /// 且知道市場別

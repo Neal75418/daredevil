@@ -387,6 +387,61 @@ void main() {
     });
   });
 
+  group('已下市：不給新增提醒（不會再有價格，提醒不會觸發）', () {
+    StockDetailState withStock({required bool isActive}) =>
+        const StockDetailState().copyWith(
+          stock: StockMasterEntry(
+            symbol: '2330',
+            name: 'x',
+            market: 'TWSE',
+            isActive: isActive,
+            updatedAt: DateTime(2026, 1, 1),
+          ),
+        );
+    // FilledButton.icon 是子類別，按型別找不到
+    final addButton = find.ancestor(
+      of: find.text('alert.create'),
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    );
+
+    testWidgets('🚨 已下市：不顯示快捷鈕與新增鈕，改寫一行說明', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(stockState: withStock(isActive: false)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(AlertQuickSet), findsNothing);
+      expect(addButton, findsNothing);
+      expect(find.text('alert.delisted'), findsOneWidget);
+    });
+
+    testWidgets('已下市：已建的提醒照列', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockState: withStock(isActive: false),
+          alertState: PriceAlertState(alerts: [createAlert()]),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
+
+    for (final (scenario, state) in [
+      ('上市中', withStock(isActive: true)),
+      ('主檔還沒載入', const StockDetailState()),
+    ]) {
+      testWidgets('$scenario：照常顯示快捷鈕與新增鈕', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(buildTestWidget(stockState: state));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(AlertQuickSet), findsOneWidget);
+        expect(addButton, findsOneWidget);
+        expect(find.text('alert.delisted'), findsNothing);
+      });
+    }
+  });
+
   group('距現價多少(2026-10-06,路線圖第 2 項)', () {
     final morning = DateTime(2026, 10, 6, 10, 15);
     // 30 根日線(5MA 等快捷鈕才算得出來);最後一筆 10/5 收 880
@@ -461,6 +516,23 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('alert.reached'), findsOneWidget);
+    });
+
+    testWidgets('🚨 無法監控的股票不顯示距離：提醒永遠不會響', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockState: stockState,
+          alertState: PriceAlertState(
+            alerts: [createAlert(alertType: 'BELOW', targetValue: 885)],
+            unmonitorableSymbols: const {'2330'},
+          ),
+          now: morning,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('alert.reached'), findsNothing);
+      expect(find.text('alert.distanceFromPrice'), findsNothing);
     });
 
     testWidgets('🚨 盤中有即時價 → 快捷鈕不顯示「以昨收判斷」;沒有才顯示', (tester) async {
