@@ -158,6 +158,29 @@ DailyInstitutionalEntry createInstitutional({
   );
 }
 
+/// 帶漲跌價差的價格列（[createPrice] 不帶）
+DailyPriceEntry _pricedRow(DateTime date, double? close, {double? change}) =>
+    DailyPriceEntry(
+      symbol: _testSymbol,
+      date: date,
+      close: close,
+      volume: 50000,
+      priceChange: change,
+    );
+
+/// 支撐 100、壓力 120 的分析：收盤在兩者之間時摘要寫距離，低於 100 寫已跌破
+DailyAnalysisEntry _analysisWithLevels(DateTime date) => DailyAnalysisEntry(
+  symbol: _testSymbol,
+  date: date,
+  scoreShort: 50,
+  scoreLong: 50,
+  trendState: 'UP',
+  reversalState: 'NONE',
+  supportLevel: 100,
+  resistanceLevel: 120,
+  computedAt: date,
+);
+
 // ==========================================
 // Tests
 // ==========================================
@@ -648,6 +671,142 @@ void main() {
           .aiSummary;
       expect(summary, isNot(same(loaded)), reason: '營收、估值到了要重產摘要');
       expect(summary!.overallAssessment, contains('summary.marketNeutral'));
+    });
+
+    // 頁面對齊法人退回前一天（state.price.latestPrice），摘要用的是分析日那筆
+    test('🚨 營收、估值載入後重產摘要：仍用分析日的價格，不用頁面對齊後的那筆', () async {
+      final y = _defaultDate.subtract(const Duration(days: 1));
+      final yesterdayRow = _pricedRow(y, 95, change: -5);
+      final todayRow = _pricedRow(_defaultDate, 104.5, change: 9.5);
+      final inst = [createInstitutional(date: y)];
+      setupLoadDataMocks(
+        priceHistory: [yesterdayRow, todayRow],
+        recentPrices: [todayRow, yesterdayRow],
+        analysis: _analysisWithLevels(_defaultDate),
+        reasons: [createReason(reasonType: 'ROE_EXCELLENT')],
+        instHistory: inst,
+      );
+      when(
+        () => mockDataSyncService.synchronizeDataDates(any(), any()),
+      ).thenReturn((
+        latestPrice: yesterdayRow,
+        institutionalHistory: inst,
+        dataDate: y,
+        hasDataMismatch: true,
+      ));
+      stubFundamentalsReads();
+
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      final loaded = container.read(stockDetailProvider(_testSymbol)).aiSummary;
+      await notifier.loadFundamentals();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      final summary = state.aiSummary!;
+      expect(summary, isNot(same(loaded)), reason: '營收、估值到了要重產摘要');
+      expect(state.price.latestPrice!.date, y, reason: '頁面仍對齊法人那天');
+      expect(
+        summary.overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+        reason: '今天收盤 104.5 在支撐 100 與壓力 120 之間',
+      );
+      expect(summary.keySignals, contains('summary.limitUp'));
+      expect(
+        summary.supportingData,
+        contains('summary.institutionalFlowDated'),
+      );
+      expect(state.summaryDate, _defaultDate, reason: '重產摘要不能把摘要日清掉');
+      expect(
+        summary.keySignals,
+        contains('summary.roeExcellent'),
+        reason: '重產仍帶著載入時的理由',
+      );
+      expect(
+        summary.supportingData,
+        contains('summary.peOvervalued'),
+        reason: '剛載到的本益比 20 倍要進摘要',
+      );
+    });
+
+    // state 的 copyWith 傳 null 會留住舊值：重載後這檔沒有分析時，state 裡還是
+    // 上一輪的分析。重產摘要只能用載入時那一份輸入
+    test('🚨 重載後這檔沒有分析：再載基本面，摘要仍是沒有訊號（不拿上一輪的分析）', () async {
+      final y = _defaultDate.subtract(const Duration(days: 1));
+      final yesterdayRow = _pricedRow(y, 104.5, change: 4.5);
+      final todayRow = _pricedRow(_defaultDate, 95, change: -9.5);
+      setupLoadDataMocks(
+        latestDataDate: y,
+        priceHistory: [yesterdayRow],
+        recentPrices: [yesterdayRow],
+        analysis: _analysisWithLevels(y),
+        reasons: [createReason(date: y)],
+        instHistory: [createInstitutional(date: y)],
+      );
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      expect(
+        container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!
+            .overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+      );
+
+      // 每日更新後重載：分析日是今天，這檔今天沒有分析
+      setupLoadDataMocks(
+        priceHistory: [yesterdayRow, todayRow],
+        recentPrices: [todayRow, yesterdayRow],
+        reasons: [],
+        instHistory: [createInstitutional(date: _defaultDate)],
+      );
+      when(
+        () => mockDb.getAnalysis(_testSymbol, any()),
+      ).thenAnswer((_) async => null);
+      await notifier.loadData();
+      expect(
+        container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!
+            .overallAssessment,
+        'summary.noSignals',
+      );
+
+      stubFundamentalsReads();
+      await notifier.loadFundamentals();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.fundamentals.revenueHistory, isNotEmpty);
+      expect(state.aiSummary!.overallAssessment, 'summary.noSignals');
+    });
+
+    test('基本面比個股資料先載完：不產生摘要，個股資料載入時帶著估值一起算', () async {
+      setupLoadDataMocks();
+      stubFundamentalsReads();
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+
+      await notifier.loadFundamentals();
+
+      final early = container.read(stockDetailProvider(_testSymbol));
+      expect(early.fundamentals.latestPER, isNotNull);
+      expect(early.fundamentalsError, isNull);
+      expect(early.aiSummary, isNull);
+
+      await notifier.loadData();
+
+      expect(
+        container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!
+            .supportingData,
+        contains('summary.peOvervalued'),
+        reason: '先載到的本益比 20 倍要進摘要',
+      );
     });
 
     test('🚨 股利資料建置中（新安裝、尚無完整度事實）：頁首不出現錯誤', () async {
@@ -1555,6 +1714,327 @@ void main() {
       // 法人（補到 2 列）＋當沖（1 列）兩個域，到 minMeasuredDomains
       expect(state.chip.chipStrength!.measuredDomains, 2);
       expect(state.chip.chipStrength!.isInsufficient, isFalse);
+    });
+  });
+
+  // ==========================================
+  // 規則摘要用分析日的價格
+  // ==========================================
+
+  // 分析與理由是分析日（DB 最新價格日）那天算的；頁面為了對齊法人會把價格退回
+  // 前一天（上市法人 21:30 才到），摘要不能跟著退，否則是拿前一天的收盤配
+  // 今天的支撐、壓力與分數
+  group('規則摘要用分析日的價格（真的 DataSyncService）', () {
+    final t = _defaultDate;
+    final y = t.subtract(const Duration(days: 1));
+    final d2 = t.subtract(const Duration(days: 2));
+
+    late ProviderContainer realSync;
+
+    setUp(() {
+      TaiwanTime.debugNowOverride = () => t;
+      realSync = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(mockDb),
+          finMindClientProvider.overrideWithValue(mockFinMind),
+          insiderRepositoryProvider.overrideWithValue(mockInsiderRepo),
+          dataSyncServiceProvider.overrideWithValue(const DataSyncService()),
+          ruleAccuracyServiceProvider.overrideWithValue(mockRuleAccuracy),
+          appClockProvider.overrideWithValue(mockClock),
+          watchlistProvider.overrideWith(() => MockWatchlistNotifier()),
+        ],
+      );
+    });
+
+    tearDown(() {
+      TaiwanTime.debugNowOverride = null;
+      realSync.dispose();
+    });
+
+    Future<StockDetailState> load() async {
+      await realSync.read(stockDetailProvider(_testSymbol).notifier).loadData();
+      return realSync.read(stockDetailProvider(_testSymbol));
+    }
+
+    /// 15:30 之後、21:30 之前的上市股：今天漲停收 104.5（前一天 95，已跌破支撐
+    /// 100），分析是今天的，法人只到前一天
+    void setupListedInstitutionalPending() {
+      final rows = [
+        _pricedRow(d2, 100),
+        _pricedRow(y, 95, change: -5),
+        _pricedRow(t, 104.5, change: 9.5),
+      ];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: rows,
+        recentPrices: [rows[2], rows[1]],
+        analysis: _analysisWithLevels(t),
+        reasons: [createReason(date: t)],
+        instHistory: [
+          createInstitutional(date: d2),
+          createInstitutional(date: y),
+        ],
+        marketDates: {
+          'TWSE': {d2, y},
+          'TPEx': {d2, y, t},
+        },
+      );
+    }
+
+    test('🚨 上市法人還沒到：摘要的收盤與漲跌用今天的，頁面仍對齊前一天', () async {
+      setupListedInstitutionalPending();
+
+      final state = await load();
+
+      expect(state.dataDate, y);
+      expect(state.hasDataMismatch, isTrue);
+      expect(state.price.latestPrice!.date, y);
+      final summary = state.aiSummary!;
+      expect(
+        summary.overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+        reason: '今天收盤 104.5 在支撐 100 與壓力 120 之間',
+      );
+      expect(
+        summary.overallAssessment,
+        isNot(contains('summary.supportResistanceBelowSupport')),
+        reason: '前一天的 95 才低於支撐',
+      );
+      expect(summary.keySignals, contains('summary.limitUp'));
+    });
+
+    test('🚨 上市法人還沒到：法人行寫前一天的日期', () async {
+      setupListedInstitutionalPending();
+
+      final state = await load();
+
+      expect(
+        state.aiSummary!.supportingData,
+        contains('summary.institutionalFlowDated'),
+      );
+      expect(
+        state.aiSummary!.supportingData,
+        isNot(contains('summary.institutionalFlow')),
+      );
+    });
+
+    test('法人也到了：摘要與頁面同一天，法人行不寫日期', () async {
+      final rows = [_pricedRow(y, 95), _pricedRow(t, 104.5, change: 9.5)];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: rows,
+        recentPrices: [rows[1], rows[0]],
+        analysis: _analysisWithLevels(t),
+        reasons: [createReason(date: t)],
+        instHistory: [
+          createInstitutional(date: y),
+          createInstitutional(date: t),
+        ],
+        marketDates: {
+          'TWSE': {y, t},
+        },
+      );
+
+      final state = await load();
+
+      expect(state.dataDate, t);
+      expect(state.summaryDate, t);
+      expect(
+        state.aiSummary!.supportingData,
+        contains('summary.institutionalFlow'),
+      );
+    });
+
+    test('🚨 摘要日＝分析日：上市法人還沒到時是今天，不是頁面對齊的前一天', () async {
+      setupListedInstitutionalPending();
+
+      final state = await load();
+
+      expect(state.summaryDate, t);
+    });
+
+    // 盤中：DB 最新價格是前一個交易日
+    test('🚨 摘要日＝分析日：DB 最新價格是前一天時就是前一天，不是今天', () async {
+      final rows = [_pricedRow(d2, 100), _pricedRow(y, 104.5, change: 4.5)];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        latestDataDate: y,
+        priceHistory: rows,
+        recentPrices: [rows[1], rows[0]],
+        analysis: _analysisWithLevels(y),
+        reasons: [createReason(date: y)],
+        instHistory: [
+          createInstitutional(date: d2),
+          createInstitutional(date: y),
+        ],
+        marketDates: {
+          'TWSE': {d2, y},
+        },
+      );
+
+      final state = await load();
+
+      expect(state.summaryDate, y);
+    });
+
+    // 頁面開著時每日更新完成、自動重載
+    test('🚨 重載到新的分析日：摘要日跟著變', () async {
+      final rows = [_pricedRow(d2, 100), _pricedRow(y, 104.5, change: 4.5)];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        latestDataDate: y,
+        priceHistory: rows,
+        recentPrices: [rows[1], rows[0]],
+        analysis: _analysisWithLevels(y),
+        reasons: [createReason(date: y)],
+        instHistory: [createInstitutional(date: y)],
+        marketDates: {
+          'TWSE': {y},
+        },
+      );
+      expect((await load()).summaryDate, y);
+
+      setupListedInstitutionalPending();
+
+      expect((await load()).summaryDate, t);
+    });
+
+    test('DB 沒有任何價格：沒有摘要日（卡片不標日期）', () async {
+      setupLoadDataMocks(instHistory: []);
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => null);
+      when(
+        () => mockDb.getPriceHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <DailyPriceEntry>[]);
+      when(
+        () => mockDb.getRecentPrices(_testSymbol, count: 2),
+      ).thenAnswer((_) async => <DailyPriceEntry>[]);
+      when(
+        () => mockFinMind.getInstitutionalData(
+          stockId: any(named: 'stockId'),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <FinMindInstitutional>[]);
+
+      final state = await load();
+
+      expect(state.error, isNull);
+      expect(state.aiSummary, isNotNull);
+      expect(state.summaryDate, isNull);
+    });
+
+    // 讀完分析日之後，每日更新才把今天的價格寫進 DB：分析還是前一天的
+    test('🚨 分析日之後才寫進來的價格不進摘要（收盤、漲跌都不用它）', () async {
+      final rows = [
+        _pricedRow(d2, 110),
+        _pricedRow(y, 104.5),
+        _pricedRow(t, 95, change: -9.5),
+      ];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        latestDataDate: y,
+        priceHistory: rows,
+        recentPrices: [rows[2], rows[1]],
+        analysis: _analysisWithLevels(y),
+        reasons: [createReason(date: y)],
+        instHistory: [
+          createInstitutional(date: d2),
+          createInstitutional(date: y),
+        ],
+        marketDates: {
+          'TWSE': {d2, y},
+        },
+      );
+
+      final state = await load();
+
+      final summary = state.aiSummary!;
+      expect(
+        summary.overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+        reason: '分析日收盤 104.5；隔天的 95 不能進摘要',
+      );
+      expect(
+        summary.keySignals,
+        isNot(contains('summary.limitUp')),
+        reason: '分析日漲跌是 110→104.5；拿隔天的 95 當前一日會算成漲停',
+      );
+      expect(summary.riskFactors, isNot(contains('summary.limitDown')));
+      expect(
+        summary.supportingData,
+        contains('summary.institutionalFlow'),
+        reason: '摘要的收盤價與法人同一天',
+      );
+    });
+
+    // 回看窗口內沒有任何價格（很久沒成交）：頁面顯示的是窗口外最後一筆
+    test('價格歷史是空的：摘要沿用頁面顯示的那筆價格', () async {
+      final stale = _pricedRow(
+        t.subtract(const Duration(days: 400)),
+        104.5,
+        change: 4.5,
+      );
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        recentPrices: [stale],
+        analysis: _analysisWithLevels(t),
+        reasons: [createReason(date: t)],
+        instHistory: [createInstitutional(date: y)],
+      );
+      when(
+        () => mockDb.getPriceHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <DailyPriceEntry>[]);
+
+      final state = await load();
+
+      expect(state.price.latestPrice, same(stale));
+      expect(
+        state.aiSummary!.overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+      );
+    });
+
+    // 保底：每日評分不替沒有收盤價的日子寫分析，正式資料不會有這個組合
+    test('分析日那天沒有收盤價卻有分析：摘要用之前最近一筆有收盤價的', () async {
+      final rows = [
+        _pricedRow(d2, 100),
+        _pricedRow(y, 104.5, change: 4.5),
+        _pricedRow(t, null),
+      ];
+      setupLoadDataMocks(
+        stock: createStock(market: 'TWSE'),
+        priceHistory: rows,
+        recentPrices: [rows[2], rows[1]],
+        analysis: _analysisWithLevels(t),
+        reasons: [createReason(date: t)],
+        instHistory: [
+          createInstitutional(date: d2),
+          createInstitutional(date: y),
+        ],
+        marketDates: {
+          'TWSE': {d2, y, t},
+        },
+      );
+
+      final state = await load();
+
+      expect(
+        state.aiSummary!.overallAssessment,
+        contains('summary.supportResistanceWithDist'),
+      );
+      expect(
+        state.aiSummary!.supportingData,
+        contains('summary.institutionalFlow'),
+        reason: '摘要的收盤價（前一天）與法人同一天',
+      );
     });
   });
 }

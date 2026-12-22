@@ -26,6 +26,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
+import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
 
 import '../../helpers/analysis_data_generators.dart';
@@ -41,18 +43,21 @@ void main() {
       'en': ['recent', 'cumulative'],
     };
     for (final entry in periodWords.entries) {
-      final copy = summaryCopyFor(entry.key)['institutionalFlow'] as String;
-      final hits = [
-        for (final w in entry.value)
-          if (copy.toLowerCase().contains(w.toLowerCase())) w,
-      ];
-      expect(
-        hits,
-        isEmpty,
-        reason:
-            '${entry.key} 的文案「$copy」宣稱期間，但值取自 institutionalHistory.last '
-            '（單日）。實測緯創 3231：單日 32,435 張 vs 10 日合計 167,055 張',
-      );
+      for (final key in ['institutionalFlow', 'institutionalFlowDated']) {
+        final copy = summaryCopyFor(entry.key)[key] as String;
+        final hits = [
+          for (final w in entry.value)
+            if (copy.toLowerCase().contains(w.toLowerCase())) w,
+        ];
+        expect(
+          hits,
+          isEmpty,
+          reason:
+              '${entry.key} 的 $key「$copy」宣稱期間，但值取自 '
+              'institutionalHistory.last（單日）。實測緯創 3231：單日 32,435 張 '
+              'vs 10 日合計 167,055 張',
+        );
+      }
     }
   });
 
@@ -88,6 +93,94 @@ void main() {
       reason: '最後一天是 1,000 張；若為 10 日加總會是 5,500 張',
     );
     expect(flow.nestedArgs['trust']!.key, 'summary.netSell');
+  });
+
+  // 上市法人 21:30 才公布：15:30 那輪之後，摘要的收盤價是今天、法人還是前一天。
+  // 「最新交易日」會被讀成跟收盤價同一天，所以不同天時行首改寫法人那天的日期
+  group('法人那天與摘要的收盤價不同天', () {
+    LocalizableString flowLine({
+      required DateTime? priceDate,
+      required DateTime instDate,
+    }) {
+      final result = service.generate(
+        analysis: createTestAnalysis(trendState: 'UP', score: 40),
+        reasons: [createTestReason(reasonType: 'ROE_EXCELLENT', ruleScore: 12)],
+        latestPrice: priceDate == null
+            ? null
+            : DailyPriceEntry(
+                symbol: 'TEST',
+                date: priceDate,
+                close: 100,
+                volume: 1000,
+              ),
+        priceChange: 1.0,
+        institutionalHistory: [
+          createTestInstitutional(
+            date: instDate,
+            foreignNet: 100000,
+            investmentTrustNet: -1000,
+          ),
+        ],
+        revenueHistory: [],
+        latestPER: null,
+        horizon: Horizon.short,
+      );
+      return result.supportingData.first;
+    }
+
+    test('🚨 法人比收盤價舊 → 行首寫法人那天的日期（M/D，不寫年份）', () {
+      final line = flowLine(
+        priceDate: DateTime(2026, 7, 20),
+        instDate: DateTime(2026, 7, 17),
+      );
+
+      expect(line.key, 'summary.institutionalFlowDated');
+      expect(line.namedArgs, {'date': '7/17'});
+      expect(line.nestedArgs['foreign']!.namedArgs['lots'], '100');
+      expect(line.nestedArgs['trust']!.key, 'summary.netSell');
+    });
+
+    test('法人比收盤價新也寫日期（只要不是同一天）', () {
+      final line = flowLine(
+        priceDate: DateTime(2026, 7, 17),
+        instDate: DateTime(2026, 7, 20),
+      );
+
+      expect(line.key, 'summary.institutionalFlowDated');
+      expect(line.namedArgs, {'date': '7/20'});
+    });
+
+    test('同一天（時刻不同也算）→ 不寫日期', () {
+      final line = flowLine(
+        priceDate: DateTime(2026, 7, 20),
+        instDate: DateTime(2026, 7, 20, 14, 30),
+      );
+
+      expect(line.key, 'summary.institutionalFlow');
+      expect(line.namedArgs, isEmpty);
+    });
+
+    test('沒有收盤價可比 → 不寫日期', () {
+      final line = flowLine(priceDate: null, instDate: DateTime(2026, 7, 17));
+
+      expect(line.key, 'summary.institutionalFlow');
+    });
+
+    test('帶日期的文案：中英都有 {date}、{foreign}、{trust}，不再寫「最新交易日」', () {
+      for (final locale in ['zh-TW', 'en']) {
+        final copy =
+            summaryCopyFor(locale)['institutionalFlowDated'] as String?;
+        expect(copy, isNotNull, reason: '$locale 缺 institutionalFlowDated');
+        for (final placeholder in ['{date}', '{foreign}', '{trust}']) {
+          expect(copy, contains(placeholder), reason: '$locale：$copy');
+        }
+        expect(
+          copy!.toLowerCase(),
+          isNot(anyOf(contains('最新'), contains('latest'))),
+          reason: '$locale：日期已經寫明是哪一天，再寫「最新」會被讀成收盤價那天',
+        );
+      }
+    });
   });
 
   test('對照組：載入窗確實是多日（否則「單日」是巧合而非設計）', () {

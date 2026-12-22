@@ -18,6 +18,7 @@ import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
+import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
@@ -53,6 +54,30 @@ MarketStage? marketStageAsOf(List<DatedValue>? closes, DateTime? asOf) {
   return stage == MarketStage.insufficient ? null : stage;
 }
 
+/// 摘要用的價格歷史：[asOf] 那天（含）為止、有收盤價的列（[history] 為
+/// oldest→newest）。最後一筆是摘要的收盤價，當日漲跌也從這份歷史算。
+///
+/// 分析與理由是 [asOf] 那天算的，收盤與漲跌要用同一天的價格：頁面的價格會
+/// 為了對齊法人退回前一天，讀完 [asOf] 之後才寫進 DB 的價格則比分析新。
+/// [asOf] 那天這檔沒有收盤價（沒成交）時，最後一筆是之前最近一次成交。
+List<DailyPriceEntry> _summaryPricesAsOf(
+  List<DailyPriceEntry> history,
+  DateTime asOf,
+) => [
+  for (final p in history)
+    if (p.close != null && DateContext.isBeforeOrEqual(p.date, asOf)) p,
+];
+
+/// 產生摘要用的輸入（營收與估值除外，那兩項由基本面載入帶進來）
+typedef _SummaryInputs = ({
+  DailyAnalysisEntry? analysis,
+  List<DailyReasonEntry> reasons,
+  DailyPriceEntry? price,
+  double? priceChange,
+  List<DailyInstitutionalEntry> institutionalHistory,
+  MarketStage? marketStage,
+});
+
 // ==================================================
 // 股票詳情 Notifier
 // ==================================================
@@ -73,9 +98,12 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   /// 空白且永久卡死。同 instance 重跑 field 保留,據此排自動 reload。
   var _hasLoadedOnce = false;
 
-  /// 摘要的大盤位階（多頭/空頭/盤整，regime context 行）：[loadData] 依分析日
-  /// 算好，重產摘要（[_regenerateAiSummary]）沿用
-  MarketStage? _marketStage;
+  /// 最近一次 [loadData] 產生摘要用的輸入，重產摘要（[_regenerateAiSummary]）
+  /// 沿用整份；還沒載入過時為 null。
+  ///
+  /// 重產不從 state 讀：state 的價格是頁面對齊法人後的那筆（可能是前一天），
+  /// state 的分析在重載後這檔沒有分析時仍是上一輪的（copyWith 傳 null 留舊值）
+  _SummaryInputs? _summaryInputs;
 
   /// [loadData] 的世代號：每輪載入遞增，await 之後比對，過期（已有較新的
   /// 一輪）就放棄寫入——最新的請求勝出。build() 重跑時也遞增，讓重建前
@@ -289,27 +317,29 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         );
       }
 
-      // 生成 AI 智慧分析摘要（horizon 固定 short — 選擇器已於 2026-06 移除）。
-      const loadHorizon = Horizon.short;
-      final marketStage = marketStageAsOf(taiexCloses, analysisDate);
-      final summaryData = const AnalysisSummaryService().generate(
+      // 生成 AI 智慧分析摘要。收盤與漲跌用分析日的價格，不用 displayPrice
+      // （見 [_summaryPricesAsOf]）
+      final summaryPrices = _summaryPricesAsOf(priceHistory, analysisDate);
+      final summaryPrice = summaryPrices.lastOrNull ?? displayPrice;
+      final _SummaryInputs summaryInputs = (
         analysis: analysis,
         reasons: reasons,
-        latestPrice: displayPrice,
+        price: summaryPrice,
         priceChange: PriceCalculator.calculatePriceChange(
-          priceHistory,
-          displayPrice,
+          summaryPrices,
+          summaryPrice,
         ),
         institutionalHistory: syncedInstHistory,
+        marketStage: marketStageAsOf(taiexCloses, analysisDate),
+      );
+      final summary = _summarize(
+        summaryInputs,
         revenueHistory: state.fundamentals.revenueHistory,
         latestPER: state.fundamentals.latestPER,
-        horizon: loadHorizon,
-        marketStage: marketStage,
       );
-      final summary = const SummaryLocalizer().localize(summaryData);
       if (!isCurrent()) return;
 
-      _marketStage = marketStage;
+      _summaryInputs = summaryInputs;
 
       state = state.copyWith(
         stock: stock,
@@ -319,6 +349,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         reasons: reasons,
         institutionalHistory: syncedInstHistory,
         aiSummary: summary,
+        summaryDate: latestDataDate == null ? null : analysisDate,
         isInWatchlist: isInWatchlist,
         isLoading: false,
         dataDate: dataDate,
@@ -482,26 +513,41 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     }
   }
 
-  /// 重新生成 AI 智慧分析摘要（含營收/估值資料）
+  /// 重新生成 AI 智慧分析摘要（含營收/估值資料）。個股資料還沒載入過時不產生：
+  /// [loadData] 完成時會帶著已載入的營收與估值一起算
   void _regenerateAiSummary({
     required List<FinMindRevenue> revenueData,
     required FinMindPER? latestPER,
   }) {
-    final summaryData = const AnalysisSummaryService().generate(
-      analysis: state.price.analysis,
-      reasons: state.reasons,
-      latestPrice: state.price.latestPrice,
-      priceChange: state.priceChange,
-      institutionalHistory: state.chip.institutionalHistory,
-      revenueHistory: revenueData,
-      latestPER: latestPER,
-      horizon: Horizon.short,
-      marketStage: _marketStage,
-    );
+    final inputs = _summaryInputs;
+    if (inputs == null) return;
     state = state.copyWith(
-      aiSummary: const SummaryLocalizer().localize(summaryData),
+      aiSummary: _summarize(
+        inputs,
+        revenueHistory: revenueData,
+        latestPER: latestPER,
+      ),
     );
   }
+
+  /// horizon 固定 short（選擇器已於 2026-06 移除）
+  StockSummary _summarize(
+    _SummaryInputs inputs, {
+    required List<FinMindRevenue> revenueHistory,
+    required FinMindPER? latestPER,
+  }) => const SummaryLocalizer().localize(
+    const AnalysisSummaryService().generate(
+      analysis: inputs.analysis,
+      reasons: inputs.reasons,
+      latestPrice: inputs.price,
+      priceChange: inputs.priceChange,
+      institutionalHistory: inputs.institutionalHistory,
+      revenueHistory: revenueHistory,
+      latestPER: latestPER,
+      horizon: Horizon.short,
+      marketStage: inputs.marketStage,
+    ),
+  );
 }
 
 /// 股票詳情 Provider family

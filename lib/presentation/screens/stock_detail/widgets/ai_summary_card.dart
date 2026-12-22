@@ -9,6 +9,8 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/core/constants/animations.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
@@ -25,6 +27,8 @@ class AiSummaryCard extends ConsumerStatefulWidget {
 }
 
 class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
+  static const double _titleIconSize = 18;
+
   bool _isExpanded = true;
 
   @override
@@ -32,12 +36,21 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     final summary = ref.watch(
       stockDetailProvider(widget.symbol).select((s) => s.aiSummary),
     );
+    final summaryDate = ref.watch(
+      stockDetailProvider(widget.symbol).select((s) => s.summaryDate),
+    );
+    // 摘要是分析日的；頁頭價格是別天（盤中的即時報價、對齊法人退回的前一天）
+    // 時才標
+    final dataAsOf = DataAsOfRule.daily(
+      summaryDate,
+      watchStockDetailAsOf(ref, widget.symbol),
+    );
     final theme = Theme.of(context);
 
     if (summary == null) return _buildLoadingSkeleton(theme);
 
     return Semantics(
-      label: _buildSemanticLabel(summary),
+      label: _buildSemanticLabel(summary, dataAsOf),
       container: true,
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -56,7 +69,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // 標題列
-              _buildHeader(summary, theme),
+              _buildHeader(summary, dataAsOf, theme),
 
               // 內容（可收合）
               AnimatedSize(
@@ -73,8 +86,8 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     );
   }
 
-  String _buildSemanticLabel(StockSummary summary) {
-    final parts = <String>['summary.title'.tr()];
+  String _buildSemanticLabel(StockSummary summary, DataAsOf? dataAsOf) {
+    final parts = <String>['summary.title'.tr(), ?dataAsOf?.text()];
 
     final sentimentLabel = switch (summary.sentiment) {
       SummarySentiment.strongBullish => 'summary.sentimentStrongBullish'.tr(),
@@ -169,7 +182,11 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     );
   }
 
-  Widget _buildHeader(StockSummary summary, ThemeData theme) {
+  Widget _buildHeader(
+    StockSummary summary,
+    DataAsOf? dataAsOf,
+    ThemeData theme,
+  ) {
     final sentimentColor = switch (summary.sentiment) {
       SummarySentiment.strongBullish => AppTheme.upColor,
       SummarySentiment.bullish => AppTheme.upColor,
@@ -200,7 +217,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
               children: [
                 Icon(
                   Icons.auto_awesome,
-                  size: 18,
+                  size: _titleIconSize,
                   color: theme.colorScheme.primary,
                 ),
                 const SizedBox(width: DesignTokens.spacing8),
@@ -237,6 +254,15 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
                 ),
               ],
             ),
+            // 跟標題文字左緣對齊
+            if (dataAsOf != null)
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: _titleIconSize + DesignTokens.spacing8,
+                  top: DesignTokens.spacing2,
+                ),
+                child: DataAsOfLabel(dataAsOf),
+              ),
           ],
         ),
       ),

@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 import 'package:daredevil/core/constants/analysis_params.dart';
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -114,6 +115,7 @@ class AnalysisSummaryService {
       institutionalHistory,
       revenueHistory,
       latestPER,
+      priceDate: latestPrice?.date,
       streakStatedByRule: streakStatedByRule,
     );
 
@@ -463,6 +465,7 @@ class AnalysisSummaryService {
     List<DailyInstitutionalEntry> institutionalHistory,
     List<FinMindRevenue> revenueHistory,
     FinMindPER? latestPER, {
+    DateTime? priceDate,
     bool streakStatedByRule = false,
   }) {
     final data = <LocalizableString>[];
@@ -472,11 +475,21 @@ class AnalysisSummaryService {
       final latest = institutionalHistory.last;
       final foreign = _formatNetLocalizable(latest.foreignNet);
       final trust = _formatNetLocalizable(latest.investmentTrustNet);
+      // 「最新交易日」會被讀成摘要收盤價那天；上市法人比收盤晚公布，兩者不同天
+      // 時行首改寫法人那天的日期（法人資料只回看幾週，M/D 不會認錯年份）
+      final sameDayAsPrice =
+          priceDate == null || DateContext.isSameDay(latest.date, priceDate);
       data.add(
-        LocalizableString('summary.institutionalFlow', const {}, {
-          'foreign': foreign,
-          'trust': trust,
-        }),
+        sameDayAsPrice
+            ? LocalizableString('summary.institutionalFlow', const {}, {
+                'foreign': foreign,
+                'trust': trust,
+              })
+            : LocalizableString(
+                'summary.institutionalFlowDated',
+                {'date': '${latest.date.month}/${latest.date.day}'},
+                {'foreign': foreign, 'trust': trust},
+              ),
       );
 
       // 多日趨勢：從最新往回算連買/連賣天數。

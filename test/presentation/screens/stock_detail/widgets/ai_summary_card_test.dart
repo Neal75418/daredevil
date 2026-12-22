@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
+import 'package:daredevil/presentation/providers/live_price_provider.dart';
+import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/ai_summary_card.dart';
+import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 
 import '../../../../helpers/provider_test_helpers.dart';
 import '../../../../helpers/widget_test_helpers.dart';
@@ -27,6 +32,11 @@ class FakeStockDetailNotifier extends StockDetailNotifier {
   Future<void> loadData() async {}
 }
 
+class _FakeSettings extends SettingsNotifier {
+  @override
+  SettingsState build() => const SettingsState(showROCYear: false);
+}
+
 // ==========================================
 // Tests
 // ==========================================
@@ -43,9 +53,11 @@ void main() {
 
   late StockDetailState testState;
 
+  /// [basis]：頁頭價格的日期（卡片的資料日期跟它不同才標）
   Widget buildTestWidget(
     StockDetailState state, {
     Brightness brightness = Brightness.light,
+    DateTime? basis,
   }) {
     testState = state;
     return buildProviderTestApp(
@@ -59,6 +71,8 @@ void main() {
         primaryRuleAccuracySummaryProvider.overrideWith(
           (ref, symbol) async => null,
         ),
+        settingsProvider.overrideWith(_FakeSettings.new),
+        stockDetailAsOfBasisProvider.overrideWith((ref, symbol) => basis),
       ],
       brightness: brightness,
     );
@@ -266,6 +280,91 @@ void main() {
       await tester.pump();
 
       expect(find.text('Strong bullish trend detected'), findsOneWidget);
+    });
+  });
+
+  // 摘要是分析日（DB 最新價格日）的；頁頭可能是今天的即時報價，或為了對齊法人
+  // 退回前一天。兩者不同天時卡片自己標日期
+  group('資料日期', () {
+    // 撥時間（DeviceTime）時日期跟著走
+    final today = DateContext.normalize(DeviceTime.now());
+    final dayBefore = today.subtract(const Duration(days: 1));
+
+    StockDetailState stateOn(DateTime? summaryDate) => const StockDetailState()
+        .copyWith(aiSummary: bullishSummary, summaryDate: summaryDate);
+
+    Future<void> pumpCard(
+      WidgetTester tester, {
+      required DateTime? summaryDate,
+      required DateTime? basis,
+    }) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(stateOn(summaryDate), basis: basis),
+      );
+      await tester.pump();
+    }
+
+    DataAsOf shownAsOf(WidgetTester tester) =>
+        tester.widget<DataAsOfLabel>(find.byType(DataAsOfLabel)).asOf;
+
+    String monthDay(DateTime d) => '${d.month}/${d.day}';
+
+    String cardSemanticsLabel(WidgetTester tester) => tester
+        .widget<Semantics>(
+          find
+              .descendant(
+                of: find.byType(AiSummaryCard),
+                matching: find.byType(Semantics),
+              )
+              .first,
+        )
+        .properties
+        .label!;
+
+    testWidgets('🚨 摘要日比頁頭舊（盤中，頁頭是今天的即時報價）→ 標摘要那天', (tester) async {
+      await pumpCard(tester, summaryDate: dayBefore, basis: today);
+
+      expect(shownAsOf(tester).kind, DataAsOfKind.daily);
+      expect(shownAsOf(tester).dateText, endsWith(monthDay(dayBefore)));
+    });
+
+    testWidgets('摘要日比頁頭新（頁頭退回前一天）→ 也標摘要那天', (tester) async {
+      await pumpCard(tester, summaryDate: today, basis: dayBefore);
+
+      expect(shownAsOf(tester).dateText, endsWith(monthDay(today)));
+    });
+
+    testWidgets('🚨 同一天 → 不標', (tester) async {
+      await pumpCard(tester, summaryDate: today, basis: today);
+
+      expect(find.byType(DataAsOfLabel), findsNothing);
+      expect(cardSemanticsLabel(tester), isNot(contains('dataAsOf')));
+    });
+
+    testWidgets('沒有摘要日 → 不標', (tester) async {
+      await pumpCard(tester, summaryDate: null, basis: today);
+
+      expect(find.byType(DataAsOfLabel), findsNothing);
+    });
+
+    testWidgets('收合後日期還在（標在標題列，不在可收合的內容裡）', (tester) async {
+      await pumpCard(tester, summaryDate: dayBefore, basis: today);
+
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Strong bullish trend detected'), findsNothing);
+      expect(find.byType(DataAsOfLabel), findsOneWidget);
+    });
+
+    testWidgets('報讀標籤緊接在標題後念出資料日期', (tester) async {
+      await pumpCard(tester, summaryDate: dayBefore, basis: today);
+
+      expect(
+        cardSemanticsLabel(tester),
+        startsWith('summary.title, dataAsOf.daily, '),
+      );
     });
   });
 }

@@ -188,6 +188,7 @@ class StockDetailState {
     this.hasDataMismatch = false,
     this.reasons = const [],
     this.aiSummary,
+    this.summaryDate,
   });
 
   final StockPriceState price;
@@ -210,6 +211,11 @@ class StockDetailState {
 
   final List<DailyReasonEntry> reasons;
   final StockSummary? aiSummary;
+
+  /// [aiSummary] 的資料日＝分析日（DB 最新價格日）；可能比 [dataDate] 新
+  /// （上市法人還沒到，頁面價格退回前一天）或比頁頭的即時報價舊（盤中）。
+  /// DB 沒有任何價格時為 null
+  final DateTime? summaryDate;
 
   // 便捷存取 — 減少 header / tab 的鏈式存取
 
@@ -260,6 +266,7 @@ class StockDetailState {
     bool? hasDataMismatch,
     List<DailyReasonEntry>? reasons,
     StockSummary? aiSummary,
+    DateTime? summaryDate,
   }) {
     // 僅在子狀態欄位有更新時才建立新物件
     final needsPriceUpdate =
@@ -346,6 +353,7 @@ class StockDetailState {
       hasDataMismatch: hasDataMismatch ?? this.hasDataMismatch,
       reasons: reasons ?? this.reasons,
       aiSummary: aiSummary ?? this.aiSummary,
+      summaryDate: summaryDate ?? this.summaryDate,
     );
   }
 }
