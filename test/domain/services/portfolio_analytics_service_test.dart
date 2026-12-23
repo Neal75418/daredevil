@@ -1133,7 +1133,7 @@ void main() {
       });
 
       group('補記日期早於讀到的日線（第一天 11/2）', () {
-        // 恢復買賣日 11/11 是讀到的第 6 個收盤，10/26 休市
+        // 恢復買賣日 11/11 是讀到的第 6 個收盤，10/23、10/26 休市
         PeriodReturns resumedOn11(DateTime adjustDate) => adjusted(
           transactions: [buyA, adjustA(adjustDate, 900, refund: 1000)],
           closesOfA: {for (final d in novDays(2, 6)) d: 50.0, nov(11): 54.44},
@@ -1146,7 +1146,7 @@ void main() {
 
         test('中間 5 個交易日，加起來是第 11 個收盤：找不到，照算', () {
           expect(
-            resumedOn11(DateTime(2026, 10, 23)).daily,
+            resumedOn11(DateTime(2026, 10, 22)).daily,
             closeTo((54.44 - 50) / 50 * 100, 1e-9),
           );
         });

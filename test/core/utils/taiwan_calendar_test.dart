@@ -22,6 +22,13 @@ void main() {
       expect(TaiwanCalendar.isTradingDay(DateTime(2026, 7, 10)), isFalse);
     });
 
+    // 回補把日曆上的交易日當成該有資料的日子：漏標的停市日每一輪都會再抓一次空的
+    test('2026-10-23 颱風停市（不在年度公告，證交所當日無交易資料）', () {
+      expect(TaiwanCalendar.isTradingDay(DateTime(2026, 10, 23)), isFalse);
+      expect(TaiwanCalendar.isTradingDay(DateTime(2026, 10, 22)), isTrue);
+      expect(TaiwanCalendar.isTradingDay(DateTime(2026, 10, 27)), isTrue);
+    });
+
     test('2026 年版新增國定假日休市', () {
       expect(TaiwanCalendar.isTradingDay(DateTime(2026, 9, 28)), isFalse);
       expect(TaiwanCalendar.isTradingDay(DateTime(2026, 10, 26)), isFalse);
@@ -74,73 +81,118 @@ void main() {
     });
   });
 
-  // 116 年（2027）依人事行政總處辦公日曆表（行政院 2026-05-21 核定，官方 Excel 逐格解析）。
-  // 原本依萬年曆推估的清單錯了 10 天：漏 8 天、多列 2 天。證交所春節前
-  // 另休的「無交易、僅結算交割」日要等證交所公告（見 sourceOf）。
-  group('2027 依政府官方行事曆', () {
-    test('平日放假日 17 天全部休市', () {
-      for (final (m, d) in [
-        (1, 1),
-        (2, 4),
-        (2, 5),
-        (2, 8),
-        (2, 9),
-        (2, 10),
-        (3, 1),
-        (4, 5),
-        (4, 6),
-        (4, 30),
-        (6, 9),
-        (9, 15),
-        (9, 28),
-        (10, 11),
-        (10, 25),
-        (12, 24),
-        (12, 31),
-      ]) {
-        expect(
-          TaiwanCalendar.isTradingDay(DateTime(2027, m, d)),
-          isFalse,
-          reason: '2027-$m-$d',
-        );
-      }
+  // 116 年（2027）依證交所「市場開休市日期」公告：人事行政總處辦公日曆表的平日
+  // 放假日 17 天，加上春節前「市場無交易、僅辦理結算交割」的 2/2、2/3。
+  // 原本依萬年曆推估的清單錯了 10 天：漏 8 天、多列 2 天。
+  group('2027 依證交所公告', () {
+    test('平日休市日剛好是這 19 天', () {
+      final expected = {
+        for (final (m, d) in [
+          (1, 1),
+          (2, 2),
+          (2, 3),
+          (2, 4),
+          (2, 5),
+          (2, 8),
+          (2, 9),
+          (2, 10),
+          (3, 1),
+          (4, 5),
+          (4, 6),
+          (4, 30),
+          (6, 9),
+          (9, 15),
+          (9, 28),
+          (10, 11),
+          (10, 25),
+          (12, 24),
+          (12, 31),
+        ])
+          DateTime(2027, m, d),
+      };
+      final closedWeekdays = {
+        for (
+          var d = DateTime(2027, 1, 1);
+          d.year == 2027;
+          d = DateTime(d.year, d.month, d.day + 1)
+        )
+          if (d.weekday <= DateTime.friday && !TaiwanCalendar.isTradingDay(d))
+            d,
+      };
+      expect(closedWeekdays, expected);
     });
 
-    test('原本多列的 2/11、10/15 要開盤', () {
+    test('春節前「市場無交易、僅結算交割」的 2/2、2/3 休市', () {
+      expect(TaiwanCalendar.isTradingDay(DateTime(2027, 2, 2)), isFalse);
+      expect(TaiwanCalendar.isTradingDay(DateTime(2027, 2, 3)), isFalse);
+    });
+
+    test('春節前最後交易日 2/1、春節後開始交易日 2/11 與原本多列的 10/15 要開盤', () {
+      expect(TaiwanCalendar.isTradingDay(DateTime(2027, 2, 1)), isTrue);
       expect(TaiwanCalendar.isTradingDay(DateTime(2027, 2, 11)), isTrue);
       expect(TaiwanCalendar.isTradingDay(DateTime(2027, 10, 15)), isTrue);
     });
   });
 
   group('資料來源與到期提醒', () {
+    // 第一個還不是證交所確認版的年份（政府行事曆版，或日曆沒有涵蓋）。
+    // 由日曆資料推出、不寫死：日曆逐年更新後，提醒的測試不用跟著改日期。
+    int firstUnconfirmedYear() {
+      for (var year = 2024; year < 2100; year++) {
+        if (TaiwanCalendar.sourceOf(year) != CalendarSource.twse) return year;
+      }
+      fail('2024～2099 每一年都標成證交所確認版');
+    }
+
     test('各年份的資料來源', () {
       expect(TaiwanCalendar.sourceOf(2026), CalendarSource.twse);
-      expect(TaiwanCalendar.sourceOf(2027), CalendarSource.government);
+      expect(TaiwanCalendar.sourceOf(2027), CalendarSource.twse);
       expect(TaiwanCalendar.sourceOf(2028), isNull);
     });
 
-    test('11 月底前、今年已是證交所確認版 → 不提醒', () {
-      expect(TaiwanCalendar.coverageNotice(DateTime(2026, 11, 30, 23)), isNull);
+    test('今年已是證交所確認版、還沒到 12 月 → 不提醒', () {
+      final year = firstUnconfirmedYear() - 1;
+      expect(TaiwanCalendar.coverageNotice(DateTime(year, 1, 1)), isNull);
+      expect(TaiwanCalendar.coverageNotice(DateTime(year, 11, 30, 23)), isNull);
     });
 
     test('12 月起下一年還不是證交所確認版 → 提醒', () {
-      expect(
-        TaiwanCalendar.coverageNotice(DateTime(2026, 12, 1)),
-        allOf(contains('2027'), contains('證交所')),
-      );
+      final next = firstUnconfirmedYear();
+      for (final day in [1, 31]) {
+        expect(
+          TaiwanCalendar.coverageNotice(DateTime(next - 1, 12, day)),
+          allOf(
+            startsWith('交易日曆 $next 年尚未依證交所公告更新'),
+            contains('check_twse_holidays.dart $next'),
+          ),
+          reason: '${next - 1}-12-$day',
+        );
+      }
+    });
+
+    test('12 月、今年與下一年都是證交所確認版 → 不提醒', () {
+      expect(TaiwanCalendar.coverageNotice(DateTime(2026, 12, 1)), isNull);
+      expect(TaiwanCalendar.coverageNotice(DateTime(2026, 12, 31, 23)), isNull);
     });
 
     test('今年本身還不是證交所確認版 → 整年提醒', () {
-      expect(
-        TaiwanCalendar.coverageNotice(DateTime(2027, 3, 1)),
-        contains('2027'),
-      );
+      final year = firstUnconfirmedYear();
+      for (final month in [1, 6, 12]) {
+        expect(
+          TaiwanCalendar.coverageNotice(DateTime(year, month, 15)),
+          allOf(
+            startsWith('交易日曆 $year 年尚未依證交所公告更新'),
+            contains('check_twse_holidays.dart $year'),
+          ),
+          reason: '$year-$month',
+        );
+      }
     });
 
     test('今年超出日曆涵蓋範圍 → 提醒', () {
       expect(
-        TaiwanCalendar.coverageNotice(DateTime(2028, 1, 3)),
-        contains('2028'),
+        TaiwanCalendar.coverageNotice(DateTime(2099, 6, 1)),
+        startsWith('交易日曆 2099 年尚未依證交所公告更新'),
       );
     });
   });

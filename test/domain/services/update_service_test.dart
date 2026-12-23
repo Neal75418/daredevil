@@ -110,6 +110,8 @@ void main() {
 
   // 2026-07-06 為週一交易日
   final tradingDay = DateTime(2026, 7, 6);
+  // 交易日曆沒有涵蓋的年份：日曆提醒一定出現，日曆逐年更新後這個日期不用改
+  final calendarUncoveredNow = DateTime(2099, 12, 2, 15, 30);
 
   late MockMarketDayRefetcher mockRefetcher;
   late MockDividendBackfiller mockBackfiller;
@@ -370,12 +372,12 @@ void main() {
   // 日曆過期影響的是正在跑的更新，提醒放在每日更新的摘要（不改程式碼的
   // 期間 CI 不會跑）；不算失敗，否則 launchd 每天都回報失敗
   group('交易日曆到期提醒', () {
-    test('12 月起下一年未經證交所確認：摘要附提醒、不算失敗', () async {
+    test('交易日曆需要更新：摘要附提醒、不算失敗', () async {
       final result = await buildService(
-        clock: _Clock(DateTime(2026, 12, 2, 15, 30)),
+        clock: _Clock(calendarUncoveredNow),
       ).runDailyUpdate(forDate: tradingDay);
 
-      expect(result.calendarNotice, contains('2027'));
+      expect(result.calendarNotice, contains('${calendarUncoveredNow.year}'));
       expect(result.summary, contains('交易日曆待更新'));
       expect(result.errors.where((e) => e.contains('交易日曆')), isEmpty);
       // App 內更新紀錄與 CLI 印的都是這份 message（狀態見 runOutcome 測試）
@@ -623,7 +625,7 @@ void main() {
       ).thenThrow(Exception('boom ${'x' * 700}'));
 
       await buildService(
-        clock: _Clock(DateTime(2026, 12, 2, 15, 30)),
+        clock: _Clock(calendarUncoveredNow),
       ).runDailyUpdate(forDate: tradingDay);
 
       final captured =

@@ -96,8 +96,8 @@ class TaiwanCalendar {
     DateTime.utc(2025, 12, 25),
   };
 
-  /// 2026 年台股休市日（2026-09-26 核對：9/24 前以證交所每日成交資訊逐日比對、
-  /// 其後以證交所年度公告；7/10 颱風停市不在年度公告內）
+  /// 2026 年台股休市日（12/22（含）以前以證交所每日成交資訊逐日比對、其後以
+  /// 證交所年度公告；7/10、10/23 的颱風停市不在年度公告內）
   static final Set<DateTime> _holidays2026 = {
     // 元旦
     DateTime.utc(2026, 1, 1),
@@ -132,22 +132,26 @@ class TaiwanCalendar {
     // 國慶日（10/10 週六，補假 10/9 週五）
     DateTime.utc(2026, 10, 9),
     DateTime.utc(2026, 10, 10),
+    // 颱風停市（不在年度公告內；證交所 20261023 無交易資料）
+    DateTime.utc(2026, 10, 23),
     // 光復節（10/25 週日，補假 10/26 週一）
     DateTime.utc(2026, 10, 26),
     // 行憲紀念日（12/25 週五）
     DateTime.utc(2026, 12, 25),
   };
 
-  /// 2027 年台股休市日（政府行事曆版，待證交所公告確認）
+  /// 2027 年台股休市日（依證交所年度公告）
   ///
-  /// 依人事行政總處 116 年辦公日曆表（行政院 2026-05-21 院授人培字第
-  /// 1153026132 號函核定；官方 Excel 逐格解析）的平日放假日；週末本來就
-  /// 休市不列。證交所春節前另休的「無交易、僅結算交割」日（2024～2026 都是
-  /// 政府春節假期前的兩個平日）要等證交所公告後補上，並把 [_years] 的 2027
-  /// 來源改為 [CalendarSource.twse]。
+  /// 人事行政總處 116 年辦公日曆表（行政院 2026-05-21 院授人培字第
+  /// 1153026132 號函核定）的平日放假日，加上證交所春節前「市場無交易、僅辦理
+  /// 結算交割」的 2/2、2/3；週末本來就休市不列。颱風停市等臨時休市不在年度
+  /// 公告內，發生後另補。
   static final Set<DateTime> _holidays2027 = {
     // 開國紀念日
     DateTime.utc(2027, 1, 1),
+    // 春節前市場無交易、僅辦理結算交割
+    DateTime.utc(2027, 2, 2),
+    DateTime.utc(2027, 2, 3),
     // 小年夜、除夕、春節（初三），初一、初二逢週末於 2/9、2/10 補假
     DateTime.utc(2027, 2, 4),
     DateTime.utc(2027, 2, 5),
@@ -181,14 +185,14 @@ class TaiwanCalendar {
   /// `dart run tool/check_twse_holidays.dart <西元年>`（年度公告），颱風停市等
   /// 臨時休市要另以證交所每日成交資訊（FMTQIK）確認。
   ///
-  /// 2026-09-26 核對：2024-01～2026-09-24 以證交所每日成交資訊逐日比對實際
-  /// 交易日（0 不一致）；2026-09-25 以後以證交所年度公告為準。
+  /// 2024-01～2026-12-22 以證交所每日成交資訊逐日比對實際交易日；2026-12-23
+  /// 以後以證交所年度公告為準。
   static final Map<int, ({CalendarSource source, Set<DateTime> days})> _years =
       {
         2024: (source: CalendarSource.twse, days: _holidays2024),
         2025: (source: CalendarSource.twse, days: _holidays2025),
         2026: (source: CalendarSource.twse, days: _holidays2026),
-        2027: (source: CalendarSource.government, days: _holidays2027),
+        2027: (source: CalendarSource.twse, days: _holidays2027),
       };
 
   /// 所有休市日彙總
