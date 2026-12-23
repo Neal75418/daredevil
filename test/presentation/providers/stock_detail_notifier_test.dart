@@ -14,9 +14,11 @@ import 'package:daredevil/domain/models/market_overview_models.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
 import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
+import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_header.dart';
 
 // ==========================================
 // Mocks
@@ -730,8 +732,6 @@ void main() {
       );
     });
 
-    // state 的 copyWith 傳 null 會留住舊值：重載後這檔沒有分析時，state 裡還是
-    // 上一輪的分析。重產摘要只能用載入時那一份輸入
     test('🚨 重載後這檔沒有分析：再載基本面，摘要仍是沒有訊號（不拿上一輪的分析）', () async {
       final y = _defaultDate.subtract(const Duration(days: 1));
       final yesterdayRow = _pricedRow(y, 104.5, change: 4.5);
@@ -1149,9 +1149,8 @@ void main() {
         localContainer.read(stockDetailProvider(_testSymbol)).price.stock,
         isNotNull,
         reason:
-            '2026-08-01 複審:重建清空後必須自動 reload——否則使用者換個'
-            ' token,開著的個股頁靜默變空白且永久卡死(epoch listener 的'
-            ' guard 恰在清空後擋住自己,無任何恢復管道)',
+            '重建清空後必須自動重載——否則使用者換個 token，開著的個股頁'
+            '變空白，要等下一輪資料更新或重新進頁才恢復',
       );
     });
   });
@@ -1393,6 +1392,292 @@ void main() {
             .scoreShort,
         90,
         reason: '_active 在 build() 重跑時被設回 true，擋不住重建前的載入',
+      );
+    });
+  });
+
+  // 每日評分只替一部分股票寫分析：昨天有分析、今天沒有的股票每天都有
+  group('重載：這一輪讀到的結果取代上一輪', () {
+    test('🚨 重載後這檔沒有分析：狀態裡沒有分析，頁頭不顯示上一輪的趨勢、支撐、壓力', () async {
+      final y = _defaultDate.subtract(const Duration(days: 1));
+      setupLoadDataMocks(
+        latestDataDate: y,
+        analysis: _analysisWithLevels(y),
+        reasons: [createReason(date: y)],
+      );
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      final before = StockHeaderData.fromState(
+        container.read(stockDetailProvider(_testSymbol)),
+      );
+      expect(
+        (before.trendState, before.support, before.resistance),
+        ('UP', 100.0, 120.0),
+        reason: '前置：上一輪有分析',
+      );
+
+      setupLoadDataMocks(reasons: []);
+      when(
+        () => mockDb.getAnalysis(_testSymbol, any()),
+      ).thenAnswer((_) async => null);
+      await notifier.loadData();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.price.analysis, isNull);
+      final header = StockHeaderData.fromState(state);
+      expect(header.trendState, isNull);
+      expect(header.support, isNull);
+      expect(header.resistance, isNull);
+      expect(header.stockName, isNotNull, reason: '股票與價格這一輪有讀到，照常顯示');
+      expect(header.latestClose, 600.0);
+    });
+
+    test('重載後 DB 已經沒有這檔的資料：股票、價格、資料日期、摘要日期都跟著清掉', () async {
+      final realSync = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(mockDb),
+          finMindClientProvider.overrideWithValue(mockFinMind),
+          insiderRepositoryProvider.overrideWithValue(mockInsiderRepo),
+          dataSyncServiceProvider.overrideWithValue(const DataSyncService()),
+          ruleAccuracyServiceProvider.overrideWithValue(mockRuleAccuracy),
+          appClockProvider.overrideWithValue(mockClock),
+          watchlistProvider.overrideWith(() => MockWatchlistNotifier()),
+        ],
+      );
+      addTearDown(realSync.dispose);
+      setupLoadDataMocks();
+      final notifier = realSync.read(stockDetailProvider(_testSymbol).notifier);
+      await notifier.loadData();
+      final loaded = realSync.read(stockDetailProvider(_testSymbol));
+      expect(
+        [
+          loaded.price.stock,
+          loaded.price.latestPrice,
+          loaded.price.analysis,
+          loaded.dataDate,
+          loaded.summaryDate,
+        ],
+        everyElement(isNotNull),
+        reason: '前置：上一輪每一項都有值',
+      );
+
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => null);
+      when(() => mockDb.getStock(_testSymbol)).thenAnswer((_) async => null);
+      when(
+        () => mockDb.getPriceHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <DailyPriceEntry>[]);
+      when(
+        () => mockDb.getRecentPrices(_testSymbol, count: 2),
+      ).thenAnswer((_) async => <DailyPriceEntry>[]);
+      when(
+        () => mockDb.getAnalysis(_testSymbol, any()),
+      ).thenAnswer((_) async => null);
+      when(
+        () => mockDb.getReasons(_testSymbol, any()),
+      ).thenAnswer((_) async => <DailyReasonEntry>[]);
+      when(
+        () => mockDb.getInstitutionalHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <DailyInstitutionalEntry>[]);
+      when(
+        () => mockFinMind.getInstitutionalData(
+          stockId: any(named: 'stockId'),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <FinMindInstitutional>[]);
+      await notifier.loadData();
+
+      final state = realSync.read(stockDetailProvider(_testSymbol));
+      expect(state.error, isNull, reason: '這一輪是讀成功、只是沒有資料');
+      expect(state.price.stock, isNull);
+      expect(state.price.latestPrice, isNull);
+      expect(state.price.priceHistory, isEmpty);
+      expect(state.price.analysis, isNull);
+      expect(state.dataDate, isNull);
+      expect(state.summaryDate, isNull);
+      expect(state.hasContent, isFalse);
+    });
+
+    test('重載失敗：上一輪的內容留著（股票、價格、分析、資料日期）', () async {
+      setupLoadDataMocks();
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+
+      when(
+        () => mockDb.getStock(_testSymbol),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+      await notifier.loadData();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.error, isNotNull);
+      expect(state.price.stock, isNotNull);
+      expect(state.price.latestPrice, isNotNull);
+      expect(state.price.analysis, isNotNull);
+      expect(state.dataDate, _defaultDate);
+      expect(state.summaryDate, _defaultDate);
+    });
+  });
+
+  group('資料更新完成後自動重載（dataUpdateEpoch）', () {
+    /// 開著的頁面：有人訂閱、已載入過一次
+    Future<void> openPage() async {
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      await container
+          .read(stockDetailProvider(_testSymbol).notifier)
+          .loadData();
+    }
+
+    /// 新一輪資料：今天多一筆收盤 [close]
+    void stubNextDay(double close, {DailyAnalysisEntry? analysis}) {
+      final next = _defaultDate.add(const Duration(days: 1));
+      final row = _pricedRow(next, close);
+      setupLoadDataMocks(
+        latestDataDate: next,
+        priceHistory: [createPrice(), row],
+        recentPrices: [row, createPrice()],
+        analysis: analysis,
+        reasons: [],
+        instHistory: [createInstitutional(date: next)],
+      );
+      if (analysis == null) {
+        when(
+          () => mockDb.getAnalysis(_testSymbol, any()),
+        ).thenAnswer((_) async => null);
+      }
+    }
+
+    double? shownClose() =>
+        container.read(stockDetailProvider(_testSymbol)).latestClose;
+
+    test('🚨 沒有分析也沒有理由的股票：開著的頁面照樣重載', () async {
+      setupLoadDataMocks(reasons: []);
+      when(
+        () => mockDb.getAnalysis(_testSymbol, any()),
+      ).thenAnswer((_) async => null);
+      await openPage();
+      expect(shownClose(), 600.0);
+
+      stubNextDay(612);
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      expect(shownClose(), 612.0);
+    });
+
+    test('有分析的股票：開著的頁面重載', () async {
+      setupLoadDataMocks();
+      await openPage();
+
+      final next = _defaultDate.add(const Duration(days: 1));
+      stubNextDay(612, analysis: createAnalysis(date: next, score: 33));
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.latestClose, 612.0);
+      expect(state.price.analysis!.scoreShort, 33);
+    });
+
+    test('上一輪有分析、這一輪沒有：之後每一輪資料更新仍會重載', () async {
+      setupLoadDataMocks();
+      await openPage();
+
+      stubNextDay(612);
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+      expect(
+        container.read(stockDetailProvider(_testSymbol)).price.analysis,
+        isNull,
+        reason: '前置：這一輪分析已經沒有了',
+      );
+
+      stubNextDay(620);
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      expect(shownClose(), 620.0);
+    });
+
+    test('第一次載入失敗、頁面沒有內容：資料更新後照樣重載', () async {
+      setupLoadDataMocks();
+      when(
+        () => mockDb.getLatestDataDate(),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+      await openPage();
+      final failed = container.read(stockDetailProvider(_testSymbol));
+      expect(failed.error, isNotNull, reason: '前置：第一次載入失敗');
+      expect(failed.hasContent, isFalse);
+      expect(failed.dataDate, isNull);
+
+      stubNextDay(612);
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.error, isNull);
+      expect(state.latestClose, 612.0);
+    });
+
+    test('第一次載入還沒完成就收到資料更新：另起一輪，畫面是新一輪的結果', () async {
+      setupLoadDataMocks();
+      final firstDate = Completer<DateTime?>();
+      when(
+        () => mockDb.getLatestDataDate(),
+      ).thenAnswer((_) => firstDate.future);
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      final first = container
+          .read(stockDetailProvider(_testSymbol).notifier)
+          .loadData();
+      await pumpEventQueue();
+      final loading = container.read(stockDetailProvider(_testSymbol));
+      expect(loading.loading.isLoading, isTrue, reason: '前置：第一輪還卡著');
+      expect(loading.hasContent, isFalse);
+
+      stubNextDay(612);
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      final next = _defaultDate.add(const Duration(days: 1));
+      final state = container.read(stockDetailProvider(_testSymbol));
+      expect(state.loading.isLoading, isFalse);
+      expect(state.latestClose, 612.0);
+      expect(state.summaryDate, next);
+
+      // 第一輪晚到：它拿到的最新資料日是更新前的，不得蓋掉新一輪
+      firstDate.complete(_defaultDate);
+      await first;
+      expect(
+        container.read(stockDetailProvider(_testSymbol)).summaryDate,
+        next,
+      );
+    });
+
+    test('還沒載入過的頁面狀態：不因資料更新而開始載入', () async {
+      setupLoadDataMocks();
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      verifyNever(() => mockDb.getLatestDataDate());
+      expect(
+        container.read(stockDetailProvider(_testSymbol)).hasContent,
+        isFalse,
       );
     });
   });

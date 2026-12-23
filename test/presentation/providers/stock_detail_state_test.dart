@@ -186,6 +186,71 @@ void main() {
       expect(updated.error, 'Existing error');
     });
 
+    group('個股資料一輪載入的欄位', () {
+      final loaded = const StockDetailState().copyWith(
+        stock: StockMasterEntry(
+          symbol: '2330',
+          name: '台積電',
+          market: 'TWSE',
+          isActive: true,
+          updatedAt: defaultDate,
+        ),
+        latestPrice: DailyPriceEntry(
+          symbol: '2330',
+          date: defaultDate,
+          close: 600.0,
+          volume: 50000,
+        ),
+        analysis: DailyAnalysisEntry(
+          symbol: '2330',
+          date: defaultDate,
+          scoreShort: 50,
+          scoreLong: 50,
+          trendState: 'UP',
+          reversalState: 'NONE',
+          computedAt: defaultDate,
+        ),
+        dataDate: defaultDate,
+        summaryDate: defaultDate,
+      );
+
+      List<Object?> fields(StockDetailState s) => [
+        s.price.stock,
+        s.price.latestPrice,
+        s.price.analysis,
+        s.dataDate,
+        s.summaryDate,
+      ];
+
+      final clearOne = <String, StockDetailState Function()>{
+        'stock': () => loaded.copyWith(stock: null),
+        'latestPrice': () => loaded.copyWith(latestPrice: null),
+        'analysis': () => loaded.copyWith(analysis: null),
+        'dataDate': () => loaded.copyWith(dataDate: null),
+        'summaryDate': () => loaded.copyWith(summaryDate: null),
+      };
+
+      for (final (i, MapEntry(key: name, value: clear))
+          in clearOne.entries.indexed) {
+        test('只傳 $name: null：清掉這一項，其餘四項沿用', () {
+          final before = fields(loaded);
+          expect(before, everyElement(isNotNull), reason: '前置：五項都有值');
+
+          final after = fields(clear());
+
+          expect(after[i], isNull);
+          for (var j = 0; j < before.length; j++) {
+            if (j != i) expect(after[j], same(before[j]), reason: '第 $j 項');
+          }
+        });
+      }
+
+      test('都沒傳：五項沿用', () {
+        final updated = loaded.copyWith(isLoading: true, error: null);
+        expect(fields(updated), fields(loaded));
+      });
+    });
+
     // copyWith — sub-state skipping optimization
     test('copyWith skips price rebuild when no price fields changed', () {
       final stock = StockMasterEntry(

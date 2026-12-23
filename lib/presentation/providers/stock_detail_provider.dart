@@ -92,17 +92,16 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   late StockChipLoader _chipLoader;
   var _active = true;
 
-  /// 曾成功載入過內容(2026-08-01 複審):build() 因 finMindClientProvider
-  /// 重建而重跑時 state 被清空,而 epoch listener 的空 state guard
-  /// 恰好在清空後擋住自己——無此旗標則「換 token」讓存活的個股頁靜默
-  /// 空白且永久卡死。同 instance 重跑 field 保留,據此排自動 reload。
+  /// 已經呼叫過 [loadData]（不論成敗）。build() 裡兩處據此排自動重載：
+  /// 資料更新完成時，以及 build() 因 finMindClientProvider 重建而重跑、
+  /// state 被清空時（同一個 instance 重跑，這個欄位保留）。
   var _hasLoadedOnce = false;
 
   /// 最近一次 [loadData] 產生摘要用的輸入，重產摘要（[_regenerateAiSummary]）
   /// 沿用整份；還沒載入過時為 null。
   ///
   /// 重產不從 state 讀：state 的價格是頁面對齊法人後的那筆（可能是前一天），
-  /// state 的分析在重載後這檔沒有分析時仍是上一輪的（copyWith 傳 null 留舊值）
+  /// 不是分析日那筆
   _SummaryInputs? _summaryInputs;
 
   /// [loadData] 的世代號：每輪載入遞增，await 之後比對，過期（已有較新的
@@ -151,17 +150,16 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     });
     ref.onDispose(() => timer.cancel());
 
-    // M6 follow-up：runUpdate 完成後 bump dataUpdateEpoch；同股票頁面
-    // 停留時若背景觸發更新，自動 reload 拿到最新分析。與進行中的載入
-    // 重疊時由 [_loadGeneration] 保證較新的一輪勝出。
+    // 一輪資料更新完成（dataUpdateEpoch 變動）時，載入過的頁面自動重載。
+    // 不看 state 的內容：多數股票當天沒有分析也沒有理由，價格照樣要換新。
+    // 與進行中的載入重疊時由 [_loadGeneration] 保證較新的一輪勝出。
     ref.listen(dataUpdateEpochProvider, (_, _) {
-      if (!_active) return;
-      if (state.price.analysis == null && state.reasons.isEmpty) return;
+      if (!_active || !_hasLoadedOnce) return;
       loadData();
     });
 
     // 非首次 build(token 更換觸發的重建):state 即將被下方回傳值清空,
-    // 排 microtask 自動重載——這是清空後唯一的恢復管道(見 _hasLoadedOnce)。
+    // 排 microtask 自動重載——不排的話頁面空白到下一輪資料更新或重新進頁。
     // 登記為最新一輪，重建前發起的 loadData() 呼叫端改等這次重載完成
     if (_hasLoadedOnce) {
       _latestLoad = Future.microtask(() async {

@@ -21,7 +21,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///    consumer 仍需在 `build()` 內主動 `loadData()`（既有行為不變）。
 /// 2. **listener 應該無腦呼叫自己的 loadData**：不要在 listener 內加條件
 ///    判斷，否則容易漏 reload。靠 notifier 自身的 generation / 早退 guard
-///    避免多重 reload race（既有 pattern）。
+///    避免多重 reload race（既有 pattern）。個股頁（每檔一個 notifier）只多
+///    看「這一檔呼叫過 loadData 沒」，不看 state 的內容。
 /// 3. **過度頻繁 bump 風險**：只在「一輪更新完成」的時點 bump（見 [DataUpdateEpoch.bump]
 ///    的三個呼叫端），避免每筆寫入都 bump。若未來細粒度寫入也想觸發 reload，建議分拆
 ///    multiple epoch（如 `recommendationsEpoch`、`pricesEpoch`）而非全 app

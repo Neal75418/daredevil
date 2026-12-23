@@ -31,17 +31,23 @@ class StockPriceState {
     return PriceCalculator.calculatePriceChange(priceHistory, latestPrice);
   }
 
+  /// [stock]、[latestPrice]、[analysis] 傳 null 是清掉（這一輪讀到沒有），
+  /// 沒傳才沿用原值
   StockPriceState copyWith({
-    StockMasterEntry? stock,
-    DailyPriceEntry? latestPrice,
+    Object? stock = sentinel,
+    Object? latestPrice = sentinel,
     List<DailyPriceEntry>? priceHistory,
-    DailyAnalysisEntry? analysis,
+    Object? analysis = sentinel,
   }) {
     return StockPriceState(
-      stock: stock ?? this.stock,
-      latestPrice: latestPrice ?? this.latestPrice,
+      stock: stock == sentinel ? this.stock : stock as StockMasterEntry?,
+      latestPrice: latestPrice == sentinel
+          ? this.latestPrice
+          : latestPrice as DailyPriceEntry?,
       priceHistory: priceHistory ?? this.priceHistory,
-      analysis: analysis ?? this.analysis,
+      analysis: analysis == sentinel
+          ? this.analysis
+          : analysis as DailyAnalysisEntry?,
     );
   }
 }
@@ -228,12 +234,16 @@ class StockDetailState {
   String? get stockMarket => price.stock?.market;
   String? get stockIndustry => price.stock?.industry;
   double? get latestClose => price.latestPrice?.close;
+
+  /// 個股資料一輪載入的結果（[stock]、[latestPrice]、[analysis]、[dataDate]、
+  /// [summaryDate]）與各錯誤訊息：傳 null 是清掉，沒傳才沿用原值。其餘可為
+  /// null 的欄位傳 null 等同沒傳
   StockDetailState copyWith({
     // 價格欄位
-    StockMasterEntry? stock,
-    DailyPriceEntry? latestPrice,
+    Object? stock = sentinel,
+    Object? latestPrice = sentinel,
     List<DailyPriceEntry>? priceHistory,
-    DailyAnalysisEntry? analysis,
+    Object? analysis = sentinel,
     // 基本面欄位
     List<FinMindRevenue>? revenueHistory,
     DividendSummary? dividendSummary,
@@ -262,18 +272,18 @@ class StockDetailState {
     Object? fundamentalsError = sentinel,
     Object? chipError = sentinel,
     Object? insiderError = sentinel,
-    DateTime? dataDate,
+    Object? dataDate = sentinel,
     bool? hasDataMismatch,
     List<DailyReasonEntry>? reasons,
     StockSummary? aiSummary,
-    DateTime? summaryDate,
+    Object? summaryDate = sentinel,
   }) {
     // 僅在子狀態欄位有更新時才建立新物件
     final needsPriceUpdate =
-        stock != null ||
-        latestPrice != null ||
+        stock != sentinel ||
+        latestPrice != sentinel ||
         priceHistory != null ||
-        analysis != null;
+        analysis != sentinel;
 
     final needsFundamentalsUpdate =
         revenueHistory != null ||
@@ -349,11 +359,13 @@ class StockDetailState {
       insiderError: insiderError == sentinel
           ? this.insiderError
           : insiderError as String?,
-      dataDate: dataDate ?? this.dataDate,
+      dataDate: dataDate == sentinel ? this.dataDate : dataDate as DateTime?,
       hasDataMismatch: hasDataMismatch ?? this.hasDataMismatch,
       reasons: reasons ?? this.reasons,
       aiSummary: aiSummary ?? this.aiSummary,
-      summaryDate: summaryDate ?? this.summaryDate,
+      summaryDate: summaryDate == sentinel
+          ? this.summaryDate
+          : summaryDate as DateTime?,
     );
   }
 }
