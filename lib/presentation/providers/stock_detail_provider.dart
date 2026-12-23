@@ -453,6 +453,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
 
   /// 載入董監持股資料與內部人轉讓記錄
   Future<void> loadInsiderData() async {
+    // insiderHistory 只有這裡寫（籌碼分頁那份是 recentInsiderHoldings），
+    // 有內容就是這裡載入過。讀到 0 筆時下次呼叫會再讀一次
     if (state.loading.isLoadingInsider ||
         state.chip.insiderHistory.isNotEmpty) {
       return;
@@ -489,7 +491,6 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       final result = await _chipLoader.loadAllChipData(
         _symbol,
         existingInstitutional: state.chip.institutionalHistory,
-        existingInsider: state.chip.insiderHistory,
       );
       if (!_active) return;
 
@@ -498,7 +499,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         shareholdingHistory: result.shareholding,
         marginTradingHistory: result.marginTrading,
         holdingDistribution: result.holdingDist,
-        insiderHistory: result.insider.isNotEmpty ? result.insider : null,
+        recentInsiderHoldings: result.insider,
         chipStrength: result.strength,
         isLoadingChip: false,
       );

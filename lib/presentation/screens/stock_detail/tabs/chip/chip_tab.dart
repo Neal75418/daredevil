@@ -131,7 +131,7 @@ class _ChipTabState extends ConsumerState<ChipTab> {
             const SizedBox(height: 24),
 
             // 7. Insider holding section
-            InsiderSection(asOf: asOf, history: chip.insiderHistory),
+            InsiderSection(asOf: asOf, history: chip.recentInsiderHoldings),
 
             const SizedBox(height: 16),
           ],

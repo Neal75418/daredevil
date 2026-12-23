@@ -9,6 +9,7 @@ import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_tab.dart';
+import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/insider_section.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/institutional_section.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/margin_trading_section.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
@@ -60,7 +61,12 @@ void main() {
   final today = DateContext.normalize(DeviceTime.now());
   final dayBefore = today.subtract(const Duration(days: 1));
 
-  Future<void> pumpTab(WidgetTester tester, {required DateTime? basis}) async {
+  Future<void> pumpTab(
+    WidgetTester tester, {
+    required DateTime? basis,
+    List<InsiderHoldingEntry> recentInsiderHoldings = const [],
+    List<InsiderHoldingEntry> insiderHistory = const [],
+  }) async {
     // 沒載翻譯時表頭是比中文長的 key 字串，視窗要夠寬才不會假溢位
     tester.view.physicalSize = const Size(5000, 12000);
     addTearDown(tester.view.reset);
@@ -90,6 +96,8 @@ void main() {
                       shortBalance: 3000,
                     ),
                   ],
+                  recentInsiderHoldings: recentInsiderHoldings,
+                  insiderHistory: insiderHistory,
                 ),
               ),
             ),
@@ -134,5 +142,25 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(labelIn(InstitutionalSection), findsNothing);
     expect(labelIn(MarginTradingSection), findsOneWidget);
+  });
+
+  testWidgets('董監區塊顯示籌碼分頁自己讀的那幾筆，不是董監分頁的 12 個月', (tester) async {
+    InsiderHoldingEntry holding(int month) => InsiderHoldingEntry(
+      symbol: '2330',
+      dataYear: 2025,
+      dataMonth: month,
+      date: DateTime(2025, month, 15),
+      insiderRatio: 10.0 + month,
+    );
+
+    await pumpTab(
+      tester,
+      basis: today,
+      recentInsiderHoldings: [holding(12), holding(11)],
+      insiderHistory: [for (var m = 12; m >= 1; m--) holding(m)],
+    );
+
+    final section = tester.widget<InsiderSection>(find.byType(InsiderSection));
+    expect(section.history.map((e) => e.dataMonth), [12, 11]);
   });
 }

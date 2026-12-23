@@ -42,7 +42,7 @@ class StockChipLoader {
   /// 從 DB 載入董監持股歷史資料
   Future<List<InsiderHoldingEntry>> loadInsiderFromDb(
     String symbol, {
-    int months = 12,
+    int months = DataFreshness.insiderDefaultMonths,
   }) async {
     final history = await _insiderRepo.getInsiderHoldingHistory(
       symbol,
@@ -58,18 +58,19 @@ class StockChipLoader {
     // 「空清單」抵達——insiderError 永遠是 null,畫面顯示「沒有內部人
     // 資料」。同檔的 loadAllChipData 本來就不 catch,兩個方法原本是相反
     // 的契約而且沒有註解說明。
-    // 這個值還會餵進 ChipAnalysisService 的籌碼強度分數。
   }
 
   /// 載入完整籌碼分析資料並計算籌碼強度
   ///
   /// 包含當沖、持股比例、融資融券（DB）、持股集中度、董監持股。
   /// [existingInstitutional] — 已載入的法人歷史（用於籌碼強度計算）
-  /// [existingInsider] — 已載入的董監持股（避免重複查詢）
+  ///
+  /// 董監持股讀最新幾筆（[DataFreshness.insiderRecentMonths]），不沿用董監
+  /// 分頁的 [loadInsiderFromDb]：那份是近 12 個月的窗，窗裡沒有列的股票在
+  /// 這裡仍讀得到最新一筆
   Future<ChipDataResult> loadAllChipData(
     String symbol, {
     required List<DailyInstitutionalEntry> existingInstitutional,
-    List<InsiderHoldingEntry> existingInsider = const [],
   }) async {
     final today = _clock.now();
     final startDate10d = today.subtract(
@@ -94,12 +95,10 @@ class StockChipLoader {
       _db.getShareholdingHistory(symbol, startDate: startDate60d),
       _db.getMarginTradingHistory(symbol, startDate: marginStartDate),
       _db.getLatestHoldingDistribution(symbol),
-      existingInsider.isNotEmpty
-          ? Future.value(existingInsider)
-          : _db.getRecentInsiderHoldings(
-              symbol,
-              months: DataFreshness.insiderRecentMonths,
-            ),
+      _db.getRecentInsiderHoldings(
+        symbol,
+        months: DataFreshness.insiderRecentMonths,
+      ),
     ).wait;
 
     // 計算籌碼強度

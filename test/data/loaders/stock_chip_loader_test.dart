@@ -88,7 +88,7 @@ void main() {
       // 欄位**永遠不可達**的行為(2026-08-29 DAO 稽核 H3):
       // stock_detail_provider 的 loadInsiderData 包了 try/catch 專門要設
       // insiderError,但 loader 先吃掉了,於是 DB 故障以「沒有內部人資料」
-      // 呈現。這個值還會餵進籌碼強度分數。
+      // 呈現。
       when(
         () => mockInsiderRepo.getInsiderHoldingHistory(
           any(),
@@ -158,114 +158,8 @@ void main() {
   // ==========================================
 
   group('loadAllChipData', () {
-    test('uses existingInsider when provided', () async {
-      final existingInsider = [
-        InsiderHoldingEntry(
-          symbol: '2330',
-          dataYear: 2026,
-          dataMonth: 1,
-          date: DateTime(2026, 2, 1),
-          pledgeRatio: 0.0,
-        ),
-      ];
-
-      when(
-        () => mockDb.getDayTradingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <DayTradingEntry>[]);
-      when(
-        () => mockDb.getShareholdingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <ShareholdingEntry>[]);
-      when(
-        () => mockDb.getMarginTradingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <MarginTradingEntry>[]);
-      when(
-        () => mockDb.getLatestHoldingDistribution(any()),
-      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
-
-      final result = await loader.loadAllChipData(
-        '2330',
-        existingInstitutional: [],
-        existingInsider: existingInsider,
-      );
-
-      expect(result.insider, hasLength(1));
-      // Should NOT call getRecentInsiderHoldings since existingInsider was provided
-      verifyNever(
-        () => mockDb.getRecentInsiderHoldings(
-          any(),
-          months: any(named: 'months'),
-        ),
-      );
-    });
-
     // 天數依據（春節後仍湊得到 6 列）見 DataFreshness.chipMarginLookbackDays
     test('融資回溯 22 天、當沖維持 15 天', () async {
-      when(
-        () => mockDb.getDayTradingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <DayTradingEntry>[]);
-      when(
-        () => mockDb.getShareholdingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <ShareholdingEntry>[]);
-      when(
-        () => mockDb.getMarginTradingHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <MarginTradingEntry>[]);
-      when(
-        () => mockDb.getLatestHoldingDistribution(any()),
-      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
-
-      await loader.loadAllChipData(
-        '2330',
-        existingInstitutional: [],
-        existingInsider: [
-          InsiderHoldingEntry(
-            symbol: '2330',
-            dataYear: 2026,
-            dataMonth: 1,
-            date: DateTime(2026, 2, 1),
-          ),
-        ],
-      );
-
-      final now = DateTime(2026, 2, 15, 14, 0);
-      final marginStart =
-          verify(
-                () => mockDb.getMarginTradingHistory(
-                  '2330',
-                  startDate: captureAny(named: 'startDate'),
-                ),
-              ).captured.single
-              as DateTime;
-      final dayTradingStart =
-          verify(
-                () => mockDb.getDayTradingHistory(
-                  '2330',
-                  startDate: captureAny(named: 'startDate'),
-                ),
-              ).captured.single
-              as DateTime;
-      expect(marginStart, now.subtract(const Duration(days: 22)));
-      expect(dayTradingStart, now.subtract(const Duration(days: 15)));
-    });
-
-    test('fetches insider from DB when existingInsider is empty', () async {
       when(
         () => mockDb.getDayTradingHistory(
           any(),
@@ -294,6 +188,68 @@ void main() {
         ),
       ).thenAnswer((_) async => <InsiderHoldingEntry>[]);
 
+      await loader.loadAllChipData('2330', existingInstitutional: []);
+
+      final now = DateTime(2026, 2, 15, 14, 0);
+      final marginStart =
+          verify(
+                () => mockDb.getMarginTradingHistory(
+                  '2330',
+                  startDate: captureAny(named: 'startDate'),
+                ),
+              ).captured.single
+              as DateTime;
+      final dayTradingStart =
+          verify(
+                () => mockDb.getDayTradingHistory(
+                  '2330',
+                  startDate: captureAny(named: 'startDate'),
+                ),
+              ).captured.single
+              as DateTime;
+      expect(marginStart, now.subtract(const Duration(days: 22)));
+      expect(dayTradingStart, now.subtract(const Duration(days: 15)));
+    });
+
+    test('董監持股讀最新幾筆，回傳的就是讀到的那份', () async {
+      when(
+        () => mockDb.getDayTradingHistory(
+          any(),
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <DayTradingEntry>[]);
+      when(
+        () => mockDb.getShareholdingHistory(
+          any(),
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <ShareholdingEntry>[]);
+      when(
+        () => mockDb.getMarginTradingHistory(
+          any(),
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <MarginTradingEntry>[]);
+      when(
+        () => mockDb.getLatestHoldingDistribution(any()),
+      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
+      when(
+        () => mockDb.getRecentInsiderHoldings(
+          any(),
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer(
+        (_) async => [
+          InsiderHoldingEntry(
+            symbol: '2330',
+            dataYear: 2026,
+            dataMonth: 1,
+            date: DateTime(2026, 2, 1),
+            pledgeRatio: 0.0,
+          ),
+        ],
+      );
+
       final result = await loader.loadAllChipData(
         '2330',
         existingInstitutional: [],
@@ -309,7 +265,9 @@ void main() {
       expect(result.shareholding, isEmpty);
       expect(result.marginTrading, isEmpty);
       expect(result.holdingDist, isEmpty);
-      expect(result.insider, isEmpty);
+      expect(result.insider, hasLength(1));
+      // 其餘五個域都沒資料，量到的只有董監這一域
+      expect(result.strength.measuredDomains, 1);
     });
   });
 }

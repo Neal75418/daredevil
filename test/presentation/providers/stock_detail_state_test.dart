@@ -75,6 +75,7 @@ void main() {
       expect(state.dayTradingHistory, isEmpty);
       expect(state.shareholdingHistory, isEmpty);
       expect(state.holdingDistribution, isEmpty);
+      expect(state.recentInsiderHoldings, isEmpty);
       expect(state.insiderHistory, isEmpty);
       expect(state.chipStrength, isNull);
     });
@@ -289,6 +290,31 @@ void main() {
         roeQuarterDate: DateTime(2026, 6, 30),
       );
       expect(state.fundamentals.roeQuarterDate, DateTime(2026, 6, 30));
+    });
+
+    group('董監持股兩份各自更新', () {
+      InsiderHoldingEntry holding(int month) => InsiderHoldingEntry(
+        symbol: '2330',
+        dataYear: 2025,
+        dataMonth: month,
+        date: DateTime(2025, month, 15),
+      );
+
+      test('只帶籌碼分頁那份：更新它，董監分頁那份沿用', () {
+        final state = const StockDetailState()
+            .copyWith(insiderHistory: [holding(1), holding(2)])
+            .copyWith(recentInsiderHoldings: [holding(3)]);
+        expect(state.chip.recentInsiderHoldings.map((e) => e.dataMonth), [3]);
+        expect(state.chip.insiderHistory.map((e) => e.dataMonth), [1, 2]);
+      });
+
+      test('只帶董監分頁那份：更新它，籌碼分頁那份沿用', () {
+        final state = const StockDetailState()
+            .copyWith(recentInsiderHoldings: [holding(3)])
+            .copyWith(insiderHistory: [holding(1), holding(2)]);
+        expect(state.chip.insiderHistory.map((e) => e.dataMonth), [1, 2]);
+        expect(state.chip.recentInsiderHoldings.map((e) => e.dataMonth), [3]);
+      });
     });
 
     test('copyWith skips chip rebuild when no chip fields changed', () {

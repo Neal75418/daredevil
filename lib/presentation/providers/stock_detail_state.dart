@@ -107,6 +107,7 @@ class ChipAnalysisState {
     this.dayTradingHistory = const [],
     this.shareholdingHistory = const [],
     this.holdingDistribution = const [],
+    this.recentInsiderHoldings = const [],
     this.insiderHistory = const [],
     this.insiderTransfers = const [],
     this.chipStrength,
@@ -117,6 +118,13 @@ class ChipAnalysisState {
   final List<DayTradingEntry> dayTradingHistory;
   final List<ShareholdingEntry> shareholdingHistory;
   final List<HoldingDistributionEntry> holdingDistribution;
+
+  /// 籌碼分頁的董監持股：最新幾筆（新到舊），也是 [chipStrength] 的輸入。
+  /// 只由籌碼資料的載入寫入
+  final List<InsiderHoldingEntry> recentInsiderHoldings;
+
+  /// 董監分頁的董監持股：近 12 個月（新到舊）。只由董監資料的載入寫入，
+  /// 與 [recentInsiderHoldings] 是兩個查詢，不互相沿用
   final List<InsiderHoldingEntry> insiderHistory;
   final List<InsiderTransferEntry> insiderTransfers;
   final ChipStrengthResult? chipStrength;
@@ -127,6 +135,7 @@ class ChipAnalysisState {
     List<DayTradingEntry>? dayTradingHistory,
     List<ShareholdingEntry>? shareholdingHistory,
     List<HoldingDistributionEntry>? holdingDistribution,
+    List<InsiderHoldingEntry>? recentInsiderHoldings,
     List<InsiderHoldingEntry>? insiderHistory,
     List<InsiderTransferEntry>? insiderTransfers,
     ChipStrengthResult? chipStrength,
@@ -137,6 +146,8 @@ class ChipAnalysisState {
       dayTradingHistory: dayTradingHistory ?? this.dayTradingHistory,
       shareholdingHistory: shareholdingHistory ?? this.shareholdingHistory,
       holdingDistribution: holdingDistribution ?? this.holdingDistribution,
+      recentInsiderHoldings:
+          recentInsiderHoldings ?? this.recentInsiderHoldings,
       insiderHistory: insiderHistory ?? this.insiderHistory,
       insiderTransfers: insiderTransfers ?? this.insiderTransfers,
       chipStrength: chipStrength ?? this.chipStrength,
@@ -258,6 +269,7 @@ class StockDetailState {
     List<DayTradingEntry>? dayTradingHistory,
     List<ShareholdingEntry>? shareholdingHistory,
     List<HoldingDistributionEntry>? holdingDistribution,
+    List<InsiderHoldingEntry>? recentInsiderHoldings,
     List<InsiderHoldingEntry>? insiderHistory,
     List<InsiderTransferEntry>? insiderTransfers,
     ChipStrengthResult? chipStrength,
@@ -300,6 +312,7 @@ class StockDetailState {
         dayTradingHistory != null ||
         shareholdingHistory != null ||
         holdingDistribution != null ||
+        recentInsiderHoldings != null ||
         insiderHistory != null ||
         insiderTransfers != null ||
         chipStrength != null;
@@ -337,6 +350,7 @@ class StockDetailState {
               dayTradingHistory: dayTradingHistory,
               shareholdingHistory: shareholdingHistory,
               holdingDistribution: holdingDistribution,
+              recentInsiderHoldings: recentInsiderHoldings,
               insiderHistory: insiderHistory,
               insiderTransfers: insiderTransfers,
               chipStrength: chipStrength,

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
@@ -8,9 +9,13 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
+import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/core/constants/chip_strength.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
+import 'package:daredevil/domain/services/chip_analysis_service.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
 import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
@@ -29,6 +34,10 @@ class MockAppDatabase extends Mock implements AppDatabase {}
 class MockFinMindClient extends Mock implements FinMindClient {}
 
 class MockInsiderRepository extends Mock implements InsiderRepository {}
+
+class MockTpexClient extends Mock implements TpexClient {}
+
+class MockTwseClient extends Mock implements TwseClient {}
 
 class MockDataSyncService extends Mock implements DataSyncService {}
 
@@ -1024,6 +1033,282 @@ void main() {
 
       final state = container.read(stockDetailProvider(_testSymbol));
       expect(state.loading.isLoadingChip, isFalse);
+    });
+  });
+
+  // ==========================================
+  // 董監分頁與籌碼分頁各讀各的董監持股
+  // ==========================================
+
+  group('董監分頁與籌碼分頁各讀各的董監持股', () {
+    InsiderHoldingEntry holding(int month, {double? pledgeRatio}) =>
+        InsiderHoldingEntry(
+          symbol: _testSymbol,
+          dataYear: 2025,
+          dataMonth: month,
+          date: DateTime(2025, month, 15),
+          pledgeRatio: pledgeRatio,
+        );
+
+    final transfer = InsiderTransferEntry(
+      symbol: _testSymbol,
+      reportDate: DateTime(2025, 12, 20),
+      identity: '董事',
+      name: '測試',
+      transferMethod: '一般交易',
+      transferShares: 1000,
+      currentHolding: 5000,
+    );
+
+    // 董監分頁的查詢：近 12 個月，舊到新
+    void stubInsiderTab({
+      required List<InsiderHoldingEntry> history,
+      List<InsiderTransferEntry> transfers = const [],
+    }) {
+      when(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => List.of(history));
+      when(
+        () =>
+            mockDb.getRecentTransfers(_testSymbol, limit: any(named: 'limit')),
+      ).thenAnswer((_) async => List.of(transfers));
+    }
+
+    // 籌碼分頁的查詢：最新幾筆，新到舊
+    void stubChipTab({required List<InsiderHoldingEntry> recent}) {
+      when(
+        () => mockDb.getDayTradingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <DayTradingEntry>[]);
+      when(
+        () => mockDb.getShareholdingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <ShareholdingEntry>[]);
+      when(
+        () => mockDb.getMarginTradingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => <MarginTradingEntry>[]);
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
+      when(
+        () => mockDb.getRecentInsiderHoldings(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => List.of(recent));
+    }
+
+    // 一檔每月都有資料的股票：12 個月的窗裡 12 筆，最新 6 筆是 7～12 月
+    final twelveMonths = [for (var m = 1; m <= 12; m++) holding(m)];
+    final latestSix = [for (var m = 12; m >= 7; m--) holding(m)];
+
+    Future<StockDetailState> open(
+      Future<void> Function(StockDetailNotifier notifier) tabs,
+    ) async {
+      setupLoadDataMocks();
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      await tabs(notifier);
+      return container.read(stockDetailProvider(_testSymbol));
+    }
+
+    test('先開籌碼分頁再開董監分頁：轉讓申報與 12 個月的董監持股照樣載入', () async {
+      stubChipTab(recent: latestSix);
+      stubInsiderTab(history: twelveMonths, transfers: [transfer]);
+
+      final state = await open((notifier) async {
+        await notifier.loadChipData();
+        await notifier.loadInsiderData();
+      });
+
+      expect(state.chip.insiderTransfers, hasLength(1));
+      expect(state.chip.insiderHistory.map((e) => e.dataMonth), [
+        for (var m = 12; m >= 1; m--) m,
+      ]);
+      expect(state.chip.recentInsiderHoldings.map((e) => e.dataMonth), [
+        for (var m = 12; m >= 7; m--) m,
+      ]);
+    });
+
+    test('先開董監分頁再開籌碼分頁：籌碼分頁仍讀自己的最新幾筆', () async {
+      stubInsiderTab(history: twelveMonths);
+      stubChipTab(recent: latestSix);
+
+      final state = await open((notifier) async {
+        await notifier.loadInsiderData();
+        await notifier.loadChipData();
+      });
+
+      verify(
+        () => mockDb.getRecentInsiderHoldings(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).called(1);
+      expect(state.chip.recentInsiderHoldings.map((e) => e.dataMonth), [
+        for (var m = 12; m >= 7; m--) m,
+      ]);
+      expect(state.chip.insiderHistory, hasLength(12));
+    });
+
+    // 只有 12 個月以前資料的股票：董監分頁的窗裡沒有列，籌碼分頁讀得到舊的那筆
+    test('董監分頁沒有資料時，後開的籌碼分頁讀到的舊資料不會出現在董監分頁', () async {
+      final old = [holding(1, pledgeRatio: 40)];
+      stubInsiderTab(history: const []);
+      stubChipTab(recent: old);
+
+      final state = await open((notifier) async {
+        await notifier.loadInsiderData();
+        await notifier.loadChipData();
+      });
+
+      expect(state.chip.insiderHistory, isEmpty);
+      expect(state.chip.recentInsiderHoldings, hasLength(1));
+
+      // 籌碼強度照籌碼分頁自己讀到的那筆算（高質押扣分），不因董監分頁
+      // 先載入過、而且是空的就少算
+      ChipStrengthResult strengthWith(List<InsiderHoldingEntry> insider) =>
+          const ChipAnalysisService().compute(
+            institutionalHistory: state.chip.institutionalHistory,
+            shareholdingHistory: const [],
+            marginHistory: const [],
+            dayTradingHistory: const [],
+            holdingDistribution: const [],
+            insiderHistory: insider,
+          );
+      final strength = state.chip.chipStrength!;
+      expect(strengthWith(old).score, lessThan(strengthWith(const []).score));
+      expect(strength.score, strengthWith(old).score);
+      expect(strength.measuredDomains, strengthWith(old).measuredDomains);
+    });
+
+    test('籌碼分頁先讀到舊資料，後開的董監分頁仍照自己的查詢顯示沒有資料', () async {
+      stubChipTab(recent: [holding(1, pledgeRatio: 40)]);
+      stubInsiderTab(history: const []);
+
+      final state = await open((notifier) async {
+        await notifier.loadChipData();
+        await notifier.loadInsiderData();
+      });
+
+      verify(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).called(1);
+      expect(state.chip.insiderHistory, isEmpty);
+      expect(state.chip.recentInsiderHoldings, hasLength(1));
+    });
+
+    // 上面幾條的清單是 mock 給的；這條用真的資料庫與真的 InsiderRepository，
+    // 守兩個查詢本身的範圍
+    group('兩個查詢各自的範圍（真的資料庫）', () {
+      late AppDatabase db;
+      late ProviderContainer realDb;
+
+      // 每月 1 號出表，2025-10 ～ 2026-12 共 15 筆；時鐘固定在 2026-12-23，
+      // 2025-12-01 那筆剛好落在董監分頁窗口的起點上
+      final published = [
+        for (var i = 0; i < 15; i++) DateTime(2025, 10 + i, 1),
+      ];
+      int yearMonth(DateTime d) => d.year * 100 + d.month;
+
+      setUp(() async {
+        db = AppDatabase.forTesting();
+        when(() => mockClock.now()).thenReturn(DateTime(2026, 12, 23));
+        realDb = ProviderContainer(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            finMindClientProvider.overrideWithValue(mockFinMind),
+            insiderRepositoryProvider.overrideWithValue(
+              InsiderRepository(
+                database: db,
+                tpexClient: MockTpexClient(),
+                twseClient: MockTwseClient(),
+                clock: mockClock,
+              ),
+            ),
+            dataSyncServiceProvider.overrideWithValue(mockDataSyncService),
+            ruleAccuracyServiceProvider.overrideWithValue(mockRuleAccuracy),
+            appClockProvider.overrideWithValue(mockClock),
+            watchlistProvider.overrideWith(() => MockWatchlistNotifier()),
+          ],
+        );
+
+        await db
+            .into(db.stockMaster)
+            .insert(
+              StockMasterCompanion.insert(
+                symbol: _testSymbol,
+                name: '測試',
+                market: 'TWSE',
+              ),
+            );
+        // 故意亂序寫入
+        for (final date in [...published.reversed.skip(1), published.last]) {
+          final dataMonth = DateTime(date.year, date.month - 1);
+          await db
+              .into(db.insiderHolding)
+              .insert(
+                InsiderHoldingCompanion.insert(
+                  symbol: _testSymbol,
+                  dataYear: dataMonth.year,
+                  dataMonth: dataMonth.month,
+                  date: date,
+                  insiderRatio: const Value(20),
+                ),
+              );
+        }
+        await db
+            .into(db.insiderTransfer)
+            .insert(
+              InsiderTransferCompanion.insert(
+                symbol: _testSymbol,
+                reportDate: DateTime(2026, 12, 20),
+                identity: '董事',
+                name: '測試',
+                transferMethod: '一般交易',
+                transferShares: 1000,
+                currentHolding: 5000,
+              ),
+            );
+      });
+
+      tearDown(() async {
+        realDb.dispose();
+        await db.close();
+      });
+
+      test('先開籌碼分頁再開董監分頁：籌碼是最新 6 筆，董監是 12 個月前那個月 1 號起的每一筆', () async {
+        final notifier = realDb.read(stockDetailProvider(_testSymbol).notifier);
+        await notifier.loadChipData();
+        await notifier.loadInsiderData();
+        final chip = realDb.read(stockDetailProvider(_testSymbol)).chip;
+
+        // 2026-07 ～ 2026-12，新到舊
+        expect(chip.recentInsiderHoldings.map((e) => yearMonth(e.date)), [
+          for (final d in published.reversed.take(6)) yearMonth(d),
+        ]);
+        // 窗口從 2025-12-01 起（含當天）：2025-12 ～ 2026-12 共 13 筆，新到舊；
+        // 2025-10、2025-11 不在內
+        expect(chip.insiderHistory.map((e) => yearMonth(e.date)), [
+          for (final d in published.reversed.take(13)) yearMonth(d),
+        ]);
+        expect(chip.insiderTransfers, hasLength(1));
+      });
     });
   });
 
