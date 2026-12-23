@@ -411,7 +411,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       if (!_active) return;
 
       // 檢查是否所有資料源都有拿到資料
-      // loadAll() 內部 catch 不會 rethrow，會回傳空資料
+      // loadAll() 只有被限流會拋出，其餘失敗在內部接住、回傳空資料
       // 若有缺漏項目則標記 fundamentalsError 讓下次允許重試
       // 股利資料不完整是摘要裡的「建置中」，不是缺漏：只有讀取失敗（null）
       // 才列入，避免頁首紅字與無效的重試
@@ -425,6 +425,9 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
           ? '部分基本面資料暫無法取得（${missingParts.join("、")}）'
           : null;
 
+      // 這一輪讀到的取代上一輪，沒讀到的清掉：估值、股利摘要留著舊值會跟上面
+      // 的缺漏訊息對不上（頁頭的資料缺漏提示看的是估值有沒有值），兩個季別
+      // 標的是這一輪的季度指標、不沿用上一輪的
       state = state.copyWith(
         revenueHistory: result.revenueData,
         dividendSummary: result.dividendSummary,

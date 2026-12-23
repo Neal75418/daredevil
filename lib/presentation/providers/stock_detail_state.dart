@@ -78,23 +78,33 @@ class FundamentalsState {
   /// ROE 所屬那一季的日期；可能比 [latestQuarterDate] 舊
   final DateTime? roeQuarterDate;
 
+  /// [dividendSummary]、[latestPER]、[latestQuarterDate]、[roeQuarterDate]
+  /// 傳 null 是清掉（這一輪沒讀到），沒傳才沿用原值
   FundamentalsState copyWith({
     List<FinMindRevenue>? revenueHistory,
-    DividendSummary? dividendSummary,
-    FinMindPER? latestPER,
+    Object? dividendSummary = sentinel,
+    Object? latestPER = sentinel,
     Map<String, double>? latestQuarterMetrics,
     List<FinancialDataEntry>? epsHistory,
-    DateTime? latestQuarterDate,
-    DateTime? roeQuarterDate,
+    Object? latestQuarterDate = sentinel,
+    Object? roeQuarterDate = sentinel,
   }) {
     return FundamentalsState(
       revenueHistory: revenueHistory ?? this.revenueHistory,
-      dividendSummary: dividendSummary ?? this.dividendSummary,
-      latestPER: latestPER ?? this.latestPER,
+      dividendSummary: dividendSummary == sentinel
+          ? this.dividendSummary
+          : dividendSummary as DividendSummary?,
+      latestPER: latestPER == sentinel
+          ? this.latestPER
+          : latestPER as FinMindPER?,
       latestQuarterMetrics: latestQuarterMetrics ?? this.latestQuarterMetrics,
       epsHistory: epsHistory ?? this.epsHistory,
-      latestQuarterDate: latestQuarterDate ?? this.latestQuarterDate,
-      roeQuarterDate: roeQuarterDate ?? this.roeQuarterDate,
+      latestQuarterDate: latestQuarterDate == sentinel
+          ? this.latestQuarterDate
+          : latestQuarterDate as DateTime?,
+      roeQuarterDate: roeQuarterDate == sentinel
+          ? this.roeQuarterDate
+          : roeQuarterDate as DateTime?,
     );
   }
 }
@@ -247,8 +257,9 @@ class StockDetailState {
   double? get latestClose => price.latestPrice?.close;
 
   /// 個股資料一輪載入的結果（[stock]、[latestPrice]、[analysis]、[dataDate]、
-  /// [summaryDate]）與各錯誤訊息：傳 null 是清掉，沒傳才沿用原值。其餘可為
-  /// null 的欄位傳 null 等同沒傳
+  /// [summaryDate]）、基本面一輪載入的結果（[dividendSummary]、[latestPER]、
+  /// [latestQuarterDate]、[roeQuarterDate]）與各錯誤訊息：傳 null 是清掉，
+  /// 沒傳才沿用原值。其餘可為 null 的欄位傳 null 等同沒傳
   StockDetailState copyWith({
     // 價格欄位
     Object? stock = sentinel,
@@ -257,12 +268,12 @@ class StockDetailState {
     Object? analysis = sentinel,
     // 基本面欄位
     List<FinMindRevenue>? revenueHistory,
-    DividendSummary? dividendSummary,
-    FinMindPER? latestPER,
+    Object? dividendSummary = sentinel,
+    Object? latestPER = sentinel,
     Map<String, double>? latestQuarterMetrics,
     List<FinancialDataEntry>? epsHistory,
-    DateTime? latestQuarterDate,
-    DateTime? roeQuarterDate,
+    Object? latestQuarterDate = sentinel,
+    Object? roeQuarterDate = sentinel,
     // 籌碼欄位
     List<DailyInstitutionalEntry>? institutionalHistory,
     List<MarginTradingEntry>? marginTradingHistory,
@@ -299,12 +310,12 @@ class StockDetailState {
 
     final needsFundamentalsUpdate =
         revenueHistory != null ||
-        dividendSummary != null ||
-        latestPER != null ||
+        dividendSummary != sentinel ||
+        latestPER != sentinel ||
         latestQuarterMetrics != null ||
         epsHistory != null ||
-        latestQuarterDate != null ||
-        roeQuarterDate != null;
+        latestQuarterDate != sentinel ||
+        roeQuarterDate != sentinel;
 
     final needsChipUpdate =
         institutionalHistory != null ||

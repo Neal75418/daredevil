@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/domain/services/dividend_summary.dart';
 import 'package:daredevil/presentation/providers/stock_detail_state.dart';
 
 void main() {
@@ -249,6 +251,88 @@ void main() {
       test('都沒傳：五項沿用', () {
         final updated = loaded.copyWith(isLoading: true, error: null);
         expect(fields(updated), fields(loaded));
+      });
+    });
+
+    group('基本面一輪載入的欄位', () {
+      final loaded = const StockDetailState().copyWith(
+        dividendSummary: DividendSummary(
+          displayEnd: DateTime(2026, 10, 2),
+          parValueTen: true,
+          current: const DividendYearRow(
+            year: 2026,
+            status: DividendYearStatus.notYet,
+          ),
+          pastYears: const [],
+          average: null,
+          trailingYield: const TrailingYieldBuilding(),
+        ),
+        latestPER: const FinMindPER(
+          stockId: '2330',
+          date: '2026-02-13',
+          per: 20,
+          pbr: 5,
+          dividendYield: 2,
+        ),
+        latestQuarterDate: DateTime(2025, 9, 30),
+        roeQuarterDate: DateTime(2025, 6, 30),
+      );
+
+      List<Object?> fields(StockDetailState s) => [
+        s.fundamentals.dividendSummary,
+        s.fundamentals.latestPER,
+        s.fundamentals.latestQuarterDate,
+        s.fundamentals.roeQuarterDate,
+      ];
+      StockDetailState withFundamentals(FundamentalsState f) =>
+          StockDetailState(fundamentals: f);
+
+      final clearOne = <String, StockDetailState Function()>{
+        'dividendSummary': () => loaded.copyWith(dividendSummary: null),
+        'latestPER': () => loaded.copyWith(latestPER: null),
+        'latestQuarterDate': () => loaded.copyWith(latestQuarterDate: null),
+        'roeQuarterDate': () => loaded.copyWith(roeQuarterDate: null),
+      };
+
+      for (final (i, MapEntry(key: name, value: clear))
+          in clearOne.entries.indexed) {
+        test('只傳 $name: null：清掉這一項，其餘三項沿用', () {
+          final before = fields(loaded);
+          expect(before, everyElement(isNotNull), reason: '前置：四項都有值');
+
+          final after = fields(clear());
+
+          expect(after[i], isNull);
+          for (var j = 0; j < before.length; j++) {
+            if (j != i) expect(after[j], same(before[j]), reason: '第 $j 項');
+          }
+        });
+      }
+
+      test('只傳別的基本面欄位或都沒傳：四項沿用', () {
+        expect(fields(loaded.copyWith(revenueHistory: [])), fields(loaded));
+        expect(fields(loaded.copyWith(isLoading: true)), fields(loaded));
+      });
+
+      test('基本面子狀態自己的 copyWith 也是：沒傳沿用，傳 null 清掉', () {
+        final f = loaded.fundamentals;
+        expect(
+          fields(withFundamentals(f.copyWith(revenueHistory: []))),
+          fields(loaded),
+        );
+        expect(
+          fields(
+            withFundamentals(
+              f.copyWith(
+                dividendSummary: null,
+                latestPER: null,
+                latestQuarterDate: null,
+                roeQuarterDate: null,
+              ),
+            ),
+          ),
+          everyElement(isNull),
+        );
       });
     });
 

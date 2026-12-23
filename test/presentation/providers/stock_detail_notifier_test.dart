@@ -14,6 +14,7 @@ import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/core/constants/chip_strength.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
 import 'package:daredevil/domain/services/chip_analysis_service.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
@@ -885,6 +886,217 @@ void main() {
       // 有錯誤就不跳過：再呼叫一次會重讀
       await notifier.loadFundamentals();
       verify(() => mockDb.getDividendListings()).called(2);
+    });
+
+    group('重讀：這一輪讀到的取代上一輪', () {
+      // 這一輪：資料庫與 API 都沒有估值
+      void stubNoValuation() {
+        when(
+          () => mockDb.getValuationHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer((_) async => []);
+        when(
+          () => mockFinMind.getPERData(
+            stockId: any(named: 'stockId'),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async => []);
+      }
+
+      // 這一輪：資料庫與 API 都沒有營收
+      void stubNoRevenue() {
+        when(
+          () => mockDb.getMonthlyRevenueHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer((_) async => []);
+        when(
+          () => mockFinMind.getMonthlyRevenue(
+            stockId: any(named: 'stockId'),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async => []);
+      }
+
+      test('上一輪有、這一輪沒讀到：清單換成空的，估值與季別清掉', () async {
+        setupLoadDataMocks();
+        // 第一輪：股利讀取失敗（有缺項，再呼叫會重讀），其餘都有
+        stubFundamentalsReads(dividendError: Exception('db locked'));
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        final first = container.read(stockDetailProvider(_testSymbol));
+        expect(first.fundamentals.latestPER, isNotNull, reason: '前置');
+        expect(first.fundamentals.latestQuarterDate, isNotNull, reason: '前置');
+        expect(first.fundamentals.roeQuarterDate, isNotNull, reason: '前置');
+        expect(first.fundamentals.revenueHistory, isNotEmpty, reason: '前置');
+        expect(first.fundamentals.epsHistory, isNotEmpty, reason: '前置');
+        expect(
+          first.fundamentals.latestQuarterMetrics,
+          isNotEmpty,
+          reason: '前置',
+        );
+
+        // 第二輪：只有股利讀到；估值、營收、損益表都沒有
+        stubFundamentalsReads();
+        stubNoValuation();
+        stubNoRevenue();
+        when(
+          () => mockDb.getEPSHistory(_testSymbol),
+        ).thenAnswer((_) async => []);
+        await notifier.loadFundamentals();
+
+        final second = container.read(stockDetailProvider(_testSymbol));
+        expect(second.fundamentals.dividendSummary, isNotNull);
+        expect(second.fundamentals.latestPER, isNull);
+        expect(second.fundamentals.latestQuarterDate, isNull);
+        expect(second.fundamentals.roeQuarterDate, isNull);
+        expect(second.fundamentals.revenueHistory, isEmpty);
+        expect(second.fundamentals.epsHistory, isEmpty);
+        expect(second.fundamentals.latestQuarterMetrics, isEmpty);
+        expect(
+          second.fundamentalsError,
+          allOf(contains('估值'), contains('營收'), contains('每股盈餘')),
+        );
+        expect(
+          StockHeaderData.fromState(second).missingDomains,
+          contains('stockDetail.domain.valuation'),
+        );
+      });
+
+      test('這一輪沒讀到估值：摘要的估值那句消失，個股資料再重載也不寫回來', () async {
+        List<String> supporting() => container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!
+            .supportingData;
+
+        setupLoadDataMocks();
+        // 第一輪：本益比 3（摘要會寫偏低那句）；股利讀取失敗，再呼叫會重讀
+        stubFundamentalsReads(dividendError: Exception('db locked'));
+        when(
+          () => mockDb.getValuationHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer(
+          (_) async => [
+            StockValuationEntry(
+              symbol: _testSymbol,
+              date: _defaultDate,
+              per: 3,
+              pbr: 1,
+              dividendYield: 2,
+            ),
+          ],
+        );
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        expect(
+          supporting(),
+          contains('summary.peUndervalued'),
+          reason: '前置：第一輪的摘要有估值那句',
+        );
+
+        // 第二輪：估值沒讀到
+        stubFundamentalsReads();
+        stubNoValuation();
+        await notifier.loadFundamentals();
+        expect(supporting(), isNot(contains('summary.peUndervalued')));
+
+        // 個股資料重載時摘要用狀態裡的估值重產
+        await notifier.loadData();
+        expect(supporting(), isNot(contains('summary.peUndervalued')));
+      });
+
+      test('上一輪有股利摘要、這一輪讀取失敗：清掉', () async {
+        setupLoadDataMocks();
+        // 第一輪：沒有每股盈餘（有缺項，再呼叫會重讀），股利讀到
+        stubFundamentalsReads();
+        when(
+          () => mockDb.getEPSHistory(_testSymbol),
+        ).thenAnswer((_) async => []);
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        expect(
+          container
+              .read(stockDetailProvider(_testSymbol))
+              .fundamentals
+              .dividendSummary,
+          isNotNull,
+          reason: '前置',
+        );
+
+        // 第二輪：股利讀取失敗
+        stubFundamentalsReads(dividendError: Exception('db locked'));
+        await notifier.loadFundamentals();
+
+        final state = container.read(stockDetailProvider(_testSymbol));
+        expect(state.fundamentals.dividendSummary, isNull);
+        expect(state.fundamentalsError, contains('股利'));
+      });
+
+      test('整輪失敗（被限流）：上一輪的內容都留著，只記錯誤', () async {
+        setupLoadDataMocks();
+        // 第一輪：沒有營收（有缺項，再呼叫會重讀），其餘都有
+        stubFundamentalsReads();
+        stubNoRevenue();
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        final first = container
+            .read(stockDetailProvider(_testSymbol))
+            .fundamentals;
+        expect(first.dividendSummary, isNotNull, reason: '前置');
+        expect(first.latestPER, isNotNull, reason: '前置');
+        expect(first.latestQuarterDate, isNotNull, reason: '前置');
+        expect(first.roeQuarterDate, isNotNull, reason: '前置');
+
+        // 第二輪：資料庫沒有估值，改問 API 時被限流，整輪拋出
+        stubFundamentalsReads();
+        when(
+          () => mockDb.getValuationHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer((_) async => []);
+        when(
+          () => mockFinMind.getPERData(
+            stockId: any(named: 'stockId'),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async => throw const RateLimitException());
+        await notifier.loadFundamentals();
+
+        final state = container.read(stockDetailProvider(_testSymbol));
+        expect(state.fundamentalsError, isNotNull);
+        expect(state.loading.isLoadingFundamentals, isFalse);
+        expect(state.fundamentals.dividendSummary, same(first.dividendSummary));
+        expect(state.fundamentals.latestPER, same(first.latestPER));
+        expect(state.fundamentals.latestQuarterDate, first.latestQuarterDate);
+        expect(state.fundamentals.roeQuarterDate, first.roeQuarterDate);
+        expect(
+          state.fundamentals.latestQuarterMetrics,
+          same(first.latestQuarterMetrics),
+        );
+        expect(state.fundamentals.epsHistory, same(first.epsHistory));
+        expect(state.fundamentals.revenueHistory, same(first.revenueHistory));
+      });
     });
   });
 
