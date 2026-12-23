@@ -334,6 +334,33 @@ void main() {
     expect(r.fired, isEmpty, reason: 'launchd CLI 已經叫過了,app 不要再叫一次');
   });
 
+  test('🚨 認領到一半資料庫被鎖住 → 前面認領到的照樣回傳，並標明中斷', () async {
+    // 往外拋的話，前面那筆已經標成觸發，卻沒有人會通知
+    when(
+      () => db.getActiveAlerts(),
+    ).thenAnswer((_) async => [alert(), alert(id: 2), alert(id: 3)]);
+    stubQuotes([quote('3231', 179.5)]);
+    when(
+      () => db.claimAlertTrigger(2, now: any(named: 'now')),
+    ).thenAnswer((_) async => throw StateError('database is locked'));
+
+    final r = await monitor.check(now: now);
+
+    expect(r.fired.map((f) => f.alert.id), [1]);
+    expect(r.claimInterrupted, isTrue);
+    verifyNever(() => db.claimAlertTrigger(3, now: any(named: 'now')));
+  });
+
+  test('第一筆就認領失敗 → 往外拋（沒有人在等通知）', () async {
+    when(() => db.getActiveAlerts()).thenAnswer((_) async => [alert()]);
+    stubQuotes([quote('3231', 179.5)]);
+    when(
+      () => db.claimAlertTrigger(1, now: any(named: 'now')),
+    ).thenAnswer((_) async => throw StateError('database is locked'));
+
+    await expectLater(monitor.check(now: now), throwsStateError);
+  });
+
   test('🚨 報價批次錯誤要浮到 MonitorResult(AOT CLI 的日誌靠它)', () async {
     when(() => db.getActiveAlerts()).thenAnswer((_) async => [alert()]);
     when(() => client.fetchQuotes(any())).thenAnswer(

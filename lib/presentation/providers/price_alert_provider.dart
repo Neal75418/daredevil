@@ -635,7 +635,15 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
       // ——那是認領**之前**讀到的值,必為 null。
       final claimedAlerts = <ClaimedAlert>[];
       for (final alert in triggered) {
-        final claimed = await _db.claimAlertTrigger(alert.id, now: now);
+        final bool claimed;
+        try {
+          claimed = await _db.claimAlertTrigger(alert.id, now: now);
+        } catch (e, s) {
+          // 往外拋的話,前面認領到的就沒有人通知
+          if (claimedAlerts.isEmpty) rethrow;
+          AppLogger.error('PriceAlertNotifier', '認領失敗 id=${alert.id}', e, s);
+          break;
+        }
         if (!claimed) continue;
         claimedAlerts.add((alert: alert, claimStamp: now));
         triggeredIds.add(alert.id);

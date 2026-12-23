@@ -624,6 +624,61 @@ void main() {
       final normal = state.alerts.firstWhere((a) => a.id == 1);
       expect(normal.isActive, isTrue);
     });
+
+    test('🚨 認領到一半資料庫被鎖住 → 前面認領到的照樣回傳，才有人通知', () async {
+      final alerts = [
+        for (final id in [1, 2, 3])
+          createAlert(id: id, symbol: '2330', targetValue: 600),
+      ];
+      when(() => mockDb.getAllAlerts()).thenAnswer((_) async => alerts);
+      when(
+        () => mockDb.checkAlerts(
+          any(),
+          any(),
+          evaluationService: any(named: 'evaluationService'),
+        ),
+      ).thenAnswer((_) async => alerts);
+      when(
+        () => mockDb.claimAlertTrigger(any(), now: any(named: 'now')),
+      ).thenAnswer((_) async => true);
+      when(
+        () => mockDb.claimAlertTrigger(2, now: any(named: 'now')),
+      ).thenAnswer((_) async => throw StateError('database is locked'));
+
+      final claimed = await container
+          .read(priceAlertProvider.notifier)
+          .checkAndTriggerAlerts({'2330': 610}, {'2330': 1});
+
+      // 沒有全部搶到時會在背景重載清單，等它跑完再收容器
+      await pumpEventQueue();
+
+      expect(claimed.map((c) => c.alert.id), [1]);
+      verifyNever(() => mockDb.claimAlertTrigger(3, now: any(named: 'now')));
+    });
+
+    test('第一筆就認領失敗 → 回傳空的，錯誤留在畫面狀態', () async {
+      when(() => mockDb.getAllAlerts()).thenAnswer((_) async => []);
+      when(
+        () => mockDb.checkAlerts(
+          any(),
+          any(),
+          evaluationService: any(named: 'evaluationService'),
+        ),
+      ).thenAnswer(
+        (_) async => [createAlert(id: 1, symbol: '2330', targetValue: 600)],
+      );
+      when(
+        () => mockDb.claimAlertTrigger(any(), now: any(named: 'now')),
+      ).thenAnswer((_) async => throw StateError('database is locked'));
+
+      final claimed = await container
+          .read(priceAlertProvider.notifier)
+          .checkAndTriggerAlerts({'2330': 610}, {'2330': 1});
+      await pumpEventQueue();
+
+      expect(claimed, isEmpty);
+      expect(container.read(priceAlertProvider).error, isNotNull);
+    });
   });
 
   // ==========================================

@@ -19,6 +19,7 @@ void main() {
     quotesToday: today,
     symbolsWanted: wanted,
     symbolsUnresolvable: unresolvable,
+    claimInterrupted: false,
     quoteErrors: errors,
   );
 
@@ -60,6 +61,13 @@ void main() {
     expect(
       lowCoverageState(result(fetched: 40, today: 0, errors: ['逾時'])),
       'PARTIAL(報價僅 40/56,未達 80% 覆蓋,本輪不可信,40 檔的報價不是今天的: 逾時)',
+    );
+  });
+
+  test('🚨 覆蓋不足、又有檔不在主檔 → 兩件事都寫', () {
+    expect(
+      lowCoverageState(result(fetched: 40, today: 40, unresolvable: 2)),
+      'PARTIAL(報價僅 40/56,未達 80% 覆蓋,本輪不可信,⚠️ 2 檔不在主檔無法監控)',
     );
   });
 

@@ -23,6 +23,7 @@ import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/core/utils/build_stamp.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/intraday_quote_client.dart';
+import 'package:daredevil/domain/services/alert/claimed_alert_delivery.dart';
 import 'package:daredevil/domain/services/alert/intraday_alert_monitor.dart';
 import 'package:daredevil/domain/services/alert/intraday_poll_schedule.dart';
 import 'package:daredevil/core/utils/device_time.dart';
@@ -69,16 +70,25 @@ String quietRoundState(MonitorResult r) {
       '${_unresolvableSuffix(r)})';
 }
 
-/// 覆蓋率不足那一輪的心跳內容。
-@visibleForTesting
-String lowCoverageState(MonitorResult r) {
+bool _isLowCoverage(MonitorResult r) =>
+    r.symbolsWanted > 0 &&
+    r.quotesFetched / r.symbolsWanted < _minQuoteCoverage;
+
+String _coverageShortfall(MonitorResult r) =>
+    '報價僅 ${r.quotesFetched}/${r.symbolsWanted},'
+    '未達 ${(_minQuoteCoverage * 100).toStringAsFixed(0)}% 覆蓋';
+
+/// 抓取錯誤的前兩種,接在心跳最後面。
+String _errorDetail(MonitorResult r) {
   final errorKinds = r.quoteErrors.toSet();
-  return 'PARTIAL(報價僅 ${r.quotesFetched}/${r.symbolsWanted},'
-      '未達 ${(_minQuoteCoverage * 100).toStringAsFixed(0)}% 覆蓋,本輪不可信'
-      '${_notTodaySuffix(r)}'
-      '${r.fired.isEmpty ? '' : ',另有 ${r.fired.length} 筆觸價已處理'}'
-      '${errorKinds.isEmpty ? '' : ': ${errorKinds.take(2).join(' | ')}'})';
+  return errorKinds.isEmpty ? '' : ': ${errorKinds.take(2).join(' | ')}';
 }
+
+/// 覆蓋率不足、拿到的裡面也沒有觸價那一輪的心跳內容。
+@visibleForTesting
+String lowCoverageState(MonitorResult r) =>
+    'PARTIAL(${_coverageShortfall(r)},本輪不可信'
+    '${_notTodaySuffix(r)}${_unresolvableSuffix(r)}${_errorDetail(r)})';
 
 Future<void> main(List<String> args) async {
   AppLogger.forceOutput = true; // CLI:繞過 assert gate
@@ -175,117 +185,16 @@ Future<void> main(List<String> args) async {
       exit(1);
     }
 
-    final result = await IntradayAlertMonitor(
+    final code = await checkOnce(
       database: database,
       client: IntradayQuoteClient(),
-    ).check(now: now);
-    final fired = result.fired;
-
-    if (force) {
-      print(
-        '[intraday_alert] 取得報價 '
-        '${result.quotesFetched}/${result.symbolsWanted} 檔'
-        '${_notTodaySuffix(result)}',
-      );
-    }
-    // 抓取錯誤明細一律進 stderr(同一份日誌檔):2026-08-11/12 共 21 輪
-    // 早盤失敗只留下「報價全滅」四個字,分不出 timeout/DNS/連線重置/限流
-    // ——對症才有藥,型別是第一線索
-    final errorKinds = result.quoteErrors.toSet();
-    for (final e in errorKinds) {
-      stderr.writeln('[intraday_alert]   ↳ $e');
-    }
-    if (result.symbolsWanted > 0 && result.quotesFetched == 0) {
-      beat(
-        'FAIL(報價全滅'
-        '${errorKinds.isEmpty ? '' : ': ${errorKinds.take(2).join(' | ')}'})',
-      );
-      // 報價全滅 ≠ 沒到價:這是故障,要能從 exit code 看出來
-      stderr.writeln('[intraday_alert] 報價全數失敗,本輪判定不可信');
-      exit(1);
-    }
-    // 覆蓋率閘門必須在 fired 判斷**之前**(2026-08-16 code review)。
-    //
-    // 原本它包在 `if (fired.isEmpty)` 裡:3/50 報價但剛好有 1 檔觸價時,
-    // 照樣印 ok + exit 0,把 47 檔未被評估的提醒藏起來——那正是這道閘門
-    // 要防的事,只是條件寫錯了位置。有觸價**不代表**本輪可信。
-    final covered = result.symbolsWanted == 0
-        ? 1.0
-        : result.quotesFetched / result.symbolsWanted;
-    if (covered < _minQuoteCoverage) {
-      beat(lowCoverageState(result));
-      stderr.writeln(
-        '[intraday_alert] 報價覆蓋不足,${result.symbolsWanted - result.quotesToday} '
-        '檔未被評估',
-      );
-      exit(1);
-    }
-
-    // 主檔查不到的提醒:不影響其他檔的報價可信度(fired 照常通知),但
-    // 本輪不能以 ok 收場——那些提醒既不觸發也不報錯,唯一的可見性就是這裡。
-    final unres = result.symbolsUnresolvable;
-    if (unres > 0) {
-      stderr.writeln(
-        '[intraday_alert] $unres 檔提醒的 symbol 不在主檔(下市/停用/主檔異常),'
-        '該提醒永遠不會觸發——請檢查提醒清單',
-      );
-    }
-
-    if (fired.isEmpty) {
-      beat(quietRoundState(result));
-      exit(unres > 0 ? 1 : 0);
-    }
-
-    var notified = 0;
-    for (final f in fired) {
-      final direction = f.alert.alertType == 'ABOVE' ? '突破' : '跌破';
-      final label = f.alert.note ?? '$direction ${f.alert.targetValue}';
-      // 逐筆隔離(2026-08-08 四次審查):`_notify` 內部不 catch,
-      // `Process.run` 會丟 ProcessException(osascript 不存在、fork 失敗、
-      // TCC 直接拒絕 spawn)。若逸出,本輪 fired 裡**尚未處理的每一筆都
-      // 已經被認領**,永遠不會被釋放 → 靜默燒掉。GUI 兩條都補了逐筆
-      // try,唯獨 CLI 漏掉,是同一個 bug class 修一半。
-      var ok = false;
-      try {
-        ok = await _notify(
-          title: '${f.quote.symbol} ${f.quote.name} $label',
-          body:
-              '現價 ${f.quote.price.toStringAsFixed(2)}'
-              '(${f.quote.changePercent >= 0 ? '+' : ''}'
-              '${f.quote.changePercent.toStringAsFixed(2)}%)'
-              ' · ${f.quote.time ?? ''}',
-        );
-        // DB 寫入也要在同一個 try 內(五次審查 I-2):它們現在每一筆
-        // 成功都會跑,SqliteException(5) 逸出會讓剩餘已認領的提醒全卡住
-        if (ok) {
-          notified++;
-          await database.consumeAlertClaim(f.alert.id, stamp: f.claimStamp);
-        } else {
-          // 認領發生在通知之前(跨 process 去重的代價),通知失敗必須退回
-          // 可重試狀態——否則停在 triggeredAt!=null,兩條路徑都跳過它
-          await database.releaseAlertClaim(f.alert.id, stamp: f.claimStamp);
-          stderr.writeln('[intraday_alert] 通知失敗,已釋放認領: ${f.alert.symbol}');
-        }
-      } catch (e) {
-        stderr.writeln(
-          '[intraday_alert] 通知或狀態寫入失敗 id=${f.alert.id} '
-          '${f.alert.symbol}: $e',
-        );
-      }
-    }
-    // ⚠️ 措辭不可斷言「已送達」:osascript 即使通知被 Focus 模式或系統
-    // 設定抑制也回 exit 0,我們只知道它「接受」了,不知道使用者看到沒。
-    // 任何降級(通知沒全數被接受、或有檔監控不到)都冠 PARTIAL——這支
-    // 檔案的慣例是「事後翻任一行 beat 都能還原當時狀態」,grep PARTIAL
-    // 的監控不該漏掉「有觸價但同輪也有降級」的輪次(2026-08-29 review)
-    final degraded = unres > 0 || notified != fired.length;
-    beat(
-      '${degraded ? 'PARTIAL: ' : ''}'
-      '觸價 ${fired.length} 筆,osascript 接受 $notified 筆(未確認送達)'
-      '${_notTodaySuffix(result)}${_unresolvableSuffix(result)}',
+      now: now,
+      beat: beat,
+      notify: _notify,
+      force: force,
     );
     await database.close();
-    exit(notified == fired.length && unres == 0 ? 0 : 1);
+    exit(code);
   } catch (e, s) {
     // 堆疊直接寫進 stderr,與 beat 同一個日誌檔,故障現場可直接 grep
     beat('FAILED');
@@ -299,6 +208,115 @@ Future<void> main(List<String> args) async {
     // 它讀起來像有清理,實際多半沒跑。真正的關閉在各 exit() 之前。
     await database?.close();
   }
+}
+
+/// 比一輪、發通知、留一行心跳，回傳結束碼。
+@visibleForTesting
+Future<int> checkOnce({
+  required AppDatabase database,
+  required IntradayQuoteClient client,
+  required DateTime now,
+  required void Function(String state) beat,
+  required Future<bool> Function({required String title, required String body})
+  notify,
+  bool force = false,
+}) async {
+  final result = await IntradayAlertMonitor(
+    database: database,
+    client: client,
+  ).check(now: now);
+  final fired = result.fired;
+
+  if (force) {
+    print(
+      '[intraday_alert] 取得報價 '
+      '${result.quotesFetched}/${result.symbolsWanted} 檔'
+      '${_notTodaySuffix(result)}',
+    );
+  }
+  // 抓取錯誤明細一律進 stderr(同一份日誌檔):2026-08-11/12 共 21 輪
+  // 早盤失敗只留下「報價全滅」四個字,分不出 timeout/DNS/連線重置/限流
+  // ——對症才有藥,型別是第一線索
+  for (final e in result.quoteErrors.toSet()) {
+    stderr.writeln('[intraday_alert]   ↳ $e');
+  }
+  if (result.symbolsWanted > 0 && result.quotesFetched == 0) {
+    beat('FAIL(報價全滅${_errorDetail(result)})');
+    // 報價全滅 ≠ 沒到價:這是故障,要能從 exit code 看出來
+    stderr.writeln('[intraday_alert] 報價全數失敗,本輪判定不可信');
+    return 1;
+  }
+  // 覆蓋率不足只標明、不提早結束:沒比到的要看得見(有觸價**不代表**本輪
+  // 可信),但拿到的報價本身有效,到價的已經被 check() 認領,不通知就結束的話
+  // 要等認領逾期才會重比。
+  final lowCoverage = _isLowCoverage(result);
+  if (lowCoverage) {
+    stderr.writeln(
+      '[intraday_alert] 報價覆蓋不足,${result.symbolsWanted - result.quotesToday} '
+      '檔未被評估',
+    );
+  }
+
+  // 主檔查不到的提醒:不影響其他檔的報價可信度(fired 照常通知),但
+  // 本輪不能以 ok 收場——那些提醒既不觸發也不報錯,唯一的可見性就是這裡。
+  final unres = result.symbolsUnresolvable;
+  if (unres > 0) {
+    stderr.writeln(
+      '[intraday_alert] $unres 檔提醒的 symbol 不在主檔(下市/停用/主檔異常),'
+      '該提醒永遠不會觸發——請檢查提醒清單',
+    );
+  }
+
+  if (fired.isEmpty) {
+    beat(lowCoverage ? lowCoverageState(result) : quietRoundState(result));
+    return lowCoverage || unres > 0 ? 1 : 0;
+  }
+
+  var notified = 0;
+  var unrecorded = 0;
+  for (final f in fired) {
+    final direction = f.alert.alertType == 'ABOVE' ? '突破' : '跌破';
+    final label = f.alert.note ?? '$direction ${f.alert.targetValue}';
+    final delivery = await deliverClaimedAlert(
+      database: database,
+      alert: f.alert,
+      claimStamp: f.claimStamp,
+      notify: () => notify(
+        title: '${f.quote.symbol} ${f.quote.name} $label',
+        body:
+            '現價 ${f.quote.price.toStringAsFixed(2)}'
+            '(${f.quote.changePercent >= 0 ? '+' : ''}'
+            '${f.quote.changePercent.toStringAsFixed(2)}%)'
+            ' · ${f.quote.time ?? ''}',
+      ),
+    );
+    if (delivery.sent) {
+      notified++;
+    } else {
+      stderr.writeln('[intraday_alert] 沒通知出去: ${f.alert.symbol}');
+    }
+    if (!delivery.recorded) unrecorded++;
+  }
+  // ⚠️ 措辭不可斷言「已送達」:osascript 即使通知被 Focus 模式或系統
+  // 設定抑制也回 exit 0,我們只知道它「接受」了,不知道使用者看到沒。
+  // 任何降級(通知沒全數被接受、結果沒寫進資料庫、認領中斷、有檔監控不到、
+  // 覆蓋率不足)都冠 PARTIAL——這支檔案的慣例是「事後翻任一行 beat 都能還原
+  // 當時狀態」,grep PARTIAL 的監控不該漏掉「有觸價但同輪也有降級」的輪次
+  final degraded =
+      lowCoverage ||
+      unres > 0 ||
+      notified != fired.length ||
+      unrecorded > 0 ||
+      result.claimInterrupted;
+  beat(
+    '${degraded ? 'PARTIAL: ' : ''}'
+    '觸價 ${fired.length} 筆,osascript 接受 $notified 筆(未確認送達)'
+    '${unrecorded > 0 ? ',$unrecorded 筆的結果沒寫進資料庫' : ''}'
+    '${result.claimInterrupted ? ',其餘到價的認領失敗、下一輪再比' : ''}'
+    '${_notTodaySuffix(result)}${_unresolvableSuffix(result)}'
+    '${lowCoverage ? ',${_coverageShortfall(result)}${_errorDetail(result)}' : ''}',
+  );
+  return degraded ? 1 : 0;
 }
 
 /// macOS 原生通知。CLI 不能用 flutter_local_notifications(純 Dart 鐵律),

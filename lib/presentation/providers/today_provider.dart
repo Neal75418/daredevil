@@ -12,6 +12,7 @@ import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
+import 'package:daredevil/domain/services/alert/claimed_alert_delivery.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
@@ -495,38 +496,18 @@ class TodayNotifier extends Notifier<TodayState> {
         priceChanges,
       );
 
-      // 為每個被觸發的警示發送通知。逐筆獨立 try:一筆失敗不可讓後面的
-      // 連 try 都沒 try(它們已經被 claim 掉,漏掉就是永久遺失)。
       var notified = 0;
       for (final c in triggered) {
-        final alert = c.alert;
-        try {
-          // 依**回傳值**而非例外(四次審查 C-1):最常見的失敗(無權限、
-          // 設定把該類通知關掉)是靜默 return,靠 catch 補償不會啟動。
-          // 舊版還把靜默 no-op 算進 notified,「更新完成」報灌水數字。
-          final sent = await notificationNotifier.showPriceAlertNotification(
-            alert,
-            currentPrice: currentPrices[alert.symbol],
-          );
-          // DB 寫入也要在 try 內(五次審查 I-2),理由見 intraday_monitor
-          if (sent) {
-            notified++;
-            await ref
-                .read(databaseProvider)
-                .consumeAlertClaim(alert.id, stamp: c.claimStamp);
-          } else {
-            await ref
-                .read(databaseProvider)
-                .releaseAlertClaim(alert.id, stamp: c.claimStamp);
-          }
-        } catch (e, s) {
-          AppLogger.error(
-            'TodayNotifier',
-            '通知或狀態寫入失敗 id=${alert.id} ${alert.symbol}',
-            e,
-            s,
-          );
-        }
+        final delivery = await deliverClaimedAlert(
+          database: ref.read(databaseProvider),
+          alert: c.alert,
+          claimStamp: c.claimStamp,
+          notify: () => notificationNotifier.showPriceAlertNotification(
+            c.alert,
+            currentPrice: currentPrices[c.alert.symbol],
+          ),
+        );
+        if (delivery.sent) notified++;
       }
 
       return notified;

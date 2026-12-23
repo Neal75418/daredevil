@@ -5,11 +5,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/remote/intraday_quote_client.dart';
+import 'package:daredevil/domain/services/alert/claimed_alert_delivery.dart';
 import 'package:daredevil/domain/services/alert/intraday_alert_monitor.dart';
 import 'package:daredevil/domain/services/alert/intraday_poll_schedule.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+
+/// 盤中提醒專用的報價 client。整個 session 共用一個:每個 client 自帶
+/// keep-alive 連線池,不能每輪各建一個
+final intradayMonitorClientProvider = Provider<IntradayQuoteClient>((ref) {
+  final client = IntradayQuoteClient();
+  ref.onDispose(client.close);
+  return client;
+});
 
 /// 盤中提醒輪詢(2026-08-08)。
 ///
@@ -27,17 +36,9 @@ class IntradayMonitorNotifier extends Notifier<DateTime?> {
   bool _permissionDeniedReported = false;
   bool _running = false;
 
-  /// 提升為欄位:原本每輪 new 一個(盤中 4.5 小時 ≈ 54 個),每個自帶
-  /// keep-alive 連線池且永不關閉(2026-08-08 code review)。專案其他
-  /// client 一律 provider 持有 + onDispose 關閉,這裡比照。
-  IntradayQuoteClient? _client;
-
   @override
   DateTime? build() {
-    ref.onDispose(() {
-      _timer?.cancel();
-      _client?.close();
-    });
+    ref.onDispose(() => _timer?.cancel());
     return null;
   }
 
@@ -117,42 +118,21 @@ class IntradayMonitorNotifier extends Notifier<DateTime?> {
 
       final monitor = IntradayAlertMonitor(
         database: ref.read(databaseProvider),
-        client: _client ??= IntradayQuoteClient(),
+        client: ref.read(intradayMonitorClientProvider),
       );
-      final fired = (await monitor.check(now: now)).fired;
-      state = now;
-      // 逐筆獨立 try:check() 已把 fired 全部認領掉,若第 3 筆丟例外而
-      // 讓迴圈中斷,第 4、5 筆連試都沒試就永久遺失(2026-08-08 三次審查)
+      final result = await monitor.check(now: now);
+      final fired = result.fired;
+      // 認領到一半中斷的話,其餘到價的下一次 tick 就重試,不等下一個間隔
+      if (!result.claimInterrupted) state = now;
       for (final f in fired) {
-        try {
-          // 依**回傳值**而非例外決定(四次審查 C-1):最常見的失敗
-          // (無權限、設定關掉)是靜默 return,靠 catch 補償不會啟動。
-          final sent = await ref
+        await deliverClaimedAlert(
+          database: ref.read(databaseProvider),
+          alert: f.alert,
+          claimStamp: f.claimStamp,
+          notify: () => ref
               .read(notificationProvider.notifier)
-              .showPriceAlertNotification(f.alert, currentPrice: f.quote.price);
-          // ⚠️ DB 寫入必須**也在 try 內**(五次審查 I-2):原本只包住通知,
-          // 而這次改動讓 consume/release 從「只在罕見失敗路徑跑」變成
-          // 「每一筆都跑」,曝險放大一個數量級。SqliteException(5) 在兩
-          // process 共用同一檔的拓撲下是實際風險,一丟出來迴圈就中斷,
-          // 剩餘已認領的提醒全部卡在 (isActive=true, triggeredAt≠null)。
-          if (sent) {
-            await ref
-                .read(databaseProvider)
-                .consumeAlertClaim(f.alert.id, stamp: f.claimStamp);
-          } else {
-            await ref
-                .read(databaseProvider)
-                .releaseAlertClaim(f.alert.id, stamp: f.claimStamp);
-          }
-        } catch (e, st) {
-          AppLogger.error(
-            'IntradayMonitor',
-            '通知或狀態寫入失敗 id=${f.alert.id} ${f.alert.symbol}'
-                '(該筆可能卡在已認領未消費,由 reclaim 回收)',
-            e,
-            st,
-          );
-        }
+              .showPriceAlertNotification(f.alert, currentPrice: f.quote.price),
+        );
       }
       if (fired.isNotEmpty) {
         await ref.read(priceAlertProvider.notifier).loadAlerts();

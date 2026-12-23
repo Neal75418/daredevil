@@ -31,6 +31,10 @@ typedef MonitorResult = ({
   /// ok，該提醒既不觸發也不報錯、永遠掛著——「觸價=開始觀察」的紀律無聲
   /// 失效。>0 時 CLI 以 PARTIAL 收場（exit 1）。
   int symbolsUnresolvable,
+
+  /// 認領到一半失敗（資料庫被鎖住），[fired] 只有前面認領到的；其餘到價的
+  /// 維持待監控，下一輪再比。
+  bool claimInterrupted,
   List<String> quoteErrors,
 });
 
@@ -89,6 +93,7 @@ class IntradayAlertMonitor {
         quotesToday: 0,
         symbolsWanted: 0,
         symbolsUnresolvable: 0,
+        claimInterrupted: false,
         quoteErrors: const <String>[],
       );
     }
@@ -121,6 +126,7 @@ class IntradayAlertMonitor {
         quotesToday: 0,
         symbolsWanted: 0,
         symbolsUnresolvable: unresolvable.length,
+        claimInterrupted: false,
         quoteErrors: const <String>[],
       );
     }
@@ -137,6 +143,7 @@ class IntradayAlertMonitor {
           symbol: q,
     };
     final fired = <TriggeredAlert>[];
+    var claimInterrupted = false;
 
     for (final a in pending) {
       final q = quotesToday[a.symbol];
@@ -149,7 +156,17 @@ class IntradayAlertMonitor {
 
       // 原子認領:app 內輪詢與 launchd CLI 是兩個 process,同時看到同一筆
       // pending 時只有搶到的那個才通知(2026-08-08 code review)
-      final claimed = await _db.claimAlertTrigger(a.id, now: now);
+      final bool claimed;
+      try {
+        claimed = await _db.claimAlertTrigger(a.id, now: now);
+      } catch (e, s) {
+        // 往外拋的話,前面認領到的就沒有人通知。後面的不再試:資料庫被鎖住
+        // 時每一筆都要等到逾時
+        if (fired.isEmpty) rethrow;
+        AppLogger.error('IntradayAlertMonitor', '認領失敗 id=${a.id}', e, s);
+        claimInterrupted = true;
+        break;
+      }
       if (!claimed) continue;
       fired.add(TriggeredAlert(alert: a, quote: q, claimStamp: now));
     }
@@ -167,6 +184,7 @@ class IntradayAlertMonitor {
       quotesToday: quotesToday.length,
       symbolsWanted: wanted.length,
       symbolsUnresolvable: unresolvable.length,
+      claimInterrupted: claimInterrupted,
       quoteErrors: [...errors, ?undatedError],
     );
   }
