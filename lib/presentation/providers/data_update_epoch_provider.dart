@@ -5,7 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// 用途：每一輪更新完成後 bump（呼叫端見 [DataUpdateEpoch.bump]），依賴
 /// `daily_analysis` / `daily_reason` / `daily_price` 的 provider
 /// （scan, watchlist, industryEps, stockDetail）
-/// 用 `ref.listen` 監聽，收到任意值變動就觸發各自的 `loadData()` reload；
+/// 用 `ref.listen` 監聽，收到任意值變動就觸發各自的 `loadData()` reload
+/// （個股頁另外重讀載入過的基本面、籌碼、董監）；
 /// 另有 modeRecommendation、pinnedThesis 等以 `ref.watch` 隨 epoch 重建。
 ///
 /// 過去 `runUpdate` 完成後只 imperative 呼叫 `todayProvider.loadData()` 與
@@ -22,7 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// 2. **listener 應該無腦呼叫自己的 loadData**：不要在 listener 內加條件
 ///    判斷，否則容易漏 reload。靠 notifier 自身的 generation / 早退 guard
 ///    避免多重 reload race（既有 pattern）。個股頁（每檔一個 notifier）只多
-///    看「這一檔呼叫過 loadData 沒」，不看 state 的內容。
+///    看「這一檔呼叫過 loadData 沒」與「基本面、籌碼、董監各讀過沒」（讀過的
+///    一起重讀），不看 state 的內容。
 /// 3. **過度頻繁 bump 風險**：只在「一輪更新完成」的時點 bump（見 [DataUpdateEpoch.bump]
 ///    的三個呼叫端），避免每筆寫入都 bump。若未來細粒度寫入也想觸發 reload，建議分拆
 ///    multiple epoch（如 `recommendationsEpoch`、`pricesEpoch`）而非全 app

@@ -79,7 +79,7 @@ class FundamentalsState {
   final DateTime? roeQuarterDate;
 
   /// [dividendSummary]、[latestPER]、[latestQuarterDate]、[roeQuarterDate]
-  /// 傳 null 是清掉（這一輪沒讀到），沒傳才沿用原值
+  /// 傳 null 是清掉，沒傳才沿用原值
   FundamentalsState copyWith({
     List<FinMindRevenue>? revenueHistory,
     Object? dividendSummary = sentinel,

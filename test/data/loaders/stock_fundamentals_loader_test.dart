@@ -266,6 +266,7 @@ void main() {
       final result = await loader.loadAll('2330');
 
       expect(result.revenueData, hasLength(1)); // API data used
+      expect(result.revenueIncomplete, isFalse);
     });
 
     test('falls back to DB when API fails and DB has partial data', () async {
@@ -287,6 +288,7 @@ void main() {
       final result = await loader.loadAll('2330');
 
       expect(result.revenueData, hasLength(1)); // DB fallback
+      expect(result.revenueIncomplete, isTrue);
     });
 
     test('returns empty when both DB and API fail', () async {

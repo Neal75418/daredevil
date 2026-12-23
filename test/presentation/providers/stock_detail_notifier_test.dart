@@ -342,6 +342,125 @@ void main() {
   // StockDetailNotifier.loadData
   // ==========================================
 
+  // 基本面的查詢：營收（6 個月，年增率 [yoy]）、EPS、估值都有，錯誤只會來自
+  // 股利
+  void stubFundamentalsReads({
+    Exception? dividendError,
+    double per = 20,
+    double? yoy,
+  }) {
+    when(
+      () => mockDb.getValuationHistory(
+        _testSymbol,
+        startDate: any(named: 'startDate'),
+      ),
+    ).thenAnswer(
+      (_) async => [
+        StockValuationEntry(
+          symbol: _testSymbol,
+          date: _defaultDate,
+          per: per,
+          pbr: 5,
+          dividendYield: 2,
+        ),
+      ],
+    );
+    when(
+      () => mockDb.getMonthlyRevenueHistory(
+        _testSymbol,
+        startDate: any(named: 'startDate'),
+      ),
+    ).thenAnswer(
+      (_) async => [
+        for (var m = 1; m <= 6; m++)
+          MonthlyRevenueEntry(
+            symbol: _testSymbol,
+            date: DateTime(2025, m + 1, 10),
+            revenueYear: 2025,
+            revenueMonth: m,
+            revenue: 1e9,
+            yoyGrowth: yoy,
+          ),
+      ],
+    );
+    when(() => mockDb.getEPSHistory(_testSymbol)).thenAnswer(
+      (_) async => [
+        FinancialDataEntry(
+          symbol: _testSymbol,
+          date: DateTime(2025, 11, 14),
+          statementType: 'INCOME',
+          dataType: 'EPS',
+          value: 5,
+        ),
+      ],
+    );
+    when(() => mockDb.getLatestQuarterMetrics(_testSymbol)).thenAnswer(
+      (_) async => (date: DateTime(2025, 9, 30), metrics: {'ROE': 20.0}),
+    );
+    when(
+      () => mockDb.getDividendDistributions(_testSymbol),
+    ).thenAnswer((_) async => []);
+    if (dividendError != null) {
+      when(() => mockDb.getDividendListings()).thenThrow(dividendError);
+    } else {
+      when(() => mockDb.getDividendListings()).thenAnswer((_) async => []);
+    }
+    when(
+      () => mockDb.getDividendMonthLedgerEntries(),
+    ).thenAnswer((_) async => []);
+    when(() => mockDb.getDividendUnresolved()).thenAnswer((_) async => []);
+    when(
+      () => mockDb.getDividendMissingPriceKeys(),
+    ).thenAnswer((_) async => <(String, DateTime)>{});
+  }
+
+  // 董監分頁的查詢：近 12 個月，舊到新
+  void stubInsiderTab({
+    required List<InsiderHoldingEntry> history,
+    List<InsiderTransferEntry> transfers = const [],
+  }) {
+    when(
+      () => mockInsiderRepo.getInsiderHoldingHistory(
+        _testSymbol,
+        months: any(named: 'months'),
+      ),
+    ).thenAnswer((_) async => List.of(history));
+    when(
+      () => mockDb.getRecentTransfers(_testSymbol, limit: any(named: 'limit')),
+    ).thenAnswer((_) async => List.of(transfers));
+  }
+
+  // 籌碼分頁的查詢：最新幾筆，新到舊
+  void stubChipTab({required List<InsiderHoldingEntry> recent}) {
+    when(
+      () => mockDb.getDayTradingHistory(
+        _testSymbol,
+        startDate: any(named: 'startDate'),
+      ),
+    ).thenAnswer((_) async => <DayTradingEntry>[]);
+    when(
+      () => mockDb.getShareholdingHistory(
+        _testSymbol,
+        startDate: any(named: 'startDate'),
+      ),
+    ).thenAnswer((_) async => <ShareholdingEntry>[]);
+    when(
+      () => mockDb.getMarginTradingHistory(
+        _testSymbol,
+        startDate: any(named: 'startDate'),
+      ),
+    ).thenAnswer((_) async => <MarginTradingEntry>[]);
+    when(
+      () => mockDb.getLatestHoldingDistribution(_testSymbol),
+    ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
+    when(
+      () => mockDb.getRecentInsiderHoldings(
+        _testSymbol,
+        months: any(named: 'months'),
+      ),
+    ).thenAnswer((_) async => List.of(recent));
+  }
+
   group('StockDetailNotifier.loadData', () {
     test('initial state has correct defaults', () {
       setupLoadDataMocks();
@@ -601,72 +720,6 @@ void main() {
       expect(state.error, isNull);
     });
 
-    /// 營收（6 個月）、EPS、估值都有：頁首錯誤只會來自股利
-    void stubFundamentalsReads({Exception? dividendError}) {
-      when(
-        () => mockDb.getValuationHistory(
-          _testSymbol,
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          StockValuationEntry(
-            symbol: _testSymbol,
-            date: _defaultDate,
-            per: 20,
-            pbr: 5,
-            dividendYield: 2,
-          ),
-        ],
-      );
-      when(
-        () => mockDb.getMonthlyRevenueHistory(
-          _testSymbol,
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          for (var m = 1; m <= 6; m++)
-            MonthlyRevenueEntry(
-              symbol: _testSymbol,
-              date: DateTime(2025, m + 1, 10),
-              revenueYear: 2025,
-              revenueMonth: m,
-              revenue: 1e9,
-            ),
-        ],
-      );
-      when(() => mockDb.getEPSHistory(_testSymbol)).thenAnswer(
-        (_) async => [
-          FinancialDataEntry(
-            symbol: _testSymbol,
-            date: DateTime(2025, 11, 14),
-            statementType: 'INCOME',
-            dataType: 'EPS',
-            value: 5,
-          ),
-        ],
-      );
-      when(() => mockDb.getLatestQuarterMetrics(_testSymbol)).thenAnswer(
-        (_) async => (date: DateTime(2025, 9, 30), metrics: {'ROE': 20.0}),
-      );
-      when(
-        () => mockDb.getDividendDistributions(_testSymbol),
-      ).thenAnswer((_) async => []);
-      if (dividendError != null) {
-        when(() => mockDb.getDividendListings()).thenThrow(dividendError);
-      } else {
-        when(() => mockDb.getDividendListings()).thenAnswer((_) async => []);
-      }
-      when(
-        () => mockDb.getDividendMonthLedgerEntries(),
-      ).thenAnswer((_) async => []);
-      when(() => mockDb.getDividendUnresolved()).thenAnswer((_) async => []);
-      when(
-        () => mockDb.getDividendMissingPriceKeys(),
-      ).thenAnswer((_) async => <(String, DateTime)>{});
-    }
-
     test('🚨 營收、估值載入後重產摘要：大盤位階仍算到分析那天', () async {
       setupAnalysisAfterPriceMocks();
       stubFundamentalsReads();
@@ -881,14 +934,14 @@ void main() {
 
       final state = container.read(stockDetailProvider(_testSymbol));
       expect(state.fundamentals.dividendSummary, isNull);
-      expect(state.fundamentalsError, contains('股利'));
+      expect(state.fundamentalsError, '部分基本面資料暫無法取得（股利）');
 
       // 有錯誤就不跳過：再呼叫一次會重讀
       await notifier.loadFundamentals();
       verify(() => mockDb.getDividendListings()).called(2);
     });
 
-    group('重讀：這一輪讀到的取代上一輪', () {
+    group('重讀：讀到的換新，沒讀到的留著先前的', () {
       // 這一輪：資料庫與 API 都沒有估值
       void stubNoValuation() {
         when(
@@ -923,7 +976,7 @@ void main() {
         ).thenAnswer((_) async => []);
       }
 
-      test('上一輪有、這一輪沒讀到：清單換成空的，估值與季別清掉', () async {
+      test('先前讀到過、這一輪沒讀到：留著先前的，錯誤訊息寫明哪幾項是先前的', () async {
         setupLoadDataMocks();
         // 第一輪：股利讀取失敗（有缺項，再呼叫會重讀），其餘都有
         stubFundamentalsReads(dividendError: Exception('db locked'));
@@ -932,17 +985,15 @@ void main() {
         );
         await notifier.loadData();
         await notifier.loadFundamentals();
-        final first = container.read(stockDetailProvider(_testSymbol));
-        expect(first.fundamentals.latestPER, isNotNull, reason: '前置');
-        expect(first.fundamentals.latestQuarterDate, isNotNull, reason: '前置');
-        expect(first.fundamentals.roeQuarterDate, isNotNull, reason: '前置');
-        expect(first.fundamentals.revenueHistory, isNotEmpty, reason: '前置');
-        expect(first.fundamentals.epsHistory, isNotEmpty, reason: '前置');
-        expect(
-          first.fundamentals.latestQuarterMetrics,
-          isNotEmpty,
-          reason: '前置',
-        );
+        final first = container
+            .read(stockDetailProvider(_testSymbol))
+            .fundamentals;
+        expect(first.latestPER, isNotNull, reason: '前置');
+        expect(first.latestQuarterDate, isNotNull, reason: '前置');
+        expect(first.roeQuarterDate, isNotNull, reason: '前置');
+        expect(first.revenueHistory, isNotEmpty, reason: '前置');
+        expect(first.epsHistory, isNotEmpty, reason: '前置');
+        expect(first.latestQuarterMetrics, isNotEmpty, reason: '前置');
 
         // 第二輪：只有股利讀到；估值、營收、損益表都沒有
         stubFundamentalsReads();
@@ -953,72 +1004,127 @@ void main() {
         ).thenAnswer((_) async => []);
         await notifier.loadFundamentals();
 
-        final second = container.read(stockDetailProvider(_testSymbol));
-        expect(second.fundamentals.dividendSummary, isNotNull);
-        expect(second.fundamentals.latestPER, isNull);
-        expect(second.fundamentals.latestQuarterDate, isNull);
-        expect(second.fundamentals.roeQuarterDate, isNull);
-        expect(second.fundamentals.revenueHistory, isEmpty);
-        expect(second.fundamentals.epsHistory, isEmpty);
-        expect(second.fundamentals.latestQuarterMetrics, isEmpty);
+        final state = container.read(stockDetailProvider(_testSymbol));
+        final second = state.fundamentals;
+        expect(second.dividendSummary, isNotNull, reason: '讀到的照樣換新');
+        expect(second.latestPER, same(first.latestPER));
+        expect(second.latestQuarterDate, first.latestQuarterDate);
+        expect(second.roeQuarterDate, first.roeQuarterDate);
+        expect(second.revenueHistory, same(first.revenueHistory));
+        expect(second.epsHistory, same(first.epsHistory));
+        expect(second.latestQuarterMetrics, same(first.latestQuarterMetrics));
         expect(
-          second.fundamentalsError,
-          allOf(contains('估值'), contains('營收'), contains('每股盈餘')),
+          state.fundamentalsError,
+          '部分基本面資料暫無法取得（營收、每股盈餘、估值、獲利能力），'
+          '營收、每股盈餘、估值、獲利能力顯示的是先前讀到的內容',
         );
         expect(
-          StockHeaderData.fromState(second).missingDomains,
-          contains('stockDetail.domain.valuation'),
+          StockHeaderData.fromState(state).missingDomains,
+          isNot(contains('stockDetail.domain.valuation')),
+          reason: '畫面上有本益比，頁頭不說缺估值',
         );
       });
 
-      test('這一輪沒讀到估值：摘要的估值那句消失，個股資料再重載也不寫回來', () async {
-        List<String> supporting() => container
-            .read(stockDetailProvider(_testSymbol))
-            .aiSummary!
-            .supportingData;
-
+      test('從沒讀到過的項目：錯誤訊息只說缺，不說是先前的', () async {
         setupLoadDataMocks();
-        // 第一輪：本益比 3（摘要會寫偏低那句）；股利讀取失敗，再呼叫會重讀
-        stubFundamentalsReads(dividendError: Exception('db locked'));
-        when(
-          () => mockDb.getValuationHistory(
-            _testSymbol,
-            startDate: any(named: 'startDate'),
-          ),
-        ).thenAnswer(
-          (_) async => [
-            StockValuationEntry(
-              symbol: _testSymbol,
-              date: _defaultDate,
-              per: 3,
-              pbr: 1,
-              dividendYield: 2,
-            ),
-          ],
-        );
+        // 第一輪：營收從來沒有，估值有
+        stubFundamentalsReads();
+        stubNoRevenue();
         final notifier = container.read(
           stockDetailProvider(_testSymbol).notifier,
         );
         await notifier.loadData();
         await notifier.loadFundamentals();
         expect(
-          supporting(),
-          contains('summary.peUndervalued'),
-          reason: '前置：第一輪的摘要有估值那句',
+          container.read(stockDetailProvider(_testSymbol)).fundamentalsError,
+          '部分基本面資料暫無法取得（營收）',
         );
 
-        // 第二輪：估值沒讀到
-        stubFundamentalsReads();
+        // 第二輪：估值也沒讀到
         stubNoValuation();
         await notifier.loadFundamentals();
-        expect(supporting(), isNot(contains('summary.peUndervalued')));
 
-        // 個股資料重載時摘要用狀態裡的估值重產
-        await notifier.loadData();
-        expect(supporting(), isNot(contains('summary.peUndervalued')));
+        expect(
+          container.read(stockDetailProvider(_testSymbol)).fundamentalsError,
+          '部分基本面資料暫無法取得（營收、估值），估值顯示的是先前讀到的內容',
+        );
       });
 
-      test('上一輪有股利摘要、這一輪讀取失敗：清掉', () async {
+      test('新一季的指標沒有 ROE：ROE 的季別跟著清掉，不留上一季的', () async {
+        setupLoadDataMocks();
+        stubFundamentalsReads(dividendError: Exception('db locked'));
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        expect(
+          container
+              .read(stockDetailProvider(_testSymbol))
+              .fundamentals
+              .roeQuarterDate,
+          isNotNull,
+          reason: '前置',
+        );
+
+        stubFundamentalsReads();
+        when(() => mockDb.getLatestQuarterMetrics(_testSymbol)).thenAnswer(
+          (_) async => (
+            date: DateTime(2025, 12, 31),
+            metrics: {'IncomeAfterTaxes': 1.0},
+          ),
+        );
+        when(
+          () => mockDb.getROEHistoryBatch([_testSymbol]),
+        ).thenAnswer((_) async => {});
+        await notifier.loadFundamentals();
+
+        final fundamentals = container
+            .read(stockDetailProvider(_testSymbol))
+            .fundamentals;
+        expect(fundamentals.latestQuarterMetrics, {'IncomeAfterTaxes': 1.0});
+        expect(fundamentals.latestQuarterDate, DateTime(2025, 12, 31));
+        expect(fundamentals.roeQuarterDate, isNull);
+      });
+
+      test('這一輪沒讀到估值與營收：摘要照先前的寫，個股資料再重載也一樣', () async {
+        List<String> supporting() => container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!
+            .supportingData;
+
+        setupLoadDataMocks();
+        // 第一輪：本益比 3、營收年增 50%（摘要各寫一句）；股利讀取失敗，
+        // 再呼叫會重讀
+        stubFundamentalsReads(
+          dividendError: Exception('db locked'),
+          per: 3,
+          yoy: 50,
+        );
+        final fromFirst = containsAll([
+          'summary.peUndervalued',
+          'summary.revenueYoySurge',
+        ]);
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        await notifier.loadFundamentals();
+        expect(supporting(), fromFirst, reason: '前置');
+
+        // 第二輪：估值與營收沒讀到，畫面上留著先前的
+        stubFundamentalsReads();
+        stubNoValuation();
+        stubNoRevenue();
+        await notifier.loadFundamentals();
+        expect(supporting(), fromFirst);
+
+        // 個股資料重載時摘要用狀態裡的估值與營收重產
+        await notifier.loadData();
+        expect(supporting(), fromFirst);
+      });
+
+      test('先前有股利摘要、這一輪讀取失敗：留著先前的', () async {
         setupLoadDataMocks();
         // 第一輪：沒有每股盈餘（有缺項，再呼叫會重讀），股利讀到
         stubFundamentalsReads();
@@ -1030,13 +1136,12 @@ void main() {
         );
         await notifier.loadData();
         await notifier.loadFundamentals();
+        final first = container.read(stockDetailProvider(_testSymbol));
+        expect(first.fundamentals.dividendSummary, isNotNull, reason: '前置');
         expect(
-          container
-              .read(stockDetailProvider(_testSymbol))
-              .fundamentals
-              .dividendSummary,
-          isNotNull,
-          reason: '前置',
+          first.fundamentalsError,
+          '部分基本面資料暫無法取得（每股盈餘）',
+          reason: '從沒有過季度指標時不列獲利能力',
         );
 
         // 第二輪：股利讀取失敗
@@ -1044,8 +1149,11 @@ void main() {
         await notifier.loadFundamentals();
 
         final state = container.read(stockDetailProvider(_testSymbol));
-        expect(state.fundamentals.dividendSummary, isNull);
-        expect(state.fundamentalsError, contains('股利'));
+        expect(
+          state.fundamentals.dividendSummary,
+          same(first.fundamentals.dividendSummary),
+        );
+        expect(state.fundamentalsError, '部分基本面資料暫無法取得（股利），股利顯示的是先前讀到的內容');
       });
 
       test('整輪失敗（被限流）：上一輪的內容都留著，只記錯誤', () async {
@@ -1271,54 +1379,6 @@ void main() {
       transferShares: 1000,
       currentHolding: 5000,
     );
-
-    // 董監分頁的查詢：近 12 個月，舊到新
-    void stubInsiderTab({
-      required List<InsiderHoldingEntry> history,
-      List<InsiderTransferEntry> transfers = const [],
-    }) {
-      when(
-        () => mockInsiderRepo.getInsiderHoldingHistory(
-          _testSymbol,
-          months: any(named: 'months'),
-        ),
-      ).thenAnswer((_) async => List.of(history));
-      when(
-        () =>
-            mockDb.getRecentTransfers(_testSymbol, limit: any(named: 'limit')),
-      ).thenAnswer((_) async => List.of(transfers));
-    }
-
-    // 籌碼分頁的查詢：最新幾筆，新到舊
-    void stubChipTab({required List<InsiderHoldingEntry> recent}) {
-      when(
-        () => mockDb.getDayTradingHistory(
-          _testSymbol,
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <DayTradingEntry>[]);
-      when(
-        () => mockDb.getShareholdingHistory(
-          _testSymbol,
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <ShareholdingEntry>[]);
-      when(
-        () => mockDb.getMarginTradingHistory(
-          _testSymbol,
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => <MarginTradingEntry>[]);
-      when(
-        () => mockDb.getLatestHoldingDistribution(_testSymbol),
-      ).thenAnswer((_) async => <HoldingDistributionEntry>[]);
-      when(
-        () => mockDb.getRecentInsiderHoldings(
-          _testSymbol,
-          months: any(named: 'months'),
-        ),
-      ).thenAnswer((_) async => List.of(recent));
-    }
 
     // 一檔每月都有資料的股票：12 個月的窗裡 12 筆，最新 6 筆是 7～12 月
     final twelveMonths = [for (var m = 1; m <= 12; m++) holding(m)];
@@ -2176,6 +2236,839 @@ void main() {
         container.read(stockDetailProvider(_testSymbol)).hasContent,
         isFalse,
       );
+    });
+  });
+
+  // ==========================================
+  // 基本面、董監、籌碼：跟著個股資料重讀
+  // ==========================================
+
+  group('載入過的區塊跟著重讀（基本面、董監、籌碼）', () {
+    InsiderHoldingEntry holding(int month) => InsiderHoldingEntry(
+      symbol: _testSymbol,
+      dataYear: 2025,
+      dataMonth: month,
+      date: DateTime(2025, month, 15),
+    );
+
+    final transfer = InsiderTransferEntry(
+      symbol: _testSymbol,
+      reportDate: DateTime(2025, 12, 20),
+      identity: '董事',
+      name: '測試',
+      transferMethod: '一般交易',
+      transferShares: 1000,
+      currentHolding: 5000,
+    );
+
+    // 法人連續 [days] 天外資買賣超 [net]：籌碼強度的輸入
+    List<DailyInstitutionalEntry> foreignRun(double net, {int days = 6}) => [
+      for (var i = days - 1; i >= 0; i--)
+        DailyInstitutionalEntry(
+          symbol: _testSymbol,
+          date: _defaultDate.subtract(Duration(days: i)),
+          foreignNet: net,
+          investmentTrustNet: net,
+          dealerNet: 0,
+        ),
+    ];
+
+    StockDetailState read([ProviderContainer? c]) =>
+        (c ?? container).read(stockDetailProvider(_testSymbol));
+
+    // 只看這份法人資料時的籌碼強度（其餘輸入都是空的）
+    int scoreOf(List<DailyInstitutionalEntry> institutional) =>
+        const ChipAnalysisService()
+            .compute(
+              institutionalHistory: institutional,
+              shareholdingHistory: const [],
+              marginHistory: const [],
+              dayTradingHistory: const [],
+              holdingDistribution: const [],
+              insiderHistory: const [],
+            )
+            .score;
+
+    /// 更新前的資料：本益比 20、董監 1 筆、法人連買
+    void stubBefore() {
+      setupLoadDataMocks(instHistory: foreignRun(9e6));
+      stubFundamentalsReads();
+      stubInsiderTab(history: [holding(11)]);
+      stubChipTab(recent: const []);
+    }
+
+    /// 更新後的資料：本益比 25、董監 2 筆加 1 筆轉讓、法人連賣
+    void stubAfter() {
+      setupLoadDataMocks(instHistory: foreignRun(-9e6));
+      stubFundamentalsReads(per: 25);
+      stubInsiderTab(
+        history: [holding(11), holding(12)],
+        transfers: [transfer],
+      );
+      stubChipTab(recent: const []);
+    }
+
+    /// 三個區塊這一輪都整個讀取失敗
+    void stubSectionsFail() {
+      when(
+        () => mockDb.getMonthlyRevenueHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => throw const RateLimitException());
+      when(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+    }
+
+    /// 三個區塊從現在起讀到一半停住，呼叫回傳的函式才讀完（內容是目前
+    /// stub 的那份）
+    void Function() holdSections() {
+      final gate = Completer<void>();
+      final valuation = mockDb.getValuationHistory(
+        _testSymbol,
+        startDate: _defaultDate,
+      );
+      final history = mockInsiderRepo.getInsiderHoldingHistory(
+        _testSymbol,
+        months: 12,
+      );
+      final distribution = mockDb.getLatestHoldingDistribution(_testSymbol);
+      when(
+        () => mockDb.getValuationHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) => gate.future.then((_) => valuation));
+      when(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) => gate.future.then((_) => history));
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) => gate.future.then((_) => distribution));
+      return gate.complete;
+    }
+
+    /// 開著的頁面：有人訂閱，個股資料與基本面進頁就載入，[insider]、[chip]
+    /// 是開過的分頁
+    Future<StockDetailNotifier> openPage({
+      ProviderContainer? c,
+      bool insider = false,
+      bool chip = false,
+    }) async {
+      final target = c ?? container;
+      final sub = target.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      final notifier = target.read(stockDetailProvider(_testSymbol).notifier);
+      await notifier.loadData();
+      await notifier.loadFundamentals();
+      if (insider) await notifier.loadInsiderData();
+      if (chip) await notifier.loadChipData();
+      return notifier;
+    }
+
+    void finishUpdate() =>
+        container.read(dataUpdateEpochProvider.notifier).bump();
+
+    ProviderContainer rebuildableContainer() {
+      // factory override：每次 invalidate 產生新 instance，才會重建 notifier
+      final c = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(mockDb),
+          finMindClientProvider.overrideWith((ref) => MockFinMindClient()),
+          insiderRepositoryProvider.overrideWithValue(mockInsiderRepo),
+          dataSyncServiceProvider.overrideWithValue(mockDataSyncService),
+          ruleAccuracyServiceProvider.overrideWithValue(mockRuleAccuracy),
+          appClockProvider.overrideWithValue(mockClock),
+          watchlistProvider.overrideWith(() => MockWatchlistNotifier()),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('資料更新完成：基本面重讀', () async {
+      stubBefore();
+      await openPage();
+      final before = read().fundamentals;
+      expect(before.latestPER!.per, 20, reason: '前置');
+      expect(read().fundamentalsError, isNull, reason: '前置：沒有缺項');
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      // 每次讀取都產生新的物件：不是同一個就是換成這一輪讀到的
+      final after = read().fundamentals;
+      expect(after.latestPER!.per, 25);
+      expect(after.revenueHistory, isNot(same(before.revenueHistory)));
+      expect(after.epsHistory, isNot(same(before.epsHistory)));
+      expect(after.dividendSummary, isNot(same(before.dividendSummary)));
+      expect(
+        after.latestQuarterMetrics,
+        isNot(same(before.latestQuarterMetrics)),
+      );
+      expect(read().loading.isLoadingFundamentals, isFalse);
+    });
+
+    test('資料更新完成：開過的董監分頁重讀', () async {
+      stubBefore();
+      await openPage(insider: true);
+      expect(read().chip.insiderHistory, hasLength(1), reason: '前置');
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      expect(read().chip.insiderHistory, hasLength(2));
+      expect(read().chip.insiderTransfers, hasLength(1));
+      expect(read().loading.isLoadingInsider, isFalse);
+    });
+
+    test('資料更新完成：開過的籌碼分頁重讀，籌碼強度用新的法人資料算', () async {
+      expect(
+        scoreOf(foreignRun(9e6)),
+        isNot(scoreOf(foreignRun(-9e6))),
+        reason: '前置：兩份法人資料算出來的強度不同',
+      );
+      stubBefore();
+      await openPage(chip: true);
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(9e6)));
+
+      stubAfter();
+      final traded = DayTradingEntry(symbol: _testSymbol, date: _defaultDate);
+      when(
+        () => mockDb.getDayTradingHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => [traded]);
+      finishUpdate();
+      await pumpEventQueue();
+
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+      expect(read().chip.dayTradingHistory, [traded]);
+      expect(read().loading.isLoadingChip, isFalse);
+    });
+
+    test('資料更新完成：沒讀過基本面的不讀', () async {
+      stubBefore();
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      await container
+          .read(stockDetailProvider(_testSymbol).notifier)
+          .loadData();
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      expect(read().fundamentals.latestPER, isNull);
+      verifyNever(
+        () => mockDb.getMonthlyRevenueHistory(
+          any(),
+          startDate: any(named: 'startDate'),
+        ),
+      );
+    });
+
+    test('籌碼分頁再開一次：已有內容就不重讀', () async {
+      stubBefore();
+      final notifier = await openPage(chip: true);
+      expect(read().chip.chipStrength, isNotNull, reason: '前置');
+
+      await notifier.loadChipData();
+
+      verify(() => mockDb.getLatestHoldingDistribution(_testSymbol)).called(1);
+    });
+
+    test('資料更新完成：沒開過的分頁不讀', () async {
+      stubBefore();
+      await openPage();
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      verifyNever(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          any(),
+          months: any(named: 'months'),
+        ),
+      );
+      verifyNever(() => mockDb.getLatestHoldingDistribution(any()));
+    });
+
+    for (final failedBefore in [false, true]) {
+      test('重讀途中${failedBefore ? '（上次失敗）' : ''}：內容、載入狀態、錯誤訊息都不動', () async {
+        stubBefore();
+        await openPage(insider: true, chip: true);
+        if (failedBefore) {
+          stubSectionsFail();
+          finishUpdate();
+          await pumpEventQueue();
+        }
+        final before = read();
+        expect(
+          [before.fundamentalsError, before.insiderError, before.chipError],
+          everyElement(failedBefore ? isNotNull : isNull),
+          reason: '前置',
+        );
+
+        stubAfter();
+        final complete = holdSections();
+        finishUpdate();
+        await pumpEventQueue();
+
+        final during = read();
+        expect(during.loading.isLoadingFundamentals, isFalse);
+        expect(during.loading.isLoadingInsider, isFalse);
+        expect(during.loading.isLoadingChip, isFalse);
+        expect(during.fundamentalsError, before.fundamentalsError);
+        expect(during.insiderError, before.insiderError);
+        expect(during.chipError, before.chipError);
+        expect(during.fundamentals, same(before.fundamentals));
+        expect(during.chip.insiderHistory, same(before.chip.insiderHistory));
+        expect(during.chip.chipStrength, same(before.chip.chipStrength));
+
+        complete();
+        await pumpEventQueue();
+        final after = read();
+        expect(after.fundamentals.latestPER!.per, 25, reason: '前置：真的在重讀');
+        expect(after.chip.insiderHistory, hasLength(2));
+        expect(after.chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+        expect(after.fundamentalsError, isNull);
+        expect(after.insiderError, isNull);
+        expect(after.chipError, isNull);
+      });
+    }
+
+    test('按重試：途中顯示載入中，上次的錯誤先收起來', () async {
+      stubBefore();
+      final notifier = await openPage(insider: true, chip: true);
+      stubSectionsFail();
+      finishUpdate();
+      await pumpEventQueue();
+      expect(read().fundamentalsError, isNotNull, reason: '前置');
+      expect(read().insiderError, isNotNull, reason: '前置');
+      expect(read().chipError, isNotNull, reason: '前置');
+
+      stubAfter();
+      final complete = holdSections();
+      final retries = [
+        notifier.loadFundamentals(),
+        notifier.loadInsiderData(),
+        notifier.loadChipData(),
+      ];
+      await pumpEventQueue();
+
+      expect(read().loading.isLoadingFundamentals, isTrue);
+      expect(read().loading.isLoadingInsider, isTrue);
+      expect(read().loading.isLoadingChip, isTrue);
+      expect(read().fundamentalsError, isNull);
+      expect(read().insiderError, isNull);
+      expect(read().chipError, isNull);
+
+      complete();
+      await Future.wait(retries);
+    });
+
+    test('重讀時有一項沒讀到：那一項留著先前的並寫明，其餘換新', () async {
+      stubBefore();
+      await openPage();
+      final before = read();
+
+      stubAfter();
+      when(
+        () => mockDb.getMonthlyRevenueHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+      finishUpdate();
+      await pumpEventQueue();
+
+      final after = read();
+      expect(after.fundamentals.latestPER!.per, 25);
+      expect(
+        after.fundamentals.revenueHistory,
+        same(before.fundamentals.revenueHistory),
+      );
+      expect(after.fundamentalsError, '部分基本面資料暫無法取得（營收），營收顯示的是先前讀到的內容');
+    });
+
+    group('資料庫的營收不到 6 個月，要靠 FinMind 補歷史', () {
+      // 資料庫只有最近 [dbMonths] 個月；[api] 是 FinMind 給的月數，null 是
+      // 連不上
+      void stubRevenue({required int dbMonths, required int? api}) {
+        when(
+          () => mockDb.getMonthlyRevenueHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer(
+          (_) async => [
+            for (var m = 1; m <= dbMonths; m++)
+              MonthlyRevenueEntry(
+                symbol: _testSymbol,
+                date: DateTime(2025, m + 1, 10),
+                revenueYear: 2025,
+                revenueMonth: m,
+                revenue: 1e9,
+              ),
+          ],
+        );
+        when(
+          () => mockFinMind.getMonthlyRevenue(
+            stockId: any(named: 'stockId'),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async {
+          if (api == null) throw const NetworkException('offline');
+          return [
+            for (var i = 0; i < api; i++)
+              FinMindRevenue(
+                stockId: _testSymbol,
+                date: '2025-01-10',
+                revenueYear: 2024 + i ~/ 12,
+                revenueMonth: i % 12 + 1,
+                revenue: 1e9,
+              ),
+          ];
+        });
+      }
+
+      test('重讀時 FinMind 連不上：留著先前較長的歷史並寫明', () async {
+        stubBefore();
+        stubRevenue(dbMonths: 3, api: 24);
+        await openPage();
+        final before = read().fundamentals.revenueHistory;
+        expect(before, hasLength(24), reason: '前置');
+
+        stubAfter();
+        stubRevenue(dbMonths: 3, api: null);
+        finishUpdate();
+        await pumpEventQueue();
+
+        expect(read().fundamentals.revenueHistory, same(before));
+        expect(read().fundamentalsError, '部分基本面資料暫無法取得（營收），營收顯示的是先前讀到的內容');
+        expect(read().fundamentals.latestPER!.per, 25, reason: '其餘照樣換新');
+      });
+
+      test('先前也只有資料庫那幾個月：換成這一輪較新的', () async {
+        stubBefore();
+        stubRevenue(dbMonths: 3, api: null);
+        await openPage();
+        expect(read().fundamentals.revenueHistory, hasLength(3), reason: '前置');
+
+        stubAfter();
+        stubRevenue(dbMonths: 4, api: null);
+        finishUpdate();
+        await pumpEventQueue();
+
+        expect(read().fundamentals.revenueHistory, hasLength(4));
+        expect(read().fundamentalsError, isNull);
+      });
+
+      test('重讀時資料庫已經滿 6 個月：不是連不上，照樣換成資料庫的', () async {
+        stubBefore();
+        stubRevenue(dbMonths: 5, api: 24);
+        await openPage();
+        expect(read().fundamentals.revenueHistory, hasLength(24), reason: '前置');
+
+        stubAfter();
+        stubRevenue(dbMonths: 6, api: null);
+        finishUpdate();
+        await pumpEventQueue();
+
+        expect(read().fundamentals.revenueHistory, hasLength(6));
+        expect(read().fundamentalsError, isNull);
+      });
+
+      test('重讀時月數一樣：換成這一輪的', () async {
+        stubBefore();
+        stubRevenue(dbMonths: 3, api: null);
+        await openPage();
+        final before = read().fundamentals.revenueHistory;
+
+        stubAfter();
+        stubRevenue(dbMonths: 3, api: null);
+        finishUpdate();
+        await pumpEventQueue();
+
+        expect(read().fundamentals.revenueHistory, hasLength(3));
+        expect(read().fundamentals.revenueHistory, isNot(same(before)));
+        expect(read().fundamentalsError, isNull);
+      });
+    });
+
+    test('載入途中資料更新完成：先發起的載入等到重讀完才算完成（_swapTo 依此切換）', () async {
+      stubBefore();
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      final completeFirst = holdSections();
+      var done = false;
+      final first = notifier.loadFundamentals().then((_) => done = true);
+      await pumpEventQueue();
+
+      stubAfter();
+      final completeSecond = holdSections();
+      finishUpdate();
+      await pumpEventQueue();
+      completeFirst();
+      await pumpEventQueue();
+      expect(done, isFalse, reason: '重讀還沒完成');
+      expect(read().fundamentals.latestPER, isNull, reason: '被取代的不寫入');
+      expect(read().loading.isLoadingFundamentals, isTrue);
+
+      completeSecond();
+      await first;
+      expect(read().fundamentals.latestPER!.per, 25);
+      expect(read().loading.isLoadingFundamentals, isFalse);
+    });
+
+    test('重讀失敗：留著原本的內容，記錯誤', () async {
+      stubBefore();
+      await openPage(insider: true, chip: true);
+      final before = read();
+
+      stubAfter();
+      stubSectionsFail();
+      finishUpdate();
+      await pumpEventQueue();
+
+      final after = read();
+      expect(after.fundamentalsError, isNotNull);
+      expect(after.insiderError, isNotNull);
+      expect(after.chipError, isNotNull);
+      expect(after.fundamentals, same(before.fundamentals));
+      expect(after.chip.insiderHistory, same(before.chip.insiderHistory));
+      expect(after.chip.chipStrength, same(before.chip.chipStrength));
+      expect(after.loading.isLoadingFundamentals, isFalse);
+      expect(after.loading.isLoadingInsider, isFalse);
+      expect(after.loading.isLoadingChip, isFalse);
+    });
+
+    test('第一次就讀失敗：資料更新完成時也重讀，錯誤清掉', () async {
+      stubBefore();
+      stubSectionsFail();
+      await openPage(insider: true, chip: true);
+      expect(read().fundamentalsError, isNotNull, reason: '前置');
+      expect(read().insiderError, isNotNull, reason: '前置');
+      expect(read().chipError, isNotNull, reason: '前置');
+      expect(read().loading.isLoadingFundamentals, isFalse);
+      expect(read().loading.isLoadingInsider, isFalse);
+      expect(read().loading.isLoadingChip, isFalse);
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      expect(read().fundamentals.latestPER!.per, 25);
+      expect(read().chip.insiderHistory, hasLength(2));
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+      expect(read().fundamentalsError, isNull);
+      expect(read().insiderError, isNull);
+      expect(read().chipError, isNull);
+    });
+
+    test('重讀失敗後按重試：有舊內容也再讀一次，錯誤清掉', () async {
+      stubBefore();
+      final notifier = await openPage(insider: true, chip: true);
+      stubAfter();
+      stubSectionsFail();
+      finishUpdate();
+      await pumpEventQueue();
+      expect(read().fundamentalsError, isNotNull, reason: '前置');
+      expect(read().insiderError, isNotNull, reason: '前置');
+      expect(read().chipError, isNotNull, reason: '前置');
+
+      stubAfter();
+      await notifier.loadFundamentals();
+      await notifier.loadInsiderData();
+      await notifier.loadChipData();
+
+      expect(read().fundamentals.latestPER!.per, 25);
+      expect(read().chip.insiderHistory, hasLength(2));
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+      expect(read().fundamentalsError, isNull);
+      expect(read().insiderError, isNull);
+      expect(read().chipError, isNull);
+    });
+
+    // 更新前發起的那一輪卡著，更新完成後重讀完，舊的一輪才結束
+    for (final fails in [false, true]) {
+      test('更新前發起的載入${fails ? '較晚失敗' : '較晚讀到'}：不蓋掉重讀的結果', () async {
+        stubBefore();
+        final revenue = Completer<List<MonthlyRevenueEntry>>();
+        final history = Completer<List<InsiderHoldingEntry>>();
+        final distribution = Completer<List<HoldingDistributionEntry>>();
+        when(
+          () => mockDb.getMonthlyRevenueHistory(
+            _testSymbol,
+            startDate: any(named: 'startDate'),
+          ),
+        ).thenAnswer((_) => revenue.future);
+        when(
+          () => mockInsiderRepo.getInsiderHoldingHistory(
+            _testSymbol,
+            months: any(named: 'months'),
+          ),
+        ).thenAnswer((_) => history.future);
+        when(
+          () => mockDb.getLatestHoldingDistribution(_testSymbol),
+        ).thenAnswer((_) => distribution.future);
+        final sub = container.listen(
+          stockDetailProvider(_testSymbol),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        final notifier = container.read(
+          stockDetailProvider(_testSymbol).notifier,
+        );
+        await notifier.loadData();
+        final stale = [
+          notifier.loadFundamentals(),
+          notifier.loadInsiderData(),
+          notifier.loadChipData(),
+        ];
+        await pumpEventQueue();
+        expect(read().loading.isLoadingFundamentals, isTrue, reason: '前置');
+        expect(read().loading.isLoadingInsider, isTrue, reason: '前置');
+        expect(read().loading.isLoadingChip, isTrue, reason: '前置');
+
+        stubAfter();
+        finishUpdate();
+        await pumpEventQueue();
+        final fresh = read();
+        expect(fresh.fundamentals.latestPER!.per, 25);
+        expect(fresh.chip.insiderHistory, hasLength(2));
+        expect(fresh.chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+
+        if (fails) {
+          revenue.completeError(const RateLimitException());
+          history.completeError(Exception('late'));
+          distribution.completeError(Exception('late'));
+        } else {
+          revenue.complete([]);
+          history.complete([holding(1)]);
+          distribution.complete([]);
+        }
+        await Future.wait(stale);
+
+        final last = read();
+        expect(last.fundamentals, same(fresh.fundamentals));
+        expect(last.chip, same(fresh.chip));
+        expect(last.fundamentalsError, isNull);
+        expect(last.insiderError, isNull);
+        expect(last.chipError, isNull);
+      });
+    }
+
+    test('離開頁面期間資料更新，保活時間內再進來：載入過的區塊是新的', () async {
+      stubBefore();
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      await notifier.loadData();
+      await notifier.loadFundamentals();
+      await notifier.loadInsiderData();
+      await notifier.loadChipData();
+      sub.close();
+      await pumpEventQueue();
+
+      stubAfter();
+      finishUpdate();
+      await pumpEventQueue();
+
+      // 再進頁：畫面呼叫的是這兩個，分頁還沒開
+      final back = container.listen(
+        stockDetailProvider(_testSymbol),
+        (_, _) {},
+      );
+      addTearDown(back.close);
+      final again = container.read(stockDetailProvider(_testSymbol).notifier);
+      expect(again, same(notifier), reason: '前置：頁面狀態還留著');
+      unawaited(again.loadData());
+      unawaited(again.loadFundamentals());
+      await pumpEventQueue();
+
+      expect(read().fundamentals.latestPER!.per, 25);
+      expect(read().chip.insiderHistory, hasLength(2));
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+    });
+
+    test('個股資料還沒載完就開籌碼分頁：法人到了之後籌碼強度重算', () async {
+      stubBefore();
+      final stock = Completer<StockMasterEntry?>();
+      when(() => mockDb.getStock(_testSymbol)).thenAnswer((_) => stock.future);
+      final sub = container.listen(stockDetailProvider(_testSymbol), (_, _) {});
+      addTearDown(sub.close);
+      final notifier = container.read(
+        stockDetailProvider(_testSymbol).notifier,
+      );
+      final loading = notifier.loadData();
+      await notifier.loadChipData();
+      expect(
+        read().chip.chipStrength!.score,
+        isNot(scoreOf(foreignRun(9e6))),
+        reason: '前置：還沒有法人資料時先算了一次',
+      );
+
+      stock.complete(createStock());
+      await loading;
+      await pumpEventQueue();
+
+      expect(read().chip.chipStrength!.score, scoreOf(foreignRun(9e6)));
+    });
+
+    test('籌碼載入失敗後重試成功：錯誤訊息清掉', () async {
+      stubBefore();
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) async => throw Exception('db locked'));
+      final notifier = await openPage(chip: true);
+      expect(read().chipError, isNotNull, reason: '前置');
+
+      stubBefore();
+      await notifier.loadChipData();
+
+      expect(read().chip.chipStrength, isNotNull);
+      expect(read().chipError, isNull);
+    });
+
+    test('換 token 重建頁面狀態：載入過的區塊都重讀回來', () async {
+      stubBefore();
+      final c = rebuildableContainer();
+      await openPage(c: c, insider: true, chip: true);
+
+      stubAfter();
+      final complete = holdSections();
+      c.invalidate(finMindClientProvider);
+      await c.pump();
+      await pumpEventQueue();
+      expect(read(c).fundamentals.latestPER, isNull, reason: '前置：重建後是空的');
+      expect(read(c).loading.isLoadingFundamentals, isTrue);
+      expect(read(c).loading.isLoadingInsider, isTrue);
+      expect(read(c).loading.isLoadingChip, isTrue);
+
+      complete();
+      await pumpEventQueue();
+      expect(read(c).latestClose, isNotNull);
+      expect(read(c).fundamentals.latestPER?.per, 25);
+      expect(read(c).chip.insiderHistory, hasLength(2));
+      expect(read(c).chip.chipStrength?.score, scoreOf(foreignRun(-9e6)));
+    });
+
+    test('換 token 重建：個股資料還沒回來時，不拿重建前的個股資料產生摘要', () async {
+      stubBefore();
+      final c = rebuildableContainer();
+      await openPage(c: c);
+      expect(read(c).aiSummary, isNotNull, reason: '前置');
+
+      final dataDate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => dataDate.future);
+      c.invalidate(finMindClientProvider);
+      await c.pump();
+      await pumpEventQueue();
+      expect(read(c).fundamentals.latestPER, isNotNull, reason: '前置：基本面先回來');
+      expect(read(c).aiSummary, isNull);
+
+      dataDate.complete(_defaultDate);
+      await pumpEventQueue();
+      expect(read(c).aiSummary, isNotNull);
+    });
+
+    // 籌碼要等個股資料載完才重讀，中間這段時間只有舊的那一輪在跑
+    test('換 token 重建時籌碼還在讀：舊的那一輪不寫進重建後的頁面', () async {
+      stubBefore();
+      final distribution = Completer<List<HoldingDistributionEntry>>();
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) => distribution.future);
+      final c = rebuildableContainer();
+      final notifier = await openPage(c: c);
+      final stale = notifier.loadChipData();
+      await pumpEventQueue();
+      expect(read(c).loading.isLoadingChip, isTrue, reason: '前置');
+
+      stubAfter();
+      final dataDate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => dataDate.future);
+      c.invalidate(finMindClientProvider);
+      await c.pump();
+      await pumpEventQueue();
+      distribution.complete([]);
+      await stale;
+      expect(read(c).chip.chipStrength, isNull);
+
+      final complete = holdSections();
+      dataDate.complete(_defaultDate);
+      await pumpEventQueue();
+      expect(
+        read(c).loading.isLoadingChip,
+        isTrue,
+        reason: '作廢的那一輪不算讀完過，頁面還是空的',
+      );
+
+      complete();
+      await pumpEventQueue();
+      expect(read(c).chip.chipStrength!.score, scoreOf(foreignRun(-9e6)));
+    });
+
+    test('載入途中頁面狀態釋放、之後才失敗：不拋例外', () async {
+      stubBefore();
+      final revenue = Completer<List<MonthlyRevenueEntry>>();
+      final history = Completer<List<InsiderHoldingEntry>>();
+      final distribution = Completer<List<HoldingDistributionEntry>>();
+      when(
+        () => mockDb.getMonthlyRevenueHistory(
+          _testSymbol,
+          startDate: any(named: 'startDate'),
+        ),
+      ).thenAnswer((_) => revenue.future);
+      when(
+        () => mockInsiderRepo.getInsiderHoldingHistory(
+          _testSymbol,
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) => history.future);
+      when(
+        () => mockDb.getLatestHoldingDistribution(_testSymbol),
+      ).thenAnswer((_) => distribution.future);
+      final c = rebuildableContainer();
+      final notifier = c.read(stockDetailProvider(_testSymbol).notifier);
+      await notifier.loadData();
+      final loads = {
+        '基本面': notifier.loadFundamentals(),
+        '董監': notifier.loadInsiderData(),
+        '籌碼': notifier.loadChipData(),
+      };
+      await pumpEventQueue();
+
+      c.dispose();
+      revenue.completeError(const RateLimitException());
+      history.completeError(Exception('late'));
+      distribution.completeError(Exception('late'));
+
+      for (final MapEntry(key: name, value: load) in loads.entries) {
+        await expectLater(load, completes, reason: name);
+      }
     });
   });
 

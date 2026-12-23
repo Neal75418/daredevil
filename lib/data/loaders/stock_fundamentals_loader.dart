@@ -13,6 +13,9 @@ import 'package:daredevil/domain/services/dividend_summary.dart';
 typedef FundamentalsResult = ({
   List<FinMindRevenue> revenueData,
 
+  /// DB 只有 1～5 個月、改抓 FinMind 又失敗：[revenueData] 只有 DB 那幾個月
+  bool revenueIncomplete,
+
   /// 股利摘要；null＝讀取失敗（資料不完整是摘要裡的建置中，不是 null）
   DividendSummary? dividendSummary,
   FinMindPER? latestPER,
@@ -63,7 +66,7 @@ class StockFundamentalsLoader {
     var latestPER = await _loadValuationData(symbol, today);
 
     // 2. 營收資料：優先從 DB，不足則 fallback FinMind API
-    final revenueData = await _loadMonthlyRevenue(
+    final revenue = await _loadMonthlyRevenue(
       symbol,
       today: today,
       revenueStartDate: revenueStartDate,
@@ -80,7 +83,8 @@ class StockFundamentalsLoader {
     latestPER ??= await _loadValuationFromApi(symbol, today);
 
     return (
-      revenueData: revenueData,
+      revenueData: revenue.data,
+      revenueIncomplete: revenue.incomplete,
       dividendSummary: dividendSummary,
       latestPER: latestPER,
       epsData: epsData,
@@ -122,8 +126,8 @@ class StockFundamentalsLoader {
   ///
   /// 優先從資料庫取得（已由 TWSE 同步）。
   /// 若 DB 資料少於 6 個月，改用 FinMind API 取得完整歷史。
-  /// API 失敗時 fallback 至 DB 部分資料。
-  Future<List<FinMindRevenue>> _loadMonthlyRevenue(
+  /// API 失敗時 fallback 至 DB 部分資料（incomplete）。
+  Future<({List<FinMindRevenue> data, bool incomplete})> _loadMonthlyRevenue(
     String symbol, {
     required DateTime today,
     required DateTime revenueStartDate,
@@ -142,7 +146,7 @@ class StockFundamentalsLoader {
           'StockFundamentalsLoader',
           '$symbol: 使用 DB 營收 (${data.length} 筆)',
         );
-        return data;
+        return (data: data, incomplete: false);
       }
 
       // DB 資料不足時用 FinMind API（可取得歷史資料）
@@ -159,7 +163,7 @@ class StockFundamentalsLoader {
           'StockFundamentalsLoader',
           '$symbol: 使用 FinMind 營收 (${revenueData.length} 筆，DB 僅 ${dbRevenues.length} 筆)',
         );
-        return revenueData;
+        return (data: revenueData, incomplete: false);
       } on RateLimitException {
         // 限流是全域狀態:後續估值的 API call 也會限流,fallback 只是
         // 燒重試、吞掉則 UI 顯誤導文案。rethrow 讓 caller 顯示真實原因。
@@ -172,7 +176,7 @@ class StockFundamentalsLoader {
             'StockFundamentalsLoader',
             '$symbol: FinMind 失敗，fallback 使用 DB 營收 (${data.length} 筆)',
           );
-          return data;
+          return (data: data, incomplete: true);
         }
         AppLogger.warning(
           'StockFundamentalsLoader',
@@ -185,7 +189,7 @@ class StockFundamentalsLoader {
     } catch (e) {
       AppLogger.warning('StockFundamentalsLoader', '$symbol: 載入營收資料失敗', e);
     }
-    return [];
+    return (data: const <FinMindRevenue>[], incomplete: false);
   }
 
   /// 載入股利摘要：只讀 DB（完整度事實、股票名稱、配發表）。資料不完整的

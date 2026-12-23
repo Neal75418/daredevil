@@ -78,6 +78,56 @@ typedef _SummaryInputs = ({
   MarketStage? marketStage,
 });
 
+/// 一個延遲載入的區塊（基本面、董監、籌碼）：記得讀過沒、保證較新的一輪勝出
+class _Section {
+  _Section(this._read);
+
+  /// 讀一輪並寫進 state。[background] 時途中不動畫面，結果到了才換；await
+  /// 之後 [isLatest] 是 false（被較新一輪取代或作廢）就不寫入
+  final Future<void> Function({
+    required bool background,
+    required bool Function() isLatest,
+  })
+  _read;
+
+  /// 讀過（不論成敗）：之後資料換新時要跟著重讀
+  var _requested = false;
+
+  /// 讀完過一輪：畫面上已經有內容或錯誤訊息
+  var _settled = false;
+
+  var _generation = 0;
+  late Future<void> _latest;
+
+  /// 讀一輪，途中顯示載入中。回傳的 Future 在最新一輪完成時才完成（同
+  /// [StockDetailNotifier.loadData]）
+  Future<void> load() => _start(background: false);
+
+  /// 資料換新時重讀；沒讀過的不讀
+  void refresh() {
+    if (_requested) unawaited(_start(background: _settled));
+  }
+
+  /// 頁面狀態釋放或重建：進行中的那一輪作廢
+  void cancel() {
+    _generation++;
+    _settled = false;
+  }
+
+  Future<void> _start({required bool background}) async {
+    _requested = true;
+    final generation = ++_generation;
+    bool isLatest() => generation == _generation;
+    var run = _latest = _read(background: background, isLatest: isLatest);
+    await run;
+    if (isLatest()) _settled = true;
+    while (!identical(run, _latest)) {
+      run = _latest;
+      await run;
+    }
+  }
+}
+
 // ==================================================
 // 股票詳情 Notifier
 // ==================================================
@@ -114,11 +164,23 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   /// 的 [loadData] 呼叫改等它
   Future<void>? _latestLoad;
 
+  late final _fundamentals = _Section(_readFundamentals);
+  late final _insider = _Section(_readInsider);
+  late final _chip = _Section(_readChip);
+
   @override
   StockDetailState build() {
     _active = true;
     _loadGeneration++;
-    ref.onDispose(() => _active = false);
+    // state 會清空：重建前的個股資料不能再拿來產生摘要
+    _summaryInputs = null;
+    // 頁面狀態釋放與重建（build() 重跑之前）都會執行
+    ref.onDispose(() {
+      _active = false;
+      for (final section in [_fundamentals, _insider, _chip]) {
+        section.cancel();
+      }
+    });
     // finMindClientProvider 用 watch 而非 read(2026-07-29 審查修正):
     // 使用者更新 token 會讓該 provider 重建(watch finMindTokenProvider),舊 client 的 Dio 隨即被
     // close;read 快照會讓存活頁面(含 3 分鐘 keepAlive 窗)的 API fallback
@@ -150,12 +212,13 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     });
     ref.onDispose(() => timer.cancel());
 
-    // 一輪資料更新完成（dataUpdateEpoch 變動）時，載入過的頁面自動重載。
+    // 一輪資料更新完成（dataUpdateEpoch 變動）時，載入過的頁面自動重載，
+    // 載入過的區塊一起重讀。
     // 不看 state 的內容：多數股票當天沒有分析也沒有理由，價格照樣要換新。
-    // 與進行中的載入重疊時由 [_loadGeneration] 保證較新的一輪勝出。
+    // 與進行中的載入重疊時由世代號保證較新的一輪勝出。
     ref.listen(dataUpdateEpochProvider, (_, _) {
       if (!_active || !_hasLoadedOnce) return;
-      loadData();
+      _reloadAll();
     });
 
     // 非首次 build(token 更換觸發的重建):state 即將被下方回傳值清空,
@@ -163,7 +226,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     // 登記為最新一輪，重建前發起的 loadData() 呼叫端改等這次重載完成
     if (_hasLoadedOnce) {
       _latestLoad = Future.microtask(() async {
-        if (_active) await loadData();
+        if (_active) await _reloadAll();
       });
     }
 
@@ -208,6 +271,14 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       if (latest == null || identical(latest, run)) return;
       run = latest;
     }
+  }
+
+  /// 重讀個股資料與載入過的區塊，個股資料完成時完成。籌碼不在這裡：它要用
+  /// 新的法人資料算，由 [_load] 寫入法人之後重讀
+  Future<void> _reloadAll() {
+    _fundamentals.refresh();
+    _insider.refresh();
+    return loadData();
   }
 
   Future<void> _load(int generation) async {
@@ -353,6 +424,9 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         dataDate: dataDate,
         hasDataMismatch: hasDataMismatch,
       );
+
+      // 籌碼強度是用法人資料算的：法人換了就重讀重算
+      _chip.refresh();
     } catch (e) {
       AppLogger.warning('StockDetailNotifier', '載入股票詳情失敗: $_symbol', e);
       if (!isCurrent()) return;
@@ -390,7 +464,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     state = state.copyWith(isInWatchlist: !wasInWatchlist);
   }
 
-  /// 載入基本面資料（營收/股利/本益比/EPS）
+  /// 載入基本面資料（營收/股利/本益比/EPS）；已經有內容、上次也沒有缺漏時
+  /// 不重讀
   Future<void> loadFundamentals() async {
     if (state.loading.isLoadingFundamentals) return;
 
@@ -400,53 +475,89 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         state.fundamentals.revenueHistory.isNotEmpty ||
         state.fundamentals.dividendSummary != null;
     if (hasSomeData && state.fundamentalsError == null) return;
+    await _fundamentals.load();
+  }
 
-    state = state.copyWith(
-      isLoadingFundamentals: true,
-      fundamentalsError: null,
-    );
+  Future<void> _readFundamentals({
+    required bool background,
+    required bool Function() isLatest,
+  }) async {
+    if (!background) {
+      state = state.copyWith(
+        isLoadingFundamentals: true,
+        fundamentalsError: null,
+      );
+    }
 
     try {
       final result = await _fundamentalsLoader.loadAll(_symbol);
-      if (!_active) return;
+      if (!isLatest()) return;
 
       // 檢查是否所有資料源都有拿到資料
-      // loadAll() 只有被限流會拋出，其餘失敗在內部接住、回傳空資料
+      // loadAll() 只有被限流會拋出，其餘失敗在內部接住，回傳讀得到的部分
+      // 或空資料
       // 若有缺漏項目則標記 fundamentalsError 讓下次允許重試
       // 股利資料不完整是摘要裡的「建置中」，不是缺漏：只有讀取失敗（null）
       // 才列入，避免頁首紅字與無效的重試
-      final missingParts = <String>[
-        if (result.revenueData.isEmpty) '營收',
-        if (result.epsData.isEmpty) '每股盈餘',
-        if (result.dividendSummary == null) '股利',
-        if (result.latestPER == null) '估值',
+      //
+      // 先前讀到過、這一輪沒讀到的留著先前的：資料更新完成會自動重讀，一時
+      // 連不上不能讓畫面上的內容自己消失。訊息寫明哪幾項是先前的
+      final previous = state.fundamentals;
+      // 只讀到資料庫那幾個月、比先前的短，也算沒讀到
+      final revenueRead =
+          result.revenueData.isNotEmpty &&
+          !(result.revenueIncomplete &&
+              result.revenueData.length < previous.revenueHistory.length);
+      final quarterRead = result.quarterMetrics.isNotEmpty;
+      // 沒讀到的項目 → 先前有沒有讀到過
+      final missingParts = {
+        if (!revenueRead) '營收': previous.revenueHistory.isNotEmpty,
+        if (result.epsData.isEmpty) '每股盈餘': previous.epsHistory.isNotEmpty,
+        if (result.dividendSummary == null)
+          '股利': previous.dividendSummary != null,
+        if (result.latestPER == null) '估值': previous.latestPER != null,
+        if (!quarterRead && previous.latestQuarterMetrics.isNotEmpty)
+          '獲利能力': true,
+      };
+      final keptParts = [
+        for (final MapEntry(key: name, value: kept) in missingParts.entries)
+          if (kept) name,
       ];
-      final partialError = missingParts.isNotEmpty
-          ? '部分基本面資料暫無法取得（${missingParts.join("、")}）'
-          : null;
+      final partialError = missingParts.isEmpty
+          ? null
+          : '部分基本面資料暫無法取得（${missingParts.keys.join('、')}）'
+                '${keptParts.isEmpty ? '' : '，${keptParts.join('、')}顯示的是先前讀到的內容'}';
 
-      // 這一輪讀到的取代上一輪，沒讀到的清掉：估值、股利摘要留著舊值會跟上面
-      // 的缺漏訊息對不上（頁頭的資料缺漏提示看的是估值有沒有值），兩個季別
-      // 標的是這一輪的季度指標、不沿用上一輪的
+      final revenueHistory = revenueRead
+          ? result.revenueData
+          : previous.revenueHistory;
+      final latestPER = result.latestPER ?? previous.latestPER;
       state = state.copyWith(
-        revenueHistory: result.revenueData,
-        dividendSummary: result.dividendSummary,
-        latestPER: result.latestPER,
-        epsHistory: result.epsData,
-        latestQuarterMetrics: result.quarterMetrics,
-        latestQuarterDate: result.quarterDate,
-        roeQuarterDate: result.roeQuarterDate,
+        revenueHistory: revenueHistory,
+        dividendSummary: result.dividendSummary ?? previous.dividendSummary,
+        latestPER: latestPER,
+        epsHistory: result.epsData.isNotEmpty
+            ? result.epsData
+            : previous.epsHistory,
+        // 季度指標與它的兩個季別是同一輪讀到的，一起換或一起留
+        latestQuarterMetrics: quarterRead
+            ? result.quarterMetrics
+            : previous.latestQuarterMetrics,
+        latestQuarterDate: quarterRead
+            ? result.quarterDate
+            : previous.latestQuarterDate,
+        roeQuarterDate: quarterRead
+            ? result.roeQuarterDate
+            : previous.roeQuarterDate,
         isLoadingFundamentals: false,
         fundamentalsError: partialError,
       );
 
       // 基本面載入後重新生成 AI 摘要（含營收/估值資料）
-      _regenerateAiSummary(
-        revenueData: result.revenueData,
-        latestPER: result.latestPER,
-      );
+      _regenerateAiSummary(revenueData: revenueHistory, latestPER: latestPER);
     } catch (e) {
       AppLogger.warning('StockDetailNotifier', '載入基本面資料失敗: $_symbol', e);
+      if (!isLatest()) return;
       state = state.copyWith(
         isLoadingFundamentals: false,
         fundamentalsError: ErrorDisplay.message(e),
@@ -454,29 +565,40 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     }
   }
 
-  /// 載入董監持股資料與內部人轉讓記錄
+  /// 載入董監持股資料與內部人轉讓記錄；已經有內容、上次也沒有失敗時不重讀
   Future<void> loadInsiderData() async {
-    // insiderHistory 只有這裡寫（籌碼分頁那份是 recentInsiderHoldings），
-    // 有內容就是這裡載入過。讀到 0 筆時下次呼叫會再讀一次
-    if (state.loading.isLoadingInsider ||
-        state.chip.insiderHistory.isNotEmpty) {
+    if (state.loading.isLoadingInsider) return;
+    // insiderHistory 只有 [_readInsider] 寫（籌碼分頁那份是
+    // recentInsiderHoldings），有內容就是這裡載入過。讀到 0 筆時下次呼叫會
+    // 再讀一次
+    if (state.chip.insiderHistory.isNotEmpty && state.insiderError == null) {
       return;
     }
+    await _insider.load();
+  }
 
-    state = state.copyWith(isLoadingInsider: true, insiderError: null);
+  Future<void> _readInsider({
+    required bool background,
+    required bool Function() isLatest,
+  }) async {
+    if (!background) {
+      state = state.copyWith(isLoadingInsider: true, insiderError: null);
+    }
     try {
       final (insiderHistory, transfers) = await (
         _chipLoader.loadInsiderFromDb(_symbol),
         _db.getRecentTransfers(_symbol),
       ).wait;
-      if (!_active) return;
+      if (!isLatest()) return;
       state = state.copyWith(
         insiderHistory: insiderHistory,
         insiderTransfers: transfers,
         isLoadingInsider: false,
+        insiderError: null,
       );
     } catch (e) {
       AppLogger.warning('StockDetailNotifier', '載入內部人資料失敗: $_symbol', e);
+      if (!isLatest()) return;
       state = state.copyWith(
         isLoadingInsider: false,
         insiderError: ErrorDisplay.message(e),
@@ -484,18 +606,28 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     }
   }
 
-  /// 載入完整籌碼分析資料
+  /// 載入完整籌碼分析資料；已經有內容、上次也沒有失敗時不重讀
   Future<void> loadChipData() async {
-    if (state.loading.isLoadingChip || state.chip.chipStrength != null) return;
+    if (state.loading.isLoadingChip) return;
+    if (state.chip.chipStrength != null && state.chipError == null) return;
+    await _chip.load();
+  }
 
-    state = state.copyWith(isLoadingChip: true);
+  /// 籌碼強度用 state 裡的法人資料算
+  Future<void> _readChip({
+    required bool background,
+    required bool Function() isLatest,
+  }) async {
+    if (!background) {
+      state = state.copyWith(isLoadingChip: true, chipError: null);
+    }
 
     try {
       final result = await _chipLoader.loadAllChipData(
         _symbol,
         existingInstitutional: state.chip.institutionalHistory,
       );
-      if (!_active) return;
+      if (!isLatest()) return;
 
       state = state.copyWith(
         dayTradingHistory: result.dayTrading,
@@ -505,9 +637,11 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         recentInsiderHoldings: result.insider,
         chipStrength: result.strength,
         isLoadingChip: false,
+        chipError: null,
       );
     } catch (e) {
       AppLogger.warning('StockDetailNotifier', '載入籌碼分析資料失敗: $_symbol', e);
+      if (!isLatest()) return;
       state = state.copyWith(
         isLoadingChip: false,
         chipError: ErrorDisplay.message(e),
