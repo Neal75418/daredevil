@@ -18,7 +18,8 @@
 
 | 動作                                                   | 指令                                                                                                            |
 |:-------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------|
-| 測試／靜態檢查                                         | `flutter test`；`flutter analyze`（全專案、info 也擋；CI 與 pre-commit 同）                                     |
+| 測試 | `scripts/flutter_test_ramdisk.sh [參數…]`——參數同 `flutter test`，暫存檔改寫記憶體磁碟。**本機不要直接跑 `flutter test`**：每個測試檔寫 SSD 約 170 MB，整套一次上百 GB（CI 維持 `flutter test`） |
+| 靜態檢查 | `flutter analyze`（全專案、info 也擋；CI 與 pre-commit 同） |
 | Drift 改表（`tables/` 或 `@DriftDatabase` 清單）後重產 | `dart run build_runner build --delete-conflicting-outputs`（DAO mixin 不需要；`*.drift.dart` 有版控，一起提交） |
 | 安裝 git hooks                                         | `./scripts/install-hooks.sh`                                                                                    |
 | launchd CLI 重編                                       | `ops/launchd/install.sh --cli-only`（只換 binary）；不帶參數則含 plist 安裝                                     |

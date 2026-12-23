@@ -1,5 +1,13 @@
 # 測試慣例（test/）
 
+## 跑測試
+
+- 本機一律用 `scripts/flutter_test_ramdisk.sh [flutter test 的參數…]`，突變迴圈與臨時腳本也是；`scripts/test_time_shift.sh` 在 macOS 已經走它。原因：`flutter test` 替每個測試檔在 `$TMPDIR` 寫約 170 MB 的編譯結果，腳本把 `TMPDIR` 指到記憶體磁碟、跑完卸載。
+- 結束碼 75＝記憶體磁碟快寫滿、中途收掉，那次結果不能用（突變腳本不能把它當成「突變被抓到」），用 `FLUTTER_TEST_RAMDISK_MB` 加大再跑。
+- 每次執行掛自己的一顆，可以同時跑幾個；每顆最多佔 `FLUTTER_TEST_RAMDISK_MB`（預設 3072）的記憶體，同時跑時用 `-j` 把並行數分掉。
+- 判定通過要看最後一行 `All tests passed!`，不能只看結束碼：`flutter test` 自己收到 SIGTERM 時會以 0 結束。
+- 呼叫端設逾時要先送 SIGTERM、等它卸載。`kill -9` 會留下掛著的磁碟與還在跑的測試（磁碟由下一次執行清掉）；Python 的 `subprocess.run(timeout=…)` 逾時送的就是 SIGKILL，改用 `Popen`＋`terminate()`。
+
 ## Widget 測試慣例
 
 ```dart

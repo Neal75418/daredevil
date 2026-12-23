@@ -226,6 +226,7 @@ dart format .     # 格式化程式碼
 flutter test                       # 全部
 flutter test --coverage            # 含覆蓋率報告
 flutter test test/domain/services/ # 特定目錄
+scripts/flutter_test_ramdisk.sh    # 同 flutter test（參數照傳），macOS 上暫存檔改寫記憶體磁碟；整套測試直接跑會寫上百 GB 到 SSD
 scripts/test_time_shift.sh 90      # 把 lib／tool 的「現在」往後撥 90 天跑全部，找過了某天才會紅的測試
 ```
 
