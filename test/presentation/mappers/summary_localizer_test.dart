@@ -13,7 +13,7 @@ void main() {
   group('SummaryLocalizer.localize', () {
     test('map all SummaryData fields to StockSummary', () {
       const data = SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
         keySignals: [LocalizableString('summary.netBuy')],
         riskFactors: [LocalizableString('summary.highPledge')],
         supportingData: [LocalizableString('summary.netNeutral')],
@@ -30,7 +30,7 @@ void main() {
       expect(result.hasConflict, isTrue);
       expect(result.confluenceCount, 3);
       // .tr() returns raw key without i18n context → verify key is present
-      expect(result.overallLines, ['summary.noSignals']);
+      expect(result.overallLines, ['summary.overallNoSignals']);
       expect(result.keySignals, hasLength(1));
       expect(result.riskFactors, hasLength(1));
       expect(result.supportingData, hasLength(1));
@@ -53,7 +53,7 @@ void main() {
 
     test('handle empty lists gracefully', () {
       const data = SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
         keySignals: [],
         riskFactors: [],
         supportingData: [],
@@ -72,7 +72,7 @@ void main() {
 
     test('preserve default values', () {
       const data = SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
         sentiment: SummarySentiment.neutral,
       );
 
@@ -87,23 +87,23 @@ void main() {
   group('Recursive _resolve via nestedArgs', () {
     test('resolve simple key without args', () {
       const data = SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
-        keySignals: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
+        keySignals: [LocalizableString('summary.overallNoSignals')],
         sentiment: SummarySentiment.neutral,
       );
 
       final result = localizer.localize(data);
 
-      // Without i18n context, .tr() returns key → "summary.noSignals"
+      // Without i18n context, .tr() returns key → "summary.overallNoSignals"
       expect(result.keySignals.first, isNotEmpty);
     });
 
     test('pass namedArgs to tr()', () {
       const data = SummaryData(
         overallParts: [
-          LocalizableString('summary.overallUp', {
-            'close': '120.5',
-            'change': '3.5',
+          LocalizableString('summary.overallSupport', {
+            'level': '115.0',
+            'dist': '4.6',
           }),
         ],
         sentiment: SummarySentiment.bullish,
@@ -112,7 +112,7 @@ void main() {
       final result = localizer.localize(data);
 
       // Key is resolved (even without actual translation, .tr() is called)
-      expect(result.overallLines, ['summary.overallUp']);
+      expect(result.overallLines, ['summary.overallSupport']);
     });
 
     test('resolve nestedArgs recursively before parent', () {
@@ -123,7 +123,7 @@ void main() {
       });
 
       const data = SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
         supportingData: [nested],
         sentiment: SummarySentiment.neutral,
       );
@@ -136,12 +136,12 @@ void main() {
       expect(result.supportingData.first, isNotEmpty);
     });
 
-    test('resolve deeply nested args (confluenceOverall)', () {
-      // Simulates: confluenceOverall with nested confluence key
+    test('resolve nested args (overallTrend)', () {
+      // Simulates: overallTrend with nested trend label
       const nested = LocalizableString(
-        'summary.confluenceOverall',
-        {'close': '105.0', 'change': '5.0'},
-        {'confluence': LocalizableString('summary.confluenceVolumeBreakout')},
+        'summary.overallTrend',
+        {'close': '105.0', 'change': '+5.0'},
+        {'trend': LocalizableString('summary.overallTrendUp')},
       );
 
       const data = SummaryData(
@@ -151,15 +151,15 @@ void main() {
 
       final result = localizer.localize(data);
 
-      expect(result.overallLines, ['summary.confluenceOverall']);
+      expect(result.overallLines, ['summary.overallTrend']);
     });
 
     test('handle mixed namedArgs and nestedArgs', () {
       // Parent has both regular namedArgs and nestedArgs
       const nested = LocalizableString(
-        'summary.confluenceOverall',
+        'summary.overallTrend',
         {'close': '100.0', 'change': '-2.0'},
-        {'confluence': LocalizableString('summary.confluenceTopReversal')},
+        {'trend': LocalizableString('summary.overallTrendDown')},
       );
 
       const data = SummaryData(
@@ -169,23 +169,21 @@ void main() {
 
       final result = localizer.localize(data);
 
-      // namedArgs {'close','change'} + nestedArgs {'confluence'} merged
-      expect(result.overallLines, ['summary.confluenceOverall']);
+      // namedArgs {'close','change'} + nestedArgs {'trend'} merged
+      expect(result.overallLines, ['summary.overallTrend']);
     });
   });
 
   group('Multiple overallParts', () {
-    test('trend + supportResistance parts 各一行', () {
+    test('trend + support parts 各一行', () {
       const data = SummaryData(
         overallParts: [
-          LocalizableString('summary.overallUp', {
-            'close': '120.5',
-            'change': '3.5',
-          }),
-          LocalizableString('summary.supportResistance', {
-            'support': '115.0',
-            'resistance': '125.0',
-          }),
+          LocalizableString(
+            'summary.overallTrend',
+            {'close': '120.5', 'change': '+3.5'},
+            {'trend': LocalizableString('summary.overallTrendUp')},
+          ),
+          LocalizableString('summary.overallSupportNoDist', {'level': '115.0'}),
         ],
         sentiment: SummarySentiment.bullish,
       );
@@ -193,27 +191,25 @@ void main() {
       final result = localizer.localize(data);
 
       expect(result.overallLines, [
-        'summary.overallUp',
-        'summary.supportResistance',
+        'summary.overallTrend',
+        'summary.overallSupportNoDist',
       ]);
     });
 
-    test('confluenceOverall + scoreStrong + supportResistance 各一行', () {
+    test('trend + resistance + score 各一行', () {
       const data = SummaryData(
         overallParts: [
           LocalizableString(
-            'summary.confluenceOverall',
-            {'close': '105.0', 'change': '5.0'},
-            {
-              'confluence': LocalizableString(
-                'summary.confluenceBottomReversal',
-              ),
-            },
+            'summary.overallTrend',
+            {'close': '105.0', 'change': '+5.0'},
+            {'trend': LocalizableString('summary.overallTrendUp')},
           ),
-          LocalizableString('summary.scoreStrong', {'score': '75'}),
-          LocalizableString('summary.supportResistance', {
-            'support': '100.0',
-            'resistance': '110.0',
+          LocalizableString('summary.overallResistanceNoDist', {
+            'level': '110.0',
+          }),
+          LocalizableString('summary.overallScore', {
+            'score': '75',
+            'max': '80',
           }),
         ],
         sentiment: SummarySentiment.bullish,
@@ -224,9 +220,9 @@ void main() {
       final result = localizer.localize(data);
 
       expect(result.overallLines, [
-        'summary.confluenceOverall',
-        'summary.scoreStrong',
-        'summary.supportResistance',
+        'summary.overallTrend',
+        'summary.overallResistanceNoDist',
+        'summary.overallScore',
       ]);
       expect(result.confidence, AnalysisConfidence.high);
       expect(result.confluenceCount, 2);

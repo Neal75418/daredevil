@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 import 'package:daredevil/core/constants/analysis_params.dart';
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
+import 'package:daredevil/core/constants/rule_scores.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
@@ -51,7 +52,7 @@ class AnalysisSummaryService {
       // 都沒有的股票在畫面上標「佐證中等」。零訊號 = 佐證有限，也與
       // _calculateConfidence 在 points = 0 時的結果一致。
       return const SummaryData(
-        overallParts: [LocalizableString('summary.noSignals')],
+        overallParts: [LocalizableString('summary.overallNoSignals')],
         sentiment: SummarySentiment.neutral,
         confidence: AnalysisConfidence.low,
       );
@@ -77,13 +78,11 @@ class AnalysisSummaryService {
     // 衝突偵測
     final hasConflict = _hasSignificantConflict(reasons);
 
-    // 綜合評估（接收匯流結果）
+    // 總評
     final overallParts = _buildOverallAssessment(
       analysis,
       latestPrice,
       priceChange,
-      bullishConfluence: bullishConfluence,
-      bearishConfluence: bearishConfluence,
       hasConflict: hasConflict,
       horizon: horizon,
       marketStage: marketStage,
@@ -175,194 +174,186 @@ class AnalysisSummaryService {
   }
 
   // ==================================================
-  // 綜合評估（含匯流敘述升級）
+  // 總評
   // ==================================================
 
+  /// 總評：一行一件事，依序是大盤、趨勢與收盤、反轉、支撐、壓力、上下檔比、
+  /// 綜合評分、矛盾訊號；沒有資料的那一行不出現。只寫事實，不接判讀。
+  /// 匯流句不放這裡，只列在關鍵訊號／風險提示
   List<LocalizableString> _buildOverallAssessment(
     DailyAnalysisEntry? analysis,
     DailyPriceEntry? latestPrice,
     double? priceChange, {
-    required ConfluenceResult bullishConfluence,
-    required ConfluenceResult bearishConfluence,
     required bool hasConflict,
     required Horizon horizon,
     MarketStage? marketStage,
   }) {
     final parts = <LocalizableString>[];
 
-    // 大盤位階 context：讓個股多空 read 有 regime 脈絡（順勢 vs 逆勢）。
-    // insufficient / null（大盤資料未載入）時不顯示，graceful degrade。
+    // 位階算不出來（insufficient／null）時不寫
     final marketKey = switch (marketStage) {
-      MarketStage.bullish => 'summary.marketBullish',
-      MarketStage.bearish => 'summary.marketBearish',
-      MarketStage.neutral => 'summary.marketNeutral',
+      MarketStage.bullish => 'summary.overallMarketBullish',
+      MarketStage.bearish => 'summary.overallMarketBearish',
+      MarketStage.neutral => 'summary.overallMarketNeutral',
       _ => null,
     };
     if (marketKey != null) {
       parts.add(LocalizableString(marketKey));
     }
 
-    final close = latestPrice?.close?.toStringAsFixed(1) ?? '-';
-    // **帶正負號**（2026-07-26 修）：曾用 `.abs()` 剝掉符號，再由句子的
-    // 「漲幅／跌幅」用詞表達方向——但那個用詞取自 `analysis.trendState`
-    // （趨勢），不是當日漲跌的方向。兩者本來就可能不一致：處於上升趨勢的
-    // 股票今天當然可以大跌。
-    //
-    // 實機（1810 和成，2026-07-24）：頁首 ↓ −2.15（−6.99%），摘要卻寫
-    // 「上升趨勢…漲幅 7.0%」——同一天一個說跌、一個說漲。
-    //
-    // 現在句子只陳述趨勢，當日漲跌一律帶號、用詞中性（見 summary.overall*
-    // 的 i18n）。
-    final change = priceChange == null
-        ? '0.0'
-        : AppNumberFormat.signedFixed(priceChange, decimals: 1);
+    // 沒有分析就沒有趨勢、關卡與分數，不補成「盤整」「0 分」
+    if (analysis != null) {
+      final close = latestPrice?.close;
+      parts.add(_trendLine(analysis.trendState, close, priceChange));
 
-    // 有匯流時用合成敘述開頭
-    final hasConfluence =
-        bullishConfluence.matchedCount > 0 ||
-        bearishConfluence.matchedCount > 0;
-
-    if (hasConfluence) {
-      final primaryConfluence = bullishConfluence.matchedCount > 0
-          ? bullishConfluence
-          : bearishConfluence;
-      parts.add(
-        LocalizableString(
-          'summary.confluenceOverall',
-          {'close': close, 'change': change},
-          {
-            'confluence': LocalizableString(
-              primaryConfluence.summaryKeys.first,
-            ),
-          },
-        ),
-      );
-    } else {
-      final trendKey = switch (analysis?.trendState) {
-        TrendState.upCode => 'summary.overallUp',
-        TrendState.downCode => 'summary.overallDown',
-        _ => 'summary.overallRange',
+      final reversalKey = switch (analysis.reversalState) {
+        ReversalState.w2sCode => 'summary.overallReversalW2S',
+        ReversalState.s2wCode => 'summary.overallReversalS2W',
+        _ => null,
       };
+      if (reversalKey != null) {
+        parts.add(LocalizableString(reversalKey));
+      }
+
+      parts.addAll(
+        _levelLines(analysis.supportLevel, analysis.resistanceLevel, close),
+      );
+
       parts.add(
-        LocalizableString(trendKey, {'close': close, 'change': change}),
+        LocalizableString('summary.overallScore', {
+          'score': _analysisScoreFor(analysis, horizon).toInt().toString(),
+          'max': RuleScores.maxScore.toString(),
+        }),
       );
     }
 
-    // 反轉訊號（匯流未涵蓋時才顯示）
-    final confluenceConsumed = {
-      ...bullishConfluence.consumedTypes,
-      ...bearishConfluence.consumedTypes,
-    };
-    if (analysis?.reversalState == ReversalState.w2sCode &&
-        !confluenceConsumed.contains(SignalName.reversalW2S)) {
-      parts.add(const LocalizableString('summary.reversalW2S'));
-    } else if (analysis?.reversalState == ReversalState.s2wCode &&
-        !confluenceConsumed.contains(SignalName.reversalS2W)) {
-      parts.add(const LocalizableString('summary.reversalS2W'));
-    }
-
-    // 支撐/壓力（含距離百分比 + 風險報酬比）
-    final support = analysis?.supportLevel;
-    final resistance = analysis?.resistanceLevel;
-    if (support != null && resistance != null) {
-      final closeVal = latestPrice?.close;
-      if (closeVal != null && closeVal > 0) {
-        // **帶號**：負值代表關卡已被跨越。曾用 `.abs()` 剝掉方向，於是
-        // 「已跌破的支撐」被講成「離支撐還有 X% 緩衝」——方向相反，且偏向
-        // 誘導續抱。這與 [_buildOverallAssessment] 的收盤漲跌（priceChange 被
-        // .abs() 吃掉方向）是同一個
-        // bug class，2026-07-26 只修了那一處、沒掃到這裡。
-        //
-        // 關卡被跨越不是資料髒，是設計中的一級狀態：analysis_coordinator_service
-        // 刻意把當日排除在支撐壓力計算之外（否則今日永遠無法突破，因為今日
-        // 會成為新的高點）。實測 754 列中 133 列壓力已突破、43 列支撐已跌破。
-        final supportDist = (closeVal - support) / closeVal * 100;
-        final resistanceDist = (resistance - closeVal) / closeVal * 100;
-
-        // 恰好等於關卡（dist == 0）不算跨越，維持正常文案顯示「距 0.0%」。
-        // 兩者同時被跨越需 support > close > resistance（支撐高於壓力），
-        // 實測 0 筆，故不另設文案；真發生時落在支撐已跌破那支。
-        final levelKey = supportDist < 0
-            ? 'summary.supportResistanceBelowSupport'
-            : resistanceDist < 0
-            ? 'summary.supportResistanceAboveResistance'
-            : 'summary.supportResistanceWithDist';
-
-        parts.add(
-          LocalizableString(levelKey, {
-            'support': support.toStringAsFixed(1),
-            'resistance': resistance.toStringAsFixed(1),
-            // 方向由文案用詞承載，此處一律給幅度
-            'supportDist': supportDist.abs().toStringAsFixed(1),
-            'resistanceDist': resistanceDist.abs().toStringAsFixed(1),
-          }),
-        );
-
-        // 風險報酬比（upside / downside）
-        final downside = closeVal - support;
-        final upside = resistance - closeVal;
-        if (downside > 0 && upside > 0) {
-          final rr = upside / downside;
-          // 顯示用**無條件捨去**而非四捨五入。捨去後恆 <= 原值，於是
-          //   原值 >= 2.0 → 顯示值仍 >= 2.0（不會漏掉「有利」）
-          //   原值 <  1.0 → 顯示值仍 <  1.0（不會漏掉「不利」）
-          //   中間段也留在中間段
-          // 三個條件封閉 → 畫面數字與下方判讀在數學上不可能互相矛盾。
-          //
-          // 四捨五入會製造：光寶科 2301 rr=1.9630 顯示「1:2.0」卻不給
-          // 「賠率相對有利」；rr=0.96 顯示「1:1.0」（上下檔相當）卻寫
-          // 「下檔風險已大於上檔空間」。實測 578 列中 12 列（2.1%）中招。
-          //
-          // 不採「判定改用四捨五入後的值」——那會讓顯示精度決定分析判斷。
-          // 捨去對報酬取保守估計，也是風險評估該有的方向；文案本就寫
-          // 「估算…約」。誤差上限 0.099。
-          // 先四捨五入到小數第 6 位消除浮點噪音，再用整數除法取十分位。
-          // 直接 `(rr * 10).floor()` 會被 FP 誤差咬：真值恰好 0.6 時
-          // upside/downside 可能算出 0.5999999999999999 → 砍成 0.5，
-          // 整整掉一格（實測 79,200 組構造值中 2,419 組中招，比它要修的
-          // 12/578 還多）。1e-6 遠大於雙精度在此量級的誤差、又遠小於
-          // 十分位，故兩側都安全。
-          final tenths = (rr * 1e6).round() ~/ 100000;
-          final ratioText = (tenths / 10).toStringAsFixed(1);
-          parts.add(
-            LocalizableString('summary.riskReward', {'ratio': ratioText}),
-          );
-          // RR 判讀：上檔空間 vs 下檔風險（賠率高/低提示）
-          if (rr >= AnalysisParams.riskRewardFavorableThreshold) {
-            parts.add(const LocalizableString('summary.riskRewardFavorable'));
-          } else if (rr < 1) {
-            parts.add(const LocalizableString('summary.riskRewardPoor'));
-          }
-        }
-      } else {
-        parts.add(
-          LocalizableString('summary.supportResistance', {
-            'support': support.toStringAsFixed(1),
-            'resistance': resistance.toStringAsFixed(1),
-          }),
-        );
-      }
-    }
-
-    // 分數評語（Stage 5c: 依 horizon 讀對應欄位）
-    final score = _analysisScoreFor(analysis, horizon).toInt();
-    final scoreKey = switch (score) {
-      >= AnalysisParams.scoreExceptionalThreshold => 'summary.scoreExceptional',
-      >= AnalysisParams.scoreStrongThreshold => 'summary.scoreStrong',
-      >= AnalysisParams.scoreWorthwatchingThreshold =>
-        'summary.scoreWorthwatching',
-      >= AnalysisParams.scoreWatchThreshold => 'summary.scoreWatch',
-      >= AnalysisParams.scoreNeutralThreshold => 'summary.scoreNeutral',
-      _ => 'summary.scoreCaution',
-    };
-    parts.add(LocalizableString(scoreKey, {'score': score.toString()}));
-
-    // 衝突提示
     if (hasConflict) {
-      parts.add(const LocalizableString('summary.mixedSignals'));
+      parts.add(const LocalizableString('summary.overallMixedSignals'));
     }
 
     return parts;
+  }
+
+  /// 趨勢那一行：趨勢、收盤、當日漲跌。
+  ///
+  /// 當日漲跌帶正負號：趨勢與當日漲跌是兩件事（上升趨勢的股票當天可以大跌），
+  /// 漲跌的方向不能靠趨勢的用詞表達。沒有收盤價或沒有漲跌時不寫那一段，
+  /// 不補成 0。收盤寫兩位小數，跟頁頭的價格相同（升降單位最小到 0.01）
+  static LocalizableString _trendLine(
+    String trendState,
+    double? close,
+    double? priceChange,
+  ) {
+    final trend = {
+      'trend': LocalizableString(switch (trendState) {
+        TrendState.upCode => 'summary.overallTrendUp',
+        TrendState.downCode => 'summary.overallTrendDown',
+        _ => 'summary.overallTrendRange',
+      }),
+    };
+    if (close == null) {
+      return LocalizableString('summary.overallTrendOnly', const {}, trend);
+    }
+    final closeText = close.toStringAsFixed(2);
+    if (priceChange == null) {
+      return LocalizableString('summary.overallTrendNoChange', {
+        'close': closeText,
+      }, trend);
+    }
+    return LocalizableString('summary.overallTrend', {
+      'close': closeText,
+      'change': AppNumberFormat.signedFixed(priceChange, decimals: 1),
+    }, trend);
+  }
+
+  /// 支撐、壓力各一行（有哪個寫哪個），收盤介於兩者之間時再加上下檔比。
+  ///
+  /// 關卡可能已被跨越：每日評分算支撐壓力時不含當日（否則當日永遠無法
+  /// 突破），當日越過前一日算出的關卡是正常狀態，那一行改寫「已跌破／
+  /// 已站上」。沒有收盤價（或不是正數）時只寫價位
+  static List<LocalizableString> _levelLines(
+    double? support,
+    double? resistance,
+    double? close,
+  ) {
+    final lines = <LocalizableString>[];
+    final base = close != null && close > 0 ? close : null;
+
+    if (support != null) {
+      lines.add(
+        _levelLine(
+          support,
+          base,
+          isSupport: true,
+          normalKey: 'summary.overallSupport',
+          crossedKey: 'summary.overallSupportBroken',
+          noDistKey: 'summary.overallSupportNoDist',
+        ),
+      );
+    }
+    if (resistance != null) {
+      lines.add(
+        _levelLine(
+          resistance,
+          base,
+          isSupport: false,
+          normalKey: 'summary.overallResistance',
+          crossedKey: 'summary.overallResistanceCleared',
+          noDistKey: 'summary.overallResistanceNoDist',
+        ),
+      );
+    }
+
+    if (base != null && support != null && resistance != null) {
+      final downside = base - support;
+      final upside = resistance - base;
+      if (downside > 0 && upside > 0) {
+        // 倍數用無條件捨去：讀的人會拿它跟 1 比，四捨五入會把 0.96 顯示成
+        // 1.0（看起來上下檔相當，實際上下檔較大）；捨去後不大於原值，對上檔
+        // 空間也是保守的估計。
+        //
+        // 先四捨五入到小數第 6 位消掉浮點誤差，再用整數除法取十分位：直接
+        // `(rr * 10).floor()` 在原值恰好是 0.6 時可能算出 0.5999999999999999
+        // 而掉一格。1e-6 遠大於雙精度在這個量級的誤差、又遠小於十分位
+        final tenths = (upside / downside * 1e6).round() ~/ 100000;
+        lines.add(
+          // 捨去後是 0 時不寫「0.0 倍」：上檔空間不是零
+          tenths == 0
+              ? const LocalizableString('summary.overallRiskRewardBelowTenth')
+              : LocalizableString('summary.overallRiskReward', {
+                  'ratio': (tenths / 10).toStringAsFixed(1),
+                }),
+        );
+      }
+    }
+    return lines;
+  }
+
+  /// 支撐或壓力那一行。[close] 為 null＝沒有收盤價可比，只寫價位。
+  ///
+  /// 百分比的分母跟著句子走：「距 X%」是收盤還要走多遠才到關卡，除以
+  /// 收盤價；「已跌破／已站上 X%」是越過關卡多少，除以關卡價（除以收盤價
+  /// 的話，收盤遠低於支撐時會超過 100%）
+  static LocalizableString _levelLine(
+    double level,
+    double? close, {
+    required bool isSupport,
+    required String normalKey,
+    required String crossedKey,
+    required String noDistKey,
+  }) {
+    final levelText = level.toStringAsFixed(1);
+    if (close == null) {
+      return LocalizableString(noDistKey, {'level': levelText});
+    }
+    // 收盤到關卡還差多少：負值＝已跨越，恰好等於關卡（0）不算
+    final gap = isSupport ? close - level : level - close;
+    final crossed = gap < 0;
+    return LocalizableString(crossed ? crossedKey : normalKey, {
+      'level': levelText,
+      // 方向由用詞表達，這裡給幅度
+      'dist': (gap.abs() / (crossed ? level : close) * 100).toStringAsFixed(1),
+    });
   }
 
   // ==================================================

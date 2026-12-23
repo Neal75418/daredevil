@@ -4,25 +4,6 @@
 /// 情緒判斷比例和信心度計分規則。
 abstract final class AnalysisParams {
   // ==================================================
-  // 分數評級門檻
-  // ==================================================
-
-  /// 卓越信號分數門檻
-  static const int scoreExceptionalThreshold = 70;
-
-  /// 強烈信號分數門檻
-  static const int scoreStrongThreshold = 60;
-
-  /// 值得觀察分數門檻
-  static const int scoreWorthwatchingThreshold = 45;
-
-  /// 值得關注分數門檻
-  static const int scoreWatchThreshold = 35;
-
-  /// 中性分數門檻（低於此值為「謹慎」）
-  static const int scoreNeutralThreshold = 15;
-
-  // ==================================================
   // 摘要標籤門檻（label-only，不影響評分）
   // ==================================================
 
@@ -81,13 +62,6 @@ abstract final class AnalysisParams {
 
   /// 基本面修正分值
   static const double fundamentalBiasPoints = 5.0;
-
-  // ==================================================
-  // 風險報酬比判讀
-  // ==================================================
-
-  /// 風險報酬比「偏佳」門檻（上檔空間 ≥ 下檔風險的此倍數視為相對有利）
-  static const double riskRewardFavorableThreshold = 2.0;
 
   // ==================================================
   // 情緒判斷門檻

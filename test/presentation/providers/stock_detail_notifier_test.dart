@@ -670,7 +670,7 @@ void main() {
           .read(stockDetailProvider(_testSymbol))
           .aiSummary;
       expect(summary, isNot(same(loaded)), reason: '營收、估值到了要重產摘要');
-      expect(summary!.overallLines, contains('summary.marketNeutral'));
+      expect(summary!.overallLines, contains('summary.overallMarketNeutral'));
     });
 
     // 頁面對齊法人退回前一天（state.price.latestPrice），摘要用的是分析日那筆
@@ -709,7 +709,7 @@ void main() {
       expect(state.price.latestPrice!.date, y, reason: '頁面仍對齊法人那天');
       expect(
         summary.overallLines,
-        contains('summary.supportResistanceWithDist'),
+        contains('summary.overallSupport'),
         reason: '今天收盤 104.5 在支撐 100 與壓力 120 之間',
       );
       expect(summary.keySignals, contains('summary.limitUp'));
@@ -753,7 +753,7 @@ void main() {
             .read(stockDetailProvider(_testSymbol))
             .aiSummary!
             .overallLines,
-        contains('summary.supportResistanceWithDist'),
+        contains('summary.overallSupport'),
       );
 
       // 每日更新後重載：分析日是今天，這檔今天沒有分析
@@ -772,7 +772,7 @@ void main() {
             .read(stockDetailProvider(_testSymbol))
             .aiSummary!
             .overallLines,
-        ['summary.noSignals'],
+        ['summary.overallNoSignals'],
       );
 
       stubFundamentalsReads();
@@ -780,7 +780,7 @@ void main() {
 
       final state = container.read(stockDetailProvider(_testSymbol));
       expect(state.fundamentals.revenueHistory, isNotEmpty);
-      expect(state.aiSummary!.overallLines, ['summary.noSignals']);
+      expect(state.aiSummary!.overallLines, ['summary.overallNoSignals']);
     });
 
     test('基本面比個股資料先載完：不產生摘要，個股資料載入時帶著估值一起算', () async {
@@ -1440,7 +1440,7 @@ void main() {
       final summary = container
           .read(stockDetailProvider(_testSymbol))
           .aiSummary;
-      expect(summary!.overallLines, contains('summary.marketBullish'));
+      expect(summary!.overallLines, contains('summary.overallMarketBullish'));
     });
 
     // 上市法人 15:30 那輪還沒出來：分析已是今天，股價對齊法人仍停在前一天
@@ -1454,7 +1454,7 @@ void main() {
       final summary = container
           .read(stockDetailProvider(_testSymbol))
           .aiSummary;
-      expect(summary!.overallLines, contains('summary.marketNeutral'));
+      expect(summary!.overallLines, contains('summary.overallMarketNeutral'));
       // 讀取窗口以分析日為終點：DB 落後很久時 MA60 仍有足夠天數
       verify(
         () => mockDb.getIndexHistoryBatch(
@@ -1483,7 +1483,7 @@ void main() {
       expect(state.error, isNull);
       expect(
         state.aiSummary!.overallLines,
-        isNot(contains(startsWith('summary.market'))),
+        isNot(contains(startsWith('summary.overallMarket'))),
       );
     });
   });
@@ -1792,12 +1792,12 @@ void main() {
       final summary = state.aiSummary!;
       expect(
         summary.overallLines,
-        contains('summary.supportResistanceWithDist'),
+        contains('summary.overallSupport'),
         reason: '今天收盤 104.5 在支撐 100 與壓力 120 之間',
       );
       expect(
         summary.overallLines,
-        isNot(contains('summary.supportResistanceBelowSupport')),
+        isNot(contains('summary.overallSupportBroken')),
         reason: '前一天的 95 才低於支撐',
       );
       expect(summary.keySignals, contains('summary.limitUp'));
@@ -1955,7 +1955,7 @@ void main() {
       final summary = state.aiSummary!;
       expect(
         summary.overallLines,
-        contains('summary.supportResistanceWithDist'),
+        contains('summary.overallSupport'),
         reason: '分析日收盤 104.5；隔天的 95 不能進摘要',
       );
       expect(
@@ -1996,10 +1996,7 @@ void main() {
       final state = await load();
 
       expect(state.price.latestPrice, same(stale));
-      expect(
-        state.aiSummary!.overallLines,
-        contains('summary.supportResistanceWithDist'),
-      );
+      expect(state.aiSummary!.overallLines, contains('summary.overallSupport'));
     });
 
     // 保底：每日評分不替沒有收盤價的日子寫分析，正式資料不會有這個組合
@@ -2026,10 +2023,7 @@ void main() {
 
       final state = await load();
 
-      expect(
-        state.aiSummary!.overallLines,
-        contains('summary.supportResistanceWithDist'),
-      );
+      expect(state.aiSummary!.overallLines, contains('summary.overallSupport'));
       expect(
         state.aiSummary!.supportingData,
         contains('summary.institutionalFlow'),

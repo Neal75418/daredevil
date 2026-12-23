@@ -34,7 +34,7 @@ void main() {
       expect(result.riskFactors, isEmpty);
       expect(result.hasConflict, isFalse);
       expect(result.confluenceCount, 0);
-      expect(result.overallParts.first.key, 'summary.noSignals');
+      expect(result.overallParts.first.key, 'summary.overallNoSignals');
     });
 
     test('🚨 不得同時給出「價值投資」與「價值陷阱」(稽核 M9)', () {
@@ -108,7 +108,7 @@ void main() {
       );
 
       // 大盤位階行置頂、對應 key
-      expect(result.overallParts.first.key, 'summary.marketBullish');
+      expect(result.overallParts.first.key, 'summary.overallMarketBullish');
     });
 
     test('omits market line when marketStage null or insufficient', () {
@@ -125,9 +125,10 @@ void main() {
       );
 
       for (final r in [gen(null), gen(MarketStage.insufficient)]) {
-        expect(_overallContainsKey(r, 'summary.marketBullish'), isFalse);
-        expect(_overallContainsKey(r, 'summary.marketNeutral'), isFalse);
-        expect(_overallContainsKey(r, 'summary.marketBearish'), isFalse);
+        expect(
+          r.overallParts.map((p) => p.key),
+          isNot(contains(startsWith('summary.overallMarket'))),
+        );
       }
     });
 
@@ -705,88 +706,13 @@ void main() {
         horizon: Horizon.short,
       );
 
-      // 無匯流 → 使用 overallUp trend key
-      expect(_overallContainsKey(result, 'summary.overallUp'), isTrue);
-      // 有支撐壓力 + close → 使用帶距離版本
-      expect(
-        _overallContainsKey(result, 'summary.supportResistanceWithDist'),
-        isTrue,
-      );
-      // 有風險報酬比
-      expect(_overallContainsKey(result, 'summary.riskReward'), isTrue);
-    });
-
-    test('append favorable RR note when upside ≥ 2× downside', () {
-      final result = service.generate(
-        analysis: createTestAnalysis(
-          trendState: 'UP',
-          score: 50,
-          supportLevel: 115.0,
-          resistanceLevel: 125.0,
-        ),
-        reasons: [createTestReason(reasonType: 'TECH_BREAKOUT', ruleScore: 20)],
-        latestPrice: createTestPrice(close: 116.0, date: DateTime.now()),
-        priceChange: 1.0,
-        institutionalHistory: [],
-        revenueHistory: [],
-        latestPER: null,
-        horizon: Horizon.short,
-      );
-      // RR = (125-116)/(116-115) = 9 ≥ 2 → favorable
-      expect(
-        _overallContainsKey(result, 'summary.riskRewardFavorable'),
-        isTrue,
-      );
-      expect(_overallContainsKey(result, 'summary.riskRewardPoor'), isFalse);
-    });
-
-    test('append poor RR note when downside > upside', () {
-      final result = service.generate(
-        analysis: createTestAnalysis(
-          trendState: 'UP',
-          score: 50,
-          supportLevel: 115.0,
-          resistanceLevel: 125.0,
-        ),
-        reasons: [createTestReason(reasonType: 'TECH_BREAKOUT', ruleScore: 20)],
-        latestPrice: createTestPrice(close: 124.0, date: DateTime.now()),
-        priceChange: 1.0,
-        institutionalHistory: [],
-        revenueHistory: [],
-        latestPER: null,
-        horizon: Horizon.short,
-      );
-      // RR = (125-124)/(124-115) ≈ 0.11 < 1 → poor
-      expect(_overallContainsKey(result, 'summary.riskRewardPoor'), isTrue);
-      expect(
-        _overallContainsKey(result, 'summary.riskRewardFavorable'),
-        isFalse,
-      );
-    });
-
-    test('use confluenceOverall key when confluence exists', () {
-      final now = DateTime.now();
-      final latestPrice = createTestPrice(close: 105.0, date: now);
-
-      final reasons = [
-        createTestReason(reasonType: 'REVERSAL_W2S', ruleScore: 35),
-        createTestReason(reasonType: 'KD_GOLDEN_CROSS', rank: 2, ruleScore: 10),
-      ];
-
-      final result = service.generate(
-        analysis: createTestAnalysis(score: 60),
-        reasons: reasons,
-        latestPrice: latestPrice,
-        priceChange: 5.0,
-        institutionalHistory: [],
-        revenueHistory: [],
-        latestPER: null,
-        horizon: Horizon.short,
-      );
-
-      // 有匯流 → 使用 confluenceOverall 格式而非 overallUp/Down/Range
-      expect(_overallContainsKey(result, 'summary.confluenceOverall'), isTrue);
-      expect(result.confluenceCount, greaterThan(0));
+      // 趨勢那一行
+      expect(_overallContainsKey(result, 'summary.overallTrend'), isTrue);
+      // 有支撐壓力 + close → 各一行、帶距離
+      expect(_overallContainsKey(result, 'summary.overallSupport'), isTrue);
+      expect(_overallContainsKey(result, 'summary.overallResistance'), isTrue);
+      // 有上下檔比
+      expect(_overallContainsKey(result, 'summary.overallRiskReward'), isTrue);
     });
 
     test('include supportResistance in overallParts', () {
@@ -809,12 +735,13 @@ void main() {
         horizon: Horizon.short,
       );
 
-      // close=100, support=95, resistance=110 → 使用帶距離版本
-      expect(
-        _overallContainsKey(result, 'summary.supportResistanceWithDist'),
-        isTrue,
+      // close=100, support=95, resistance=110 → 各一行、帶距離
+      expect(_overallContainsKey(result, 'summary.overallSupport'), isTrue);
+      expect(_overallContainsKey(result, 'summary.overallResistance'), isTrue);
+      final trendLine = result.overallParts.firstWhere(
+        (p) => p.key == 'summary.overallTrend',
       );
-      expect(_overallContainsKey(result, 'summary.overallRange'), isTrue);
+      expect(trendLine.nestedArgs['trend']!.key, 'summary.overallTrendRange');
     });
 
     test('handle null close in latestPrice gracefully', () {
@@ -1210,7 +1137,7 @@ void main() {
       );
 
       final overall = result.overallParts.firstWhere(
-        (p) => p.key == 'summary.overallUp',
+        (p) => p.key == 'summary.overallTrend',
       );
       expect(
         overall.namedArgs['change'],
@@ -1236,7 +1163,7 @@ void main() {
       );
 
       final overall = result.overallParts.firstWhere(
-        (p) => p.key == 'summary.overallUp',
+        (p) => p.key == 'summary.overallTrend',
       );
       expect(overall.namedArgs['change'], startsWith('+'));
     });

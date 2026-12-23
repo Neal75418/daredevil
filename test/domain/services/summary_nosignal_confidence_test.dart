@@ -42,7 +42,7 @@ void main() {
       horizon: Horizon.short,
     );
 
-    expect(result.overallParts.single.key, 'summary.noSignals');
+    expect(result.overallParts.single.key, 'summary.overallNoSignals');
     expect(
       result.confidence,
       AnalysisConfidence.low,

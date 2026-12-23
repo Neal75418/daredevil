@@ -232,9 +232,8 @@ void main() {
     //    偏空但佐證充足的股票會拿到紅色條。CLAUDE.md 的「紅綠專屬股價」
     //    在此被違反，且 semantic_colors_test 守的是色值與對比、不守用途。
     //
-    // 移除不損失資訊：條長唯一獨立於徽章的輸入是匯流，而有匯流時
-    // summary.confluenceOverall 已經取代整句開場白（analysis_summary_service
-    // :214-227），匯流本來就是內文的頭條。
+    // 移除不損失資訊：條長唯一獨立於徽章的輸入是匯流，而有匯流時匯流句
+    // 列在關鍵訊號／風險提示。
     testWidgets('🚨 不再渲染訊號強度條（與 confidence 徽章同軸且色彩誤導）', (tester) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
