@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/models/twse/intraday_quote.dart';
 import 'package:daredevil/data/remote/intraday_quote_client.dart';
@@ -16,8 +17,13 @@ class MockClient extends Mock implements IntradayQuoteClient {}
 /// - 同一筆提醒只叫一次(標記已觸發後不再重複叫)
 /// - 觸發後回報觸價快照供 UI/通知使用
 /// - 停用中的提醒不參與
+/// - 只比今天的報價
 void main() {
   setUpAll(() => registerFallbackValue(<String, String>{}));
+
+  final now = DateTime(2026, 10, 23, 10, 5);
+  final today = DateTime(2026, 10, 23);
+  final previousTradingDay = DateTime(2026, 10, 22);
 
   late MockDb db;
   late MockClient client;
@@ -49,16 +55,28 @@ void main() {
     updatedAt: DateTime(2026, 8, 8),
   );
 
-  IntradayQuote quote(String s, double price, {double prev = 183.5}) =>
+  IntradayQuote quoteOn(DateTime? date, String s, double price) =>
       IntradayQuote(
         symbol: s,
         name: '測試$s',
         price: price,
-        previousClose: prev,
+        previousClose: 183.5,
         priceSource: QuotePriceSource.trade,
         hasBid: true,
         hasAsk: true,
+        date: date,
       );
+
+  IntradayQuote quote(String s, double price) => quoteOn(today, s, price);
+
+  void stubQuotes(List<IntradayQuote> quotes) {
+    when(() => client.fetchQuotes(any())).thenAnswer(
+      (_) async => (
+        quotes: {for (final q in quotes) q.symbol: q},
+        errors: const <String>[],
+      ),
+    );
+  }
 
   setUp(() {
     db = MockDb();
@@ -80,7 +98,7 @@ void main() {
           (quotes: {'3231': quote('3231', 179.5)}, errors: const <String>[]),
     );
 
-    final fired = (await monitor.check()).fired;
+    final fired = (await monitor.check(now: now)).fired;
 
     expect(fired.length, 1);
     expect(fired.single.alert.id, 1);
@@ -95,7 +113,7 @@ void main() {
           (quotes: {'3231': quote('3231', 181.0)}, errors: const <String>[]),
     );
 
-    expect((await monitor.check()).fired, isEmpty);
+    expect((await monitor.check(now: now)).fired, isEmpty);
     verifyNever(() => db.claimAlertTrigger(any(), now: any(named: 'now')));
   });
 
@@ -114,6 +132,7 @@ void main() {
         {
           'c': '3231',
           'n': '測試3231',
+          'd': '20261023',
           'z': '-',
           'pz': '-',
           'y': '372.5',
@@ -128,7 +147,7 @@ void main() {
       () => client.fetchQuotes(any()),
     ).thenAnswer((_) async => (quotes: parsed, errors: const <String>[]));
 
-    final fired = (await monitor.check()).fired;
+    final fired = (await monitor.check(now: now)).fired;
 
     expect(fired.single.quote.price, 335.5);
   });
@@ -142,7 +161,7 @@ void main() {
           (quotes: {'3231': quote('3231', 203.0)}, errors: const <String>[]),
     );
 
-    expect((await monitor.check()).fired.length, 1);
+    expect((await monitor.check(now: now)).fired.length, 1);
   });
 
   test('🚨 已觸發過的不重複叫(語意是開始觀察,不是持續嗶)', () async {
@@ -162,7 +181,7 @@ void main() {
           (quotes: {'3231': quote('3231', 170.0)}, errors: const <String>[]),
     );
 
-    expect((await monitor.check()).fired, isEmpty);
+    expect((await monitor.check(now: now)).fired, isEmpty);
     verifyNever(() => db.claimAlertTrigger(any(), now: any(named: 'now')));
   });
 
@@ -176,7 +195,7 @@ void main() {
           (quotes: const <String, IntradayQuote>{}, errors: const <String>[]),
     );
 
-    final r = await monitor.check();
+    final r = await monitor.check(now: now);
 
     expect(r.symbolsWanted, 1, reason: '有一檔要查');
     expect(r.quotesFetched, 0, reason: '報價全滅必須誠實回報 0,不可回報 wanted');
@@ -189,7 +208,7 @@ void main() {
           (quotes: {'3231': quote('3231', 181.0)}, errors: const <String>[]),
     );
 
-    final r = await monitor.check();
+    final r = await monitor.check(now: now);
     expect(r.quotesFetched, 1);
     expect(r.symbolsWanted, 1);
   });
@@ -197,7 +216,7 @@ void main() {
   test('沒有待監控提醒 → 完全不打 API(省流量也省被限流)', () async {
     when(() => db.getActiveAlerts()).thenAnswer((_) async => []);
 
-    expect((await monitor.check()).fired, isEmpty);
+    expect((await monitor.check(now: now)).fired, isEmpty);
     verifyNever(() => client.fetchQuotes(any()));
   });
 
@@ -208,8 +227,76 @@ void main() {
           (quotes: const <String, IntradayQuote>{}, errors: const <String>[]),
     );
 
-    expect((await monitor.check()).fired, isEmpty);
+    expect((await monitor.check(now: now)).fired, isEmpty);
     verifyNever(() => db.claimAlertTrigger(any(), now: any(named: 'now')));
+  });
+
+  group('只比今天的報價', () {
+    // 停市日(日曆沒標的,例如颱風)與剛開盤的幾秒,證交所回的是前一個
+    // 交易日的報價。每筆提醒只響一次,拿舊價格比到了就白白用掉
+    test('🚨 前一個交易日的報價已到價 → 不觸發、不認領', () async {
+      when(() => db.getActiveAlerts()).thenAnswer(
+        (_) async => [alert(), alert(id: 2, type: 'ABOVE', target: 170)],
+      );
+      stubQuotes([quoteOn(previousTradingDay, '3231', 179.5)]);
+
+      final r = await monitor.check(now: now);
+
+      expect(r.fired, isEmpty);
+      verifyNever(() => db.claimAlertTrigger(any(), now: any(named: 'now')));
+      expect(r.quotesToday, 0);
+      expect(r.quotesFetched, 1, reason: '有拿到報價,不是抓取失敗');
+      expect(r.quoteErrors, isEmpty);
+    });
+
+    test('🚨 報價沒有日期 → 不觸發,而且算抓取失敗', () async {
+      // 證交所改了日期欄位的話每檔都會沒有日期。當成「今天尚無報價」的
+      // 話,提醒整天不響、日誌卻一切正常
+      when(() => db.getActiveAlerts()).thenAnswer((_) async => [alert()]);
+      when(() => client.fetchQuotes(any())).thenAnswer(
+        (_) async => (
+          quotes: {'3231': quoteOn(null, '3231', 179.5)},
+          errors: const ['某一批逾時'],
+        ),
+      );
+      // App 只拿 fired,這件事在 App 只剩日誌看得到
+      final warnings = <String>[];
+      AppLogger.setSentryDelegates(
+        breadcrumb: (message, _, level, _) {
+          if (level == 'warning') warnings.add(message);
+        },
+      );
+      addTearDown(AppLogger.setSentryDelegates);
+
+      final r = await monitor.check(now: now);
+
+      expect(warnings.single, contains('1 檔報價沒有日期'));
+
+      expect(r.fired, isEmpty);
+      verifyNever(() => db.claimAlertTrigger(any(), now: any(named: 'now')));
+      expect(r.quotesFetched, 0);
+      expect(r.quotesToday, 0);
+      expect(r.quoteErrors, ['某一批逾時', '1 檔報價沒有日期,無法判斷是不是今天的']);
+    });
+
+    test('一檔是今天的、一檔還是前一天的 → 只比今天的那檔', () async {
+      when(
+        () => db.getActiveAlerts(),
+      ).thenAnswer((_) async => [alert(symbol: '6538'), alert(id: 2)]);
+      when(
+        () => db.getAllActiveStocks(),
+      ).thenAnswer((_) async => [stock('3231', 'TWSE'), stock('6538', 'TPEx')]);
+      stubQuotes([
+        quoteOn(previousTradingDay, '6538', 179.5),
+        quote('3231', 179.5),
+      ]);
+
+      final r = await monitor.check(now: now);
+
+      expect(r.fired.map((f) => f.alert.id), [2]);
+      expect(r.quotesToday, 1);
+      expect(r.quotesFetched, 2);
+    });
   });
 
   test('市場別由 stock_master 決定,不從代號猜', () async {
@@ -224,7 +311,7 @@ void main() {
           (quotes: const <String, IntradayQuote>{}, errors: const <String>[]),
     );
 
-    await monitor.check();
+    await monitor.check(now: now);
 
     final captured =
         verify(() => client.fetchQuotes(captureAny())).captured.single
@@ -242,7 +329,7 @@ void main() {
       () => db.claimAlertTrigger(any(), now: any(named: 'now')),
     ).thenAnswer((_) async => false);
 
-    final r = await monitor.check();
+    final r = await monitor.check(now: now);
 
     expect(r.fired, isEmpty, reason: 'launchd CLI 已經叫過了,app 不要再叫一次');
   });
@@ -256,7 +343,7 @@ void main() {
       ),
     );
 
-    final r = await monitor.check();
+    final r = await monitor.check(now: now);
 
     expect(r.quotesFetched, 0);
     expect(r.quoteErrors, const ['DioException.connectionTimeout: MIS 沒回']);
@@ -275,7 +362,7 @@ void main() {
           (quotes: {'3231': quote('3231', 181.0)}, errors: const <String>[]),
     );
 
-    final result = await monitor.check();
+    final result = await monitor.check(now: now);
 
     expect(result.symbolsUnresolvable, 1, reason: '9999 不在主檔');
     expect(result.symbolsWanted, 1, reason: '3231 照常監控,不受牽連');
@@ -286,7 +373,7 @@ void main() {
       (_) async => [alert(id: 1, symbol: '9998'), alert(id: 2, symbol: '9999')],
     );
 
-    final result = await monitor.check();
+    final result = await monitor.check(now: now);
 
     expect(result.symbolsUnresolvable, 2);
     expect(result.symbolsWanted, 0);

@@ -1,9 +1,9 @@
 import 'package:daredevil/core/constants/rule_params_alert.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/models/twse/intraday_quote.dart';
 import 'package:daredevil/data/remote/intraday_quote_client.dart';
-import 'package:daredevil/core/utils/device_time.dart';
 
 /// 一輪檢查的結果。
 ///
@@ -11,11 +11,19 @@ import 'package:daredevil/core/utils/device_time.dart';
 /// 沒到價(正常),也可能是報價全數失敗(要修)——沒有這兩個數字就
 /// 分不出來,而兩者的處置完全不同。
 ///
-/// [quoteErrors] 是失敗批次的型別+訊息摘要——AOT CLI 裡 AppLogger 靜默,
-/// 錯誤必須走結果鏈才進得了日誌(2026-08-12 早盤盲區調查)。
+/// [quoteErrors] 是失敗批次的型別+訊息摘要,加上幾檔沒有日期——CLI 把它寫進
+/// 心跳與日誌,分得出是逾時、限流還是欄位變了。
 typedef MonitorResult = ({
   List<TriggeredAlert> fired,
+
+  /// 拿到而且有日期的檔數。沒有日期的算抓取失敗（記在 [quoteErrors]）：
+  /// 證交所改了欄位時每檔都會這樣，當成「今天尚無報價」的話提醒會無聲失效。
   int quotesFetched,
+
+  /// [quotesFetched] 裡日期是今天的檔數，只有這些拿去比價。少於
+  /// [quotesFetched] 不是故障：停市日（日曆沒標的，例如颱風）與剛開盤的
+  /// 幾秒，證交所回的是前一個交易日的報價。
+  int quotesToday,
   int symbolsWanted,
 
   /// pending 提醒中「主檔查不到市場別」的檔數（下市／isActive=false／主檔
@@ -65,7 +73,9 @@ class IntradayAlertMonitor {
   final IntradayQuoteClient _client;
 
   /// 檢查一輪。回傳本輪新觸發的提醒;沒有待監控項目時**完全不打 API**。
-  Future<MonitorResult> check({DateTime? now}) async {
+  ///
+  /// [now] 要是台北時間：用來判斷報價是不是今天的。
+  Future<MonitorResult> check({required DateTime now}) async {
     final pending = (await _db.getActiveAlerts())
         .where((a) => a.triggeredAt == null)
         // 用共享常數而非就地硬編碼:UI 的分組依同一份清單,兩邊各自
@@ -76,6 +86,7 @@ class IntradayAlertMonitor {
       return (
         fired: const <TriggeredAlert>[],
         quotesFetched: 0,
+        quotesToday: 0,
         symbolsWanted: 0,
         symbolsUnresolvable: 0,
         quoteErrors: const <String>[],
@@ -107,6 +118,7 @@ class IntradayAlertMonitor {
       return (
         fired: const <TriggeredAlert>[],
         quotesFetched: 0,
+        quotesToday: 0,
         symbolsWanted: 0,
         symbolsUnresolvable: unresolvable.length,
         quoteErrors: const <String>[],
@@ -114,12 +126,21 @@ class IntradayAlertMonitor {
     }
 
     final (:quotes, :errors) = await _client.fetchQuotes(wanted);
+    final undated = quotes.values.where((q) => q.date == null).length;
+    final undatedError = undated > 0 ? '$undated 檔報價沒有日期,無法判斷是不是今天的' : null;
+    if (undatedError != null) {
+      AppLogger.warning('IntradayAlertMonitor', undatedError);
+    }
+    final quotesToday = {
+      for (final MapEntry(key: symbol, value: q) in quotes.entries)
+        if (q.date case final date? when DateContext.isSameDay(date, now))
+          symbol: q,
+    };
     final fired = <TriggeredAlert>[];
-    final stamp = now ?? DeviceTime.now();
 
     for (final a in pending) {
-      final q = quotes[a.symbol];
-      // 報價缺該檔(停牌/API 漏)→ 略過。**缺報價不是觸發**
+      final q = quotesToday[a.symbol];
+      // 沒有該檔今天的報價(停牌/API 漏/停市)→ 略過。**缺報價不是觸發**
       if (q == null) continue;
       final hit = a.alertType == AlertParams.typeAbove
           ? q.price >= a.targetValue
@@ -128,9 +149,9 @@ class IntradayAlertMonitor {
 
       // 原子認領:app 內輪詢與 launchd CLI 是兩個 process,同時看到同一筆
       // pending 時只有搶到的那個才通知(2026-08-08 code review)
-      final claimed = await _db.claimAlertTrigger(a.id, now: stamp);
+      final claimed = await _db.claimAlertTrigger(a.id, now: now);
       if (!claimed) continue;
-      fired.add(TriggeredAlert(alert: a, quote: q, claimStamp: stamp));
+      fired.add(TriggeredAlert(alert: a, quote: q, claimStamp: now));
     }
 
     if (fired.isNotEmpty) {
@@ -142,10 +163,11 @@ class IntradayAlertMonitor {
     }
     return (
       fired: fired,
-      quotesFetched: quotes.length,
+      quotesFetched: quotes.length - undated,
+      quotesToday: quotesToday.length,
       symbolsWanted: wanted.length,
       symbolsUnresolvable: unresolvable.length,
-      quoteErrors: errors,
+      quoteErrors: [...errors, ?undatedError],
     );
   }
 }

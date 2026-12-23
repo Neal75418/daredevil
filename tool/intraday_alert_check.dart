@@ -26,6 +26,7 @@ import 'package:daredevil/data/remote/intraday_quote_client.dart';
 import 'package:daredevil/domain/services/alert/intraday_alert_monitor.dart';
 import 'package:daredevil/domain/services/alert/intraday_poll_schedule.dart';
 import 'package:daredevil/core/utils/device_time.dart';
+import 'package:meta/meta.dart';
 
 import 'tool_db.dart';
 
@@ -43,6 +44,41 @@ String _offsetLabel(Duration d) {
 
 /// 報價覆蓋率低於此值視為本輪不可信(部分失敗不得以 ok 收場)
 const double _minQuoteCoverage = 0.8;
+
+String _unresolvableSuffix(MonitorResult r) =>
+    r.symbolsUnresolvable > 0 ? ',⚠️ ${r.symbolsUnresolvable} 檔不在主檔無法監控' : '';
+
+/// 拿到了但不是今天的報價,沒有拿去比價。
+String _notTodaySuffix(MonitorResult r) {
+  final notToday = r.quotesFetched - r.quotesToday;
+  return notToday > 0 ? ',$notToday 檔的報價不是今天的' : '';
+}
+
+/// 沒有觸價那一輪的心跳內容。
+///
+/// 一檔今天的報價都沒有時不能寫成「無觸價」:那一輪什麼都沒比。這不算
+/// 故障,停市日(日曆沒標的,例如颱風)與剛開盤的幾秒都會這樣。
+@visibleForTesting
+String quietRoundState(MonitorResult r) {
+  final errorKinds = r.quoteErrors.toSet().length;
+  final noneToday = r.quotesFetched > 0 && r.quotesToday == 0;
+  return '${r.symbolsUnresolvable > 0 ? 'PARTIAL' : 'ok'}'
+      '(${noneToday ? '證交所今天尚無報價' : '無觸價'}'
+      ',報價 ${r.quotesFetched}/${r.symbolsWanted}${_notTodaySuffix(r)}'
+      '${errorKinds == 0 ? '' : ',抓取錯誤 $errorKinds 種'}'
+      '${_unresolvableSuffix(r)})';
+}
+
+/// 覆蓋率不足那一輪的心跳內容。
+@visibleForTesting
+String lowCoverageState(MonitorResult r) {
+  final errorKinds = r.quoteErrors.toSet();
+  return 'PARTIAL(報價僅 ${r.quotesFetched}/${r.symbolsWanted},'
+      '未達 ${(_minQuoteCoverage * 100).toStringAsFixed(0)}% 覆蓋,本輪不可信'
+      '${_notTodaySuffix(r)}'
+      '${r.fired.isEmpty ? '' : ',另有 ${r.fired.length} 筆觸價已處理'}'
+      '${errorKinds.isEmpty ? '' : ': ${errorKinds.take(2).join(' | ')}'})';
+}
 
 Future<void> main(List<String> args) async {
   AppLogger.forceOutput = true; // CLI:繞過 assert gate
@@ -148,10 +184,11 @@ Future<void> main(List<String> args) async {
     if (force) {
       print(
         '[intraday_alert] 取得報價 '
-        '${result.quotesFetched}/${result.symbolsWanted} 檔',
+        '${result.quotesFetched}/${result.symbolsWanted} 檔'
+        '${_notTodaySuffix(result)}',
       );
     }
-    // 批次錯誤明細一律進 stderr(同一份日誌檔):2026-08-11/12 共 21 輪
+    // 抓取錯誤明細一律進 stderr(同一份日誌檔):2026-08-11/12 共 21 輪
     // 早盤失敗只留下「報價全滅」四個字,分不出 timeout/DNS/連線重置/限流
     // ——對症才有藥,型別是第一線索
     final errorKinds = result.quoteErrors.toSet();
@@ -176,14 +213,9 @@ Future<void> main(List<String> args) async {
         ? 1.0
         : result.quotesFetched / result.symbolsWanted;
     if (covered < _minQuoteCoverage) {
-      beat(
-        'PARTIAL(報價僅 ${result.quotesFetched}/${result.symbolsWanted},'
-        '未達 ${(_minQuoteCoverage * 100).toStringAsFixed(0)}% 覆蓋,本輪不可信'
-        '${fired.isEmpty ? '' : ',另有 ${fired.length} 筆觸價已處理'}'
-        '${errorKinds.isEmpty ? '' : ': ${errorKinds.take(2).join(' | ')}'})',
-      );
+      beat(lowCoverageState(result));
       stderr.writeln(
-        '[intraday_alert] 報價覆蓋不足,${result.symbolsWanted - result.quotesFetched} '
+        '[intraday_alert] 報價覆蓋不足,${result.symbolsWanted - result.quotesToday} '
         '檔未被評估',
       );
       exit(1);
@@ -192,7 +224,6 @@ Future<void> main(List<String> args) async {
     // 主檔查不到的提醒:不影響其他檔的報價可信度(fired 照常通知),但
     // 本輪不能以 ok 收場——那些提醒既不觸發也不報錯,唯一的可見性就是這裡。
     final unres = result.symbolsUnresolvable;
-    final unresSuffix = unres > 0 ? ',⚠️ $unres 檔不在主檔無法監控' : '';
     if (unres > 0) {
       stderr.writeln(
         '[intraday_alert] $unres 檔提醒的 symbol 不在主檔(下市/停用/主檔異常),'
@@ -201,12 +232,7 @@ Future<void> main(List<String> args) async {
     }
 
     if (fired.isEmpty) {
-      beat(
-        '${unres > 0 ? 'PARTIAL' : 'ok'}'
-        '(無觸價,報價 ${result.quotesFetched}/${result.symbolsWanted}'
-        '${errorKinds.isEmpty ? '' : ',批次錯誤 ${errorKinds.length} 種'}'
-        '$unresSuffix)',
-      );
+      beat(quietRoundState(result));
       exit(unres > 0 ? 1 : 0);
     }
 
@@ -256,7 +282,7 @@ Future<void> main(List<String> args) async {
     beat(
       '${degraded ? 'PARTIAL: ' : ''}'
       '觸價 ${fired.length} 筆,osascript 接受 $notified 筆(未確認送達)'
-      '$unresSuffix',
+      '${_notTodaySuffix(result)}${_unresolvableSuffix(result)}',
     );
     await database.close();
     exit(notified == fired.length && unres == 0 ? 0 : 1);
