@@ -17,18 +17,22 @@
 #   一行 All tests passed! 一起看
 #
 # - 每次執行掛自己的一顆（/Volumes/ddtest-<pid>），同時跑幾個互不共用
-# - 掛著時磁碟用過的空間算記憶體，最多到整顆大小，所以跑完就卸載、不常駐
+# - 掛上那一刻就佔整顆大小的記憶體，跟用了多少無關，所以跑完就卸載、不常駐
 # - 不是 macOS、掛不上或空間不夠時，照原本的方式跑（暫存檔寫在原本的 TMPDIR）
+# - 掛載、格式化、卸載途中按 Ctrl-C，會等那一步做完才結束：中途打斷會留下裝置
 # - 磁碟寫滿時 flutter test 可能印出錯誤後不結束，而且空間會退回來、事後看
 #   不出曾經寫滿，所以在寫滿之前（剩餘空間低於保留量）就收掉。大小預設
-#   3072 MB，結束時會印這次的暫存檔尖峰
-# - 被強制終止（kill -9）來不及卸載時，下一次執行會把主人已經不在的磁碟卸掉；
-#   手動卸：hdiutil detach /Volumes/ddtest-<pid> -force
+#   2048 MB，結束時會印這次的暫存檔尖峰
+# - 被強制終止（kill -9）來不及卸載時，下一次執行會把主人已經不在的磁碟收掉，
+#   包含已經卸載、裝置還在的（一樣佔記憶體，/Volumes 看不到）。讀不到卷名的
+#   不會動：可能是別人的，或另一個執行剛掛上還沒格式化
+#   手動收：hdiutil info 找 ram:// 的裝置，diskutil info 看卷名裡的 pid 已經
+#   不在，再 hdiutil detach /dev/disk<n> -force
 set -euo pipefail
 
 tag='[flutter_test_ramdisk]'
 vol_prefix='ddtest-'
-size_mb="${FLUTTER_TEST_RAMDISK_MB:-3072}"
+size_mb="${FLUTTER_TEST_RAMDISK_MB:-2048}"
 reserve_mb=512
 min_size_mb=1024
 exit_disk_full=75
@@ -47,12 +51,32 @@ state_dir=''
 sampler=''
 child=''
 signal_code=''
+# 有值時收到訊號只記下、不處理：正在準備磁碟，或 flutter test 還沒啟動好
+hold=''
 # flutter test 的結束碼；空的代表還沒跑完這支腳本就停了
 result=''
 
+# 在自己的行程群組裡跑，收不到送給整組的訊號（Ctrl-C、關掉終端機）：掛載、
+# 格式化、卸載到一半被打斷都會留下裝置。只忽略訊號不夠，hdiutil attach 會自己
+# 接管 SIGTERM 與 SIGHUP。stderr 不能是終端機：set -m 之後 bash 會用它把終端機的
+# 前景拿走，這支腳本在背景跑時，原本的 shell 會讀不到輸入而結束
+apart() {
+  (
+    trap '' HUP INT QUIT PIPE TERM
+    set -m
+    "$@" </dev/null &
+    wait "$!"
+  ) 2>/dev/null
+}
+
+detach() {
+  apart hdiutil detach "$1" -force >/dev/null
+}
+
 release() {
   if [[ -n "$dev" ]]; then
-    hdiutil detach "$dev" -force >/dev/null 2>&1 ||
+    # 裝置正在忙時會失敗，等一下再試一次
+    detach "$dev" || { apart sleep 1 && detach "$dev"; } ||
       echo "$tag 卸載失敗，請手動執行：hdiutil detach $dev -force" >&2
     dev=''
   fi
@@ -66,8 +90,10 @@ fall_back() {
   local reason="$1"
   shift
   release
-  echo "$tag ${reason}，照原本的方式跑 flutter test" >&2
+  # 先還原再看：反過來的話，兩行之間收到的訊號會不見
   trap - EXIT HUP INT PIPE QUIT TERM
+  [[ -z "$signal_code" ]] || exit "$signal_code"
+  echo "$tag ${reason}，照原本的方式跑 flutter test" >&2
   exec flutter test "$@"
 }
 
@@ -113,6 +139,7 @@ finish() {
 
 on_signal() {
   signal_code=$((128 + $1))
+  [[ -z "$hold" ]] || return 0
   [[ -n "$child" ]] || exit "$signal_code"
   kill -TERM "$child" 2>/dev/null || true
 }
@@ -124,24 +151,41 @@ trap 'on_signal 3' QUIT
 trap 'exit 141' PIPE
 trap 'on_signal 15' TERM
 
-for stale in /Volumes/"$vol_prefix"*; do
-  [[ -d "$stale" ]] || continue
-  owner="${stale##*-}"
+ram_devices() {
+  hdiutil info 2>/dev/null | awk '
+    /^image-path/ { ram = ($3 ~ /^ram:/) }
+    ram && $1 ~ /^\/dev\/disk[0-9]+$/ { print $1; ram = 0 }'
+}
+
+# 收掉主人已經不在的磁碟。先掛回來、再用名稱卸載，不用裝置名稱：另一個執行
+# 可能剛收掉同一顆，編號已經換成它新掛的那顆
+for candidate in $(ram_devices); do
+  name="$(diskutil info "$candidate" 2>/dev/null |
+    awk -F': *' '/^ *Volume Name:/ {print $2}')" || name=''
+  [[ "$name" == "$vol_prefix"* ]] || continue
+  owner="${name#"$vol_prefix"}"
+  [[ "$owner" =~ ^[0-9]+$ ]] || continue
   if [[ "$owner" == "$$" ]] || ! kill -0 "$owner" 2>/dev/null; then
-    hdiutil detach "$stale" -force >/dev/null 2>&1 || true
+    diskutil mount "$candidate" >/dev/null 2>&1 || true
+    hdiutil detach "/Volumes/$name" -force >/dev/null 2>&1 || true
   fi
 done
 
-state_dir="$(mktemp -d)" || fall_back '建不了狀態目錄' "$@"
-dev="$(hdiutil attach -nomount "ram://$((size_mb * 2048))" 2>/dev/null |
-  awk '{print $1; exit}')" || dev=''
+hold=1
+# 要給完整的樣板：macOS 的 mktemp -d 不看 TMPDIR
+state_dir="$(mktemp -d "${TMPDIR:-/tmp}/ddtest-state.XXXXXX")" || fall_back '建不了狀態目錄' "$@"
+# 先寫檔、再用內建的 read 讀出裝置：接 awk 的話，awk 會被整組的訊號打斷，
+# 裝置已經掛上卻拿不到名稱
+apart hdiutil attach -nomount "ram://$((size_mb * 2048))" \
+  >"$state_dir/attach" || true
+read -r dev _ <"$state_dir/attach" || true
 [[ "$dev" == /dev/disk* ]] || {
   dev=''
   fall_back '掛不上記憶體磁碟' "$@"
 }
 
 mount_point="/Volumes/$vol_prefix$$"
-diskutil erasevolume HFS+ "$vol_prefix$$" "$dev" >/dev/null 2>&1 ||
+apart diskutil erasevolume HFS+ "$vol_prefix$$" "$dev" >/dev/null ||
   fall_back '記憶體磁碟格式化失敗' "$@"
 # 同名的掛載點已經被佔用時系統會改掛到別的名字：確認這個路徑真的是這顆
 [[ "$(df "$mount_point" 2>/dev/null | awk 'NR==2 {print $1}')" == "$dev" ]] ||
@@ -153,9 +197,22 @@ if ! [[ "$avail_mb" =~ ^[0-9]+$ ]] || ((avail_mb < size_mb * 9 / 10)); then
   fall_back "記憶體磁碟空間不夠（可用 ${avail_mb:-?} MB）" "$@"
 fi
 
+[[ -z "$signal_code" ]] || exit "$signal_code"
 echo "$tag TMPDIR=$mount_point/tmp（$size_mb MB）" >&2
-TMPDIR="$mount_point/tmp" flutter test "$@" &
+(
+  : >"$state_dir/started"
+  export TMPDIR="$mount_point/tmp"
+  exec flutter test "$@"
+) &
 child=$!
+# 子行程剛分出來時還帶著這支腳本的 trap，那時送的 TERM 會不見：等它開始執行
+# 才處理記下的訊號
+until
+  sleep 0.01
+  [[ -e "$state_dir/started" ]] || ! kill -0 "$child" 2>/dev/null
+do :; done
+hold=''
+[[ -z "$signal_code" ]] || kill -TERM "$child" 2>/dev/null || true
 
 # 每半秒看一次用量：記下最大值（暫存檔寫完就刪，結束時量不到），剩餘空間
 # 低於保留量就收掉 flutter test，十秒後還在就強制終止
