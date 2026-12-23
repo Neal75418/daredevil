@@ -16,7 +16,8 @@
 #   只有 flutter test 自己收到 SIGTERM 時，它會以 0 結束：判定通過要連最後
 #   一行 All tests passed! 一起看
 #
-# - 每次執行掛自己的一顆（/Volumes/ddtest-<pid>），同時跑幾個互不共用
+# - 每次執行掛自己的一顆（/Volumes/ddtest-<pid>），同時跑幾個互不共用。不會出現
+#   在桌面與 Finder，要看有哪些用 mount
 # - 掛上那一刻就佔整顆大小的記憶體，跟用了多少無關，所以跑完就卸載、不常駐
 # - 不是 macOS、掛不上或空間不夠時，照原本的方式跑（暫存檔寫在原本的 TMPDIR）
 # - 掛載、格式化、卸載途中按 Ctrl-C，會等那一步做完才結束：中途打斷會留下裝置
@@ -25,7 +26,7 @@
 #   2048 MB，結束時會印這次的暫存檔尖峰
 # - 被強制終止（kill -9）來不及卸載時，下一次執行會把主人已經不在的磁碟收掉，
 #   包含已經卸載、裝置還在的（一樣佔記憶體，/Volumes 看不到）。讀不到卷名的
-#   不會動：可能是別人的，或另一個執行剛掛上還沒格式化
+#   不會動：可能是別人的，或另一個執行還在準備的
 #   手動收：hdiutil info 找 ram:// 的裝置，diskutil info 看卷名裡的 pid 已經
 #   不在，再 hdiutil detach /dev/disk<n> -force
 set -euo pipefail
@@ -166,7 +167,7 @@ for candidate in $(ram_devices); do
   owner="${name#"$vol_prefix"}"
   [[ "$owner" =~ ^[0-9]+$ ]] || continue
   if [[ "$owner" == "$$" ]] || ! kill -0 "$owner" 2>/dev/null; then
-    diskutil mount "$candidate" >/dev/null 2>&1 || true
+    diskutil mount nobrowse "$candidate" >/dev/null 2>&1 || true
     hdiutil detach "/Volumes/$name" -force >/dev/null 2>&1 || true
   fi
 done
@@ -185,8 +186,13 @@ read -r dev _ <"$state_dir/attach" || true
 }
 
 mount_point="/Volumes/$vol_prefix$$"
-apart diskutil erasevolume HFS+ "$vol_prefix$$" "$dev" >/dev/null ||
-  fall_back '記憶體磁碟格式化失敗' "$@"
+# 不用 diskutil erasevolume：它格式化完會自己掛上，圖示會出現在桌面。兩步放在同
+# 一個 apart：這支腳本在中間被 kill -9 時還是會掛上。沒有掛載過的讀不到卷名，下
+# 一次執行不會收
+format_and_mount() {
+  newfs_hfs -v "$vol_prefix$$" "$dev" && diskutil mount nobrowse "$dev"
+}
+apart format_and_mount >/dev/null || fall_back '記憶體磁碟格式化或掛載失敗' "$@"
 # 同名的掛載點已經被佔用時系統會改掛到別的名字：確認這個路徑真的是這顆
 [[ "$(df "$mount_point" 2>/dev/null | awk 'NR==2 {print $1}')" == "$dev" ]] ||
   fall_back '記憶體磁碟沒有掛在預期的位置' "$@"

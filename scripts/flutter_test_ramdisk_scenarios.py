@@ -5,13 +5,13 @@
   預設驗同目錄的那支。驗改壞的腳本時加 --fake-only：拿掉「主人在不在」的檢查時，
   它會收掉真的在跑的測試的磁碟
 
-- 大部分情境用假的 hdiutil／diskutil／df（FAKE_DISK）：一直掛、卸真的磁碟會讓系統
+- 大部分情境用假的 hdiutil／newfs_hfs／diskutil／df（FAKE_DISK）：一直掛、卸真的磁碟會讓系統
   的磁碟服務與開著的 IDE 不停重掃，整台電腦變慢
 - 真的掛磁碟的只有 REAL_CASES，一次跑一個。假指令照真的行為寫，寫得不對、或系統
   改了，只有這幾個看得出來
 - 每個情境看結束碼，以及結束後有沒有留下東西：裝置、狀態目錄、flutter 行程。磁碟
   要看 hdiutil 的裝置，不能只看掛載：卸載到一半被打斷時已經不在 /Volumes，裝置還
-  在、照樣佔整顆大小的記憶體
+  在、照樣佔整顆大小的記憶體。過程中也不能讓磁碟出現在桌面（掛載沒帶 nobrowse）
 - 中斷（Ctrl-C、SIGTERM、SIGHUP）時做完手上的情境、收乾淨才結束
 """
 import os
@@ -30,13 +30,14 @@ ARGS = [a for a in sys.argv[1:] if a != '--fake-only']
 FAKE_ONLY = '--fake-only' in sys.argv
 SCRIPT = os.path.abspath(ARGS[0]) if ARGS else str(HERE / 'flutter_test_ramdisk.sh')
 ROOT = pathlib.Path(tempfile.mkdtemp(prefix='ramdisk-scenarios-'))
-INT, TERM, HUP, QUIT = signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT
+INT, TERM, HUP, QUIT, KILL = signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGKILL
 PARALLEL = 4  # 只有假的磁碟平行跑
 
 # 比 run 的逾時久：沒被收掉的話會卡住，不會自己結束而看起來正常
 LOOP = 'for i in $(seq 1 400); do sleep 0.2; done'
 FLUTTERS = {
     'ok': 'echo "args:$#"; for a in "$@"; do echo "[$a]"; done; sleep 1; echo "All tests passed!"; exit 0',
+    'options': 'mount | grep -F " ${TMPDIR%/tmp} "; echo "All tests passed!"',
     'red': 'echo "Some tests failed."; exit 1',
     'long': f"trap 'exit 0' TERM; echo running; {LOOP}",
     'fill': f'echo "loading x [E]"; fill; {LOOP}',
@@ -47,7 +48,8 @@ FILL_FAKE = 'for i in $(seq 1 20); do echo $((i * 100)) >"$D/used"; sleep 0.05; 
 
 # 假的磁碟：$D/disks 底下一顆一個檔，內容是大小（MB）、卷名、掛著嗎。環境變數
 # SLOW 裡的步驟做到一半會留下 $D/<步驟>.mid、停 0.6 秒，等訊號。假指令自己出錯或
-# 不認得參數時記在 $D/broken：要驗的腳本把這些指令的 stderr 都丟掉，印出來看不到
+# 不認得參數時記在 $D/broken：要驗的腳本把這些指令的 stderr 都丟掉，印出來看不到。
+# 掛載時沒有要求不顯示的話，留下 $D/shown
 FAKE_DISK = r'''
 import os, pathlib, signal, sys, time
 tool, args, d = pathlib.Path(sys.argv[0]).name, sys.argv[1:], pathlib.Path(os.environ['D'])
@@ -93,15 +95,22 @@ elif op == ('hdiutil', 'detach'):
 elif op == ('diskutil', 'info'):
     _, _, name, mounted = find(args[1])
     none = 'Not applicable (no file system)'
+    name = '' if name.startswith('?') else name
     print(f'   Volume Name:               {name or none}')
     print(f'   Mounted:                   {("Yes" if mounted else "No") if name else none}')
-elif op == ('diskutil', 'erasevolume'):
-    dev, mb, _, _ = find(args[3])
-    slow('erasevolume')
-    save(dev, mb, args[2], 'yes')
+elif op == ('newfs_hfs', '-v'):
+    # 卷名要掛載過一次系統才讀得到
+    dev, mb, _, _ = find(args[2])
+    slow('format')
+    save(dev, mb, '?' + args[1], '')
 elif op in (('diskutil', 'mount'), ('diskutil', 'unmount')):
-    dev, mb, name, _ = find(args[1])
-    save(dev, mb, name, 'yes' if args[0] == 'mount' else '')
+    dev, mb, name, _ = find(args[-1])
+    if not name:  # 沒格式化
+        sys.exit(1)
+    slow(args[0])
+    if args[0] == 'mount' and args[1:-1] != ['nobrowse']:
+        (d / 'shown').touch()
+    save(dev, mb, name.lstrip('?'), 'yes' if args[0] == 'mount' else '')
 elif tool == 'df':
     dev, mb, _, _ = find(args[-1])
     used = min(int(mb), int((d / 'used').read_text() or 0) if (d / 'used').exists() else 0)
@@ -109,15 +118,18 @@ elif tool == 'df':
 else:
     raise ValueError('不認得的參數')
 '''
-REAL = {'hdiutil': '/usr/bin/hdiutil', 'diskutil': '/usr/sbin/diskutil', 'df': '/bin/df', 'mkdir': '/bin/mkdir',
-        'rm': '/bin/rm', 'sleep': '/bin/sleep', 'uname': '/usr/bin/uname'}
+REAL = {'hdiutil': '/usr/bin/hdiutil', 'newfs_hfs': '/sbin/newfs_hfs', 'diskutil': '/usr/sbin/diskutil',
+        'df': '/bin/df', 'mkdir': '/bin/mkdir', 'rm': '/bin/rm', 'sleep': '/bin/sleep', 'uname': '/usr/bin/uname'}
+# 每個指令的步驟叫什麼：$1 是子指令
+STEPS = {'hdiutil': '$1', 'newfs_hfs': 'format', 'diskutil': '$1'}
 
 # 插在指令前面的動作；$D 是情境自己的目錄，$DISK 底下是真的或假的磁碟指令。
-# hdiutil／diskutil 每一步開始與成功時，都會留下 $D/<步驟>.start、$D/<步驟>.done
+# STEPS 的指令每一步開始與成功時，都會留下 $D/<步驟>.start、$D/<步驟>.done
 SHIMS = {
     'linux': ('uname', 'echo Linux; exit'),
     'nohdi': ('hdiutil', 'exit 1'),
-    'badfmt': ('diskutil', '[ "$1" = erasevolume ] && exit 1'),
+    'badfmt': ('newfs_hfs', 'exit 1'),
+    'badmount': ('diskutil', '[ "$1" = mount ] && exit 1'),
     'smalldf': ('df', '[ "$1" = -m ] && { echo h; echo "/dev/x 3072 3000 72 98%"; exit; }'),
     'nodf': ('df', '[ "$1" = -m ] && exit 1'),
     # 第二次 df -m（取樣的第一次）失敗
@@ -155,7 +167,7 @@ def set_up(d, flutter, shims, real):
     """情境目錄：bin 在 PATH 最前面，disk 是真的或假的磁碟指令"""
     (d / 'tmp').mkdir(parents=True)
     (d / 'disks').mkdir()
-    for tool in ('hdiutil', 'diskutil', 'df'):
+    for tool in (*STEPS, 'df'):
         if real:
             write(d / 'disk' / tool, f'exec {REAL[tool]} "$@"')
         else:
@@ -163,11 +175,11 @@ def set_up(d, flutter, shims, real):
     extra = dict(SHIMS[s] for s in shims)
     if not real:
         extra['mkdir'] = 'case "$*" in */Volumes/*) exit 0 ;; esac'
-    for tool in {'hdiutil', 'diskutil', 'df', *extra}:
+    for tool in {*STEPS, 'df', *extra}:
         head = extra.get(tool, '')
-        if tool in ('hdiutil', 'diskutil'):
-            write(d / 'bin' / tool, f'touch "$D/$1.start"\n{head}\n"$DISK/{tool}" "$@"; c=$?\n'
-                                    '[ $c = 0 ] && touch "$D/$1.done"; exit $c')
+        if tool in STEPS:
+            write(d / 'bin' / tool, f'touch "$D/{STEPS[tool]}.start"\n{head}\n"$DISK/{tool}" "$@"; c=$?\n'
+                                    f'[ $c = 0 ] && touch "$D/{STEPS[tool]}.done"; exit $c')
         else:
             write(d / 'bin' / tool, f'{head}\nexec {"$DISK/df" if tool == "df" else REAL[tool]} "$@"')
     write(d / 'bin' / 'fill', FILL_REAL if real else FILL_FAKE)
@@ -233,7 +245,8 @@ def place(d, size, label, mounted):
         raise RuntimeError('擺不了磁碟')
     dev = out[0]
     if label:
-        disk(d, 'diskutil', 'erasevolume', 'HFS+', label, dev)
+        disk(d, 'newfs_hfs', '-v', label, dev)
+        disk(d, 'diskutil', 'mount', 'nobrowse', dev)
         if not mounted:
             disk(d, 'diskutil', 'unmount', dev)
     if volume(d, dev) != (label, mounted):
@@ -315,6 +328,7 @@ def run(d, size, made, problems, timeout, wrap='{s} {a}', args='"a b.dart" "" "x
     slow：假磁碟做到一半要停的步驟。
     says／silent：要印出／不能印出的字。leaves：要留下的檔（<步驟>.done 是那一步有做完）。
     before：先放一顆磁碟 (卷名, 要不要掛著, 之後應該還在不在)；卷名 None 是沒格式化。
+    sig 是 KILL 時來不及收：等 leaves 那一步做完，再正常跑一次，那一次要把它收掉。
     made：建了哪些東西，給 clean 收"""
     pids = {'dead': dead_pid(), 'live': os.getpid()}
     env = dict(os.environ, PATH=f'{d}/bin:' + os.environ['PATH'], TMPDIR=str(d / 'tmp'), D=str(d),
@@ -351,6 +365,14 @@ def run(d, size, made, problems, timeout, wrap='{s} {a}', args='"a b.dart" "" "x
     spid = pid_in(d / 'script.pid')
     if code != '卡住':
         wait_until(lambda: not alive(spid), timeout)
+    if sig == KILL:
+        made['killed'] = spid
+        wait_until((d / leaves).exists, 3)
+        for state in (d / 'tmp').iterdir():  # 狀態目錄沒人會收，這裡只看磁碟
+            shutil.rmtree(state)
+        subprocess.run([str(d / 'launch'), 'test'], env=dict(env, SLOW=''), cwd=d, timeout=timeout,
+                       stdin=subprocess.DEVNULL, stdout=open(d / 'out', 'ab'), stderr=subprocess.STDOUT)
+        spid = pid_in(d / 'script.pid')
     out = (d / 'out').read_text(errors='replace')
     if code == '卡住' or (expect is not None and code != expect):
         problems.append(f'結束碼 {code}，預期 {expect}')
@@ -358,12 +380,14 @@ def run(d, size, made, problems, timeout, wrap='{s} {a}', args='"a b.dart" "" "x
         problems.append(f'沒有印出「{says}」')
     if (d / 'broken').exists():
         problems.append('假的磁碟指令出錯：' + (d / 'broken').read_text())
+    if (d / 'shown').exists():
+        problems.append('磁碟會出現在桌面')
     for word in ('卸載失敗', silent):
         if word and word in out:
             problems.append(f'印出「{word}」')
     if leaves and not (d / leaves).exists():
         problems.append(f'沒有做完（{leaves}）')
-    if devices_left(d, size, spid, made['existed']):
+    if any(devices_left(d, size, pid, made['existed']) for pid in (spid, made.get('killed', spid))):
         problems.append('留下裝置')
     if os.listdir(d / 'tmp'):
         problems.append('留下狀態目錄')
@@ -391,8 +415,9 @@ def clean(d, size, made):
     for pid in (spid, pid_in(d / 'flutter.pid')):
         if p and pid and alive(pid):
             os.kill(pid, signal.SIGKILL)
-    for dev in devices_left(d, size, spid, made['existed']) if p else []:
-        disk(d, 'hdiutil', 'detach', dev, '-force')
+    for pid in (spid, made.get('killed')) if p else ():
+        for dev in devices_left(d, size, pid, made['existed']):
+            disk(d, 'hdiutil', 'detach', dev, '-force')
     if 'placed' in made and placed_still_there(d, size, made):
         disk(d, 'hdiutil', 'detach', made['placed'][0], '-force')
 
@@ -406,7 +431,8 @@ CASES = [
     dict(name='紅燈', flutter='red', expect=1),
     dict(name='非 macOS', shims=['linux'], expect=0),
     dict(name='掛不上', shims=['nohdi'], expect=0, says='掛不上記憶體磁碟，照原本的方式跑'),
-    dict(name='格式化失敗', shims=['badfmt'], expect=0, says='記憶體磁碟格式化失敗，照原本的方式跑'),
+    dict(name='格式化失敗', shims=['badfmt'], expect=0, says='記憶體磁碟格式化或掛載失敗，照原本的方式跑'),
+    dict(name='格式化後掛不上', shims=['badmount'], expect=0, says='記憶體磁碟格式化或掛載失敗，照原本的方式跑'),
     dict(name='空間不夠', shims=['smalldf'], expect=0, says='空間不夠（可用 72 MB），照原本的方式跑'),
     dict(name='讀不到空間', shims=['nodf'], expect=0, says='空間不夠（可用 ? MB），照原本的方式跑'),
     dict(name='寫滿後卡住', flutter='fill', expect=75),
@@ -422,8 +448,12 @@ CASES = [
     dict(name='掛載途中 SIGTERM 給整組', slow='attach', sig=TERM, when=['attach.mid'], leaves='attach.done',
          **PREPARING),
     dict(name='掛載途中關掉終端機', slow='attach', sig=HUP, when=['attach.mid'], leaves='attach.done', **PREPARING),
-    dict(name='格式化途中 Ctrl-C', slow='erasevolume', sig=INT, when=['erasevolume.mid'], expect=130,
-         leaves='erasevolume.done', **PREPARING),
+    dict(name='格式化途中 Ctrl-C', slow='format', sig=INT, when=['format.mid'], expect=130, leaves='format.done',
+         **PREPARING),
+    dict(name='格式化後掛載途中 Ctrl-C', slow='mount', sig=INT, when=['mount.mid'], expect=130, leaves='mount.done',
+         **PREPARING),
+    dict(name='格式化途中 kill -9、再跑一次', slow='format', sig=KILL, to='script', when=['format.mid'], expect=137,
+         leaves='mount.done'),
     dict(name='剛啟動時 Ctrl-C', flutter='long', shims=['slowstart'], sig=INT, when=['starting'], expect=130),
     dict(name='卸載到一半再按 Ctrl-C', flutter='long', slow='detach', sig=INT, when=['flutter.pid', 'detach.mid'],
          expect=130),
@@ -452,6 +482,7 @@ CASES = [
 ]
 REAL_CASES = [
     dict(name='真的磁碟：正常', real=True, expect=0, silent='照原本的方式跑'),
+    dict(name='真的磁碟：不出現在桌面', real=True, flutter='options', expect=0, says='nobrowse'),
     dict(name='真的磁碟：掛載途中 SIGTERM 給整組', real=True, sig=TERM, when=['attach.start'], leaves='attach.done',
          **PREPARING),
     dict(name='真的磁碟：寫滿', real=True, flutter='fill', expect=75),

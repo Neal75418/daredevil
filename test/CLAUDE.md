@@ -7,7 +7,7 @@
 - 每次執行掛自己的一顆，可以同時跑幾個；每顆一掛上就佔 `FLUTTER_TEST_RAMDISK_MB`（預設 2048）的記憶體，跟用了多少無關，跑完才還。同時跑時用 `-j` 把並行數分掉；只跑幾個檔時可以設小（最小 1024）。
 - 改了 `scripts/flutter_test_ramdisk.sh` 之後跑 `scripts/flutter_test_ramdisk_scenarios.py`（約一分鐘；驗中斷、寫滿、清舊磁碟時有沒有留下東西）。大部分情境用假的磁碟指令，真的掛磁碟的只留幾個、一次一個：一直掛、卸會讓系統的磁碟服務與開著的 IDE 不停重掃。加情境時照這個分法；驗改壞的版本加 `--fake-only`。
 - 判定通過要看最後一行 `All tests passed!`，不能只看結束碼：`flutter test` 自己收到 SIGTERM 時會以 0 結束。
-- 呼叫端設逾時要先送 SIGTERM、等它卸載。`kill -9` 會留下掛著的磁碟與還在跑的測試（磁碟由下一次執行清掉，包含已經卸載、裝置還在的；剛掛上還沒格式化的沒有卷名、不會清，要自己從 `hdiutil info` 找出來 `hdiutil detach`）；Python 的 `subprocess.run(timeout=…)` 逾時送的就是 SIGKILL，改用 `Popen`＋`terminate()`。
+- 呼叫端設逾時要先送 SIGTERM、等它卸載。`kill -9` 會留下掛著的磁碟與還在跑的測試（磁碟由下一次執行清掉，包含已經卸載、裝置還在的；剛掛上還沒格式化的沒有卷名、不會清，要自己從 `hdiutil info` 找出來 `hdiutil detach`；磁碟不會出現在桌面與 Finder，要看用 `mount`）；Python 的 `subprocess.run(timeout=…)` 逾時送的就是 SIGKILL，改用 `Popen`＋`terminate()`。
 
 ## Widget 測試慣例
 
