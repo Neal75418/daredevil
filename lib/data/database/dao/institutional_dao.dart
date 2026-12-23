@@ -289,7 +289,7 @@ mixin InstitutionalDaoMixin on $AppDatabase {
     int limit = 50,
   }) async {
     // 基準日=「上市資料已到」的最新日,不是裸 MAX(date):TPEx 法人
-    // ~15:00 先發布、TWSE ~16:00 後——15:30 輪之後、21:30 輪之前的
+    // ~15:00 先發布、TWSE ~16:00 後——15:30 輪之後、上市到之前的
     // 時段裸 MAX 會指向只有上櫃的半套日,外資榜整排只剩上櫃股。
     // 上市較晚發布,它到了=兩市場都齊(2026-08-05 實測過渡態後修正)。
     final latest = await customSelect(
@@ -377,7 +377,7 @@ mixin InstitutionalDaoMixin on $AppDatabase {
         .substring(0, 10);
     final cutoffDay = DateTime.parse(cutoff);
     // 上界鎖基準日(2026-08-05 複審 High #4):TPEx 法人比 TWSE 早發布,
-    // 過渡態(15:30~21:30)DB 已有比基準日更新的上櫃列;無上界時最新
+    // 過渡態(上市法人到之前)DB 已有比基準日更新的上櫃列;無上界時最新
     // 一列是那筆,streak 與榜單的量口徑錯開一天(live 實測 8 檔錯 5 檔)。
     final histRows = symbols.isEmpty
         ? const <QueryRow>[]

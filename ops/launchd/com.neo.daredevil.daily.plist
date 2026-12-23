@@ -21,6 +21,8 @@
 	<key>StartCalendarInterval</key>
 	<array>
 		<dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+		<!-- 上市法人 15:30 還沒公布；這輪讓上市股的法人訊號不必等到 21:30 -->
+		<dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
 		<dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>30</integer></dict>
 	</array>
 </dict>

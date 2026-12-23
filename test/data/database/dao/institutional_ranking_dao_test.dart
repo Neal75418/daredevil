@@ -152,7 +152,7 @@ void main() {
     expect(r.foreignBuy.map((e) => e.symbol).toList(), ['3231', '6669']);
   });
 
-  test('🚨 上市未發布時基準日退回雙市場齊備日(15:30~21:30 過渡態不出半套榜)', () async {
+  test('🚨 上市未發布時基準日退回雙市場齊備日(上市法人到之前的過渡態不出半套榜)', () async {
     await seedStocks();
     await db.upsertStocks([
       StockMasterCompanion.insert(symbol: '6538', name: '倉和', market: 'TPEx'),

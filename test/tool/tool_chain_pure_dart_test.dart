@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// tool/daily_update.dart 的純 Dart 守門(2026-07-30)。
 ///
-/// launchd 每天 15:30／21:30 執行由 `bin/daily_update.dart` 編出的 AOT
+/// launchd 每天 15:30／18:00／21:30 執行由 `bin/daily_update.dart` 編出的 AOT
 /// 產物（同一個 import 閉包）——純 Dart 編譯沒有 dart:ui,閉包裡只要混進
 /// flutter/easy_localization 就會編譯失敗。**而且是靜默失敗**:GUI 手動更新照常,只有 launchd 的
 /// stderr log 在累積錯誤。2026-07-18 `9a280c6a` 把 AppNumberFormat 用進

@@ -8,7 +8,7 @@
 // 重抓邏輯與每日更新的「未定案重抓」共用 MarketDayRefetcher，不另寫一套。
 //
 // ⚠️ 對實際 DB 執行前，先用 --db 對副本彩排並比對官方資料，經同意才跑實際 DB；
-// 避開 15:30／21:30 的 launchd 排程時段。
+// 避開 15:30／18:00／21:30 的 launchd 排程時段。
 //
 // 使用方式：
 //   dart run tool/refetch_market_days.dart --dataset prices --market TPEx \

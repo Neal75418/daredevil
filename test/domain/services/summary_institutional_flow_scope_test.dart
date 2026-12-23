@@ -95,7 +95,7 @@ void main() {
     expect(flow.nestedArgs['trust']!.key, 'summary.netSell');
   });
 
-  // 上市法人 21:30 才公布：15:30 那輪之後，摘要的收盤價是今天、法人還是前一天。
+  // 上市法人比收盤價晚公布：15:30 那輪之後，摘要的收盤價是今天、法人還是前一天。
   // 「最新交易日」會被讀成跟收盤價同一天，所以不同天時行首改寫法人那天的日期
   group('法人那天與摘要的收盤價不同天', () {
     LocalizableString flowLine({
