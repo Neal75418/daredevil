@@ -116,11 +116,11 @@ void main() {
       },
       summariesMap: {
         '2330': const StockSummary(
-          overallAssessment: 'Bullish',
+          overallLines: ['Bullish'],
           sentiment: SummarySentiment.bullish,
         ),
         '2317': const StockSummary(
-          overallAssessment: 'Neutral',
+          overallLines: ['Neutral'],
           sentiment: SummarySentiment.neutral,
         ),
       },
@@ -158,7 +158,8 @@ void main() {
       expect(find.byIcon(Icons.account_balance), findsOneWidget);
       expect(find.byIcon(Icons.bar_chart), findsOneWidget);
       expect(find.byIcon(Icons.groups), findsOneWidget);
-      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+      expect(find.byIcon(Icons.rule), findsOneWidget);
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
     });
 
     testWidgets('displays verdict banner with trophy icon', (tester) async {

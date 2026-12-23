@@ -10,7 +10,7 @@ class SummaryLocalizer {
 
   StockSummary localize(SummaryData data) {
     return StockSummary(
-      overallAssessment: data.overallParts.map(_resolve).join(''),
+      overallLines: data.overallParts.map(_resolve).toList(),
       keySignals: data.keySignals.map(_resolve).toList(),
       riskFactors: data.riskFactors.map(_resolve).toList(),
       supportingData: data.supportingData.map(_resolve).toList(),

@@ -472,7 +472,7 @@ class ComparisonTable extends StatelessWidget {
   _ComparisonSection _buildAISection(Brightness brightness) {
     return _ComparisonSection(
       title: 'comparison.sectionAI'.tr(),
-      icon: Icons.auto_awesome,
+      icon: Icons.rule,
       rows: [
         _MetricRow(
           label: 'comparison.metricSentiment'.tr(),

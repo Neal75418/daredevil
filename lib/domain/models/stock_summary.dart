@@ -30,7 +30,7 @@ class SummaryData {
     this.confluenceCount = 0,
   });
 
-  /// 總體評估的片段（依序串接）
+  /// 總體評估的片段（一個片段一行，依序）
   final List<LocalizableString> overallParts;
 
   /// 關鍵訊號
@@ -58,7 +58,7 @@ class SummaryData {
 /// AI 智慧分析摘要的結構化輸出（已翻譯，供 UI 直接使用）
 class StockSummary {
   const StockSummary({
-    required this.overallAssessment,
+    required this.overallLines,
     this.keySignals = const [],
     this.riskFactors = const [],
     this.supportingData = const [],
@@ -68,8 +68,8 @@ class StockSummary {
     this.confluenceCount = 0,
   });
 
-  /// 總體評估（趨勢 + 反轉 + 分數判斷）
-  final String overallAssessment;
+  /// 總體評估，每個片段一行；[SummaryData.overallParts] 逐一翻譯、順序不變
+  final List<String> overallLines;
 
   /// 關鍵訊號（正面，依分數排序，前 3-5 條）
   final List<String> keySignals;

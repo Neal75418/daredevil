@@ -30,13 +30,13 @@ void main() {
       expect(result.hasConflict, isTrue);
       expect(result.confluenceCount, 3);
       // .tr() returns raw key without i18n context → verify key is present
-      expect(result.overallAssessment, contains('summary.noSignals'));
+      expect(result.overallLines, ['summary.noSignals']);
       expect(result.keySignals, hasLength(1));
       expect(result.riskFactors, hasLength(1));
       expect(result.supportingData, hasLength(1));
     });
 
-    test('join overallParts into a single string', () {
+    test('overallParts 一個片段一行、照原順序', () {
       const data = SummaryData(
         overallParts: [
           LocalizableString('partA'),
@@ -48,10 +48,7 @@ void main() {
 
       final result = localizer.localize(data);
 
-      // .tr() returns raw key without context → joined as "partApartBpartC"
-      expect(result.overallAssessment, contains('partA'));
-      expect(result.overallAssessment, contains('partB'));
-      expect(result.overallAssessment, contains('partC'));
+      expect(result.overallLines, ['partA', 'partB', 'partC']);
     });
 
     test('handle empty lists gracefully', () {
@@ -115,7 +112,7 @@ void main() {
       final result = localizer.localize(data);
 
       // Key is resolved (even without actual translation, .tr() is called)
-      expect(result.overallAssessment, isNotEmpty);
+      expect(result.overallLines, ['summary.overallUp']);
     });
 
     test('resolve nestedArgs recursively before parent', () {
@@ -154,7 +151,7 @@ void main() {
 
       final result = localizer.localize(data);
 
-      expect(result.overallAssessment, isNotEmpty);
+      expect(result.overallLines, ['summary.confluenceOverall']);
     });
 
     test('handle mixed namedArgs and nestedArgs', () {
@@ -173,12 +170,12 @@ void main() {
       final result = localizer.localize(data);
 
       // namedArgs {'close','change'} + nestedArgs {'confluence'} merged
-      expect(result.overallAssessment, isNotEmpty);
+      expect(result.overallLines, ['summary.confluenceOverall']);
     });
   });
 
-  group('Multiple overallParts concatenation', () {
-    test('concatenate trend + supportResistance parts', () {
+  group('Multiple overallParts', () {
+    test('trend + supportResistance parts 各一行', () {
       const data = SummaryData(
         overallParts: [
           LocalizableString('summary.overallUp', {
@@ -195,14 +192,13 @@ void main() {
 
       final result = localizer.localize(data);
 
-      // Both parts should be present in the joined string
-      expect(
-        result.overallAssessment.length,
-        greaterThan('summary.overallUp'.length),
-      );
+      expect(result.overallLines, [
+        'summary.overallUp',
+        'summary.supportResistance',
+      ]);
     });
 
-    test('concatenate confluenceOverall + scoreStrong + supportResistance', () {
+    test('confluenceOverall + scoreStrong + supportResistance 各一行', () {
       const data = SummaryData(
         overallParts: [
           LocalizableString(
@@ -227,8 +223,11 @@ void main() {
 
       final result = localizer.localize(data);
 
-      // Three parts joined → result should be non-empty
-      expect(result.overallAssessment, isNotEmpty);
+      expect(result.overallLines, [
+        'summary.confluenceOverall',
+        'summary.scoreStrong',
+        'summary.supportResistance',
+      ]);
       expect(result.confidence, AnalysisConfidence.high);
       expect(result.confluenceCount, 2);
     });

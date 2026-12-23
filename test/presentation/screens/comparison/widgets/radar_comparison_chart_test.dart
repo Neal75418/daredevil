@@ -36,7 +36,7 @@ void main() {
         computedAt: defaultDate,
       );
       summariesMap[s] = const StockSummary(
-        overallAssessment: 'Test',
+        overallLines: ['Test'],
         sentiment: SummarySentiment.bullish,
       );
     }

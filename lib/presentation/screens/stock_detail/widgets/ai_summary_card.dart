@@ -98,7 +98,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     };
     parts.add(sentimentLabel);
 
-    parts.add(summary.overallAssessment);
+    parts.addAll(summary.overallLines);
 
     if (summary.hasSignals) {
       parts.add('${summary.keySignals.length} ${'summary.keySignals'.tr()}');
@@ -216,7 +216,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
             Row(
               children: [
                 Icon(
-                  Icons.auto_awesome,
+                  Icons.rule,
                   size: _titleIconSize,
                   color: theme.colorScheme.primary,
                 ),
@@ -280,10 +280,13 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 總體評估
-          Text(
-            summary.overallAssessment,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+          // 總體評估：每個片段一行
+          ...summary.overallLines.map(
+            (line) => _buildBulletItem(
+              theme,
+              line,
+              theme.colorScheme.onSurfaceVariant,
+            ),
           ),
 
           // 關鍵訊號

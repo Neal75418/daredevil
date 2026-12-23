@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
@@ -79,7 +80,7 @@ void main() {
   }
 
   const bullishSummary = StockSummary(
-    overallAssessment: 'Strong bullish trend detected',
+    overallLines: ['Strong bullish trend detected', 'Score 72 of 100'],
     keySignals: ['Volume breakout', 'Golden cross'],
     riskFactors: ['High valuation'],
     supportingData: ['Foreign net buy 5 days'],
@@ -89,17 +90,45 @@ void main() {
   );
 
   const bearishSummary = StockSummary(
-    overallAssessment: 'Bearish reversal expected',
+    overallLines: ['Bearish reversal expected'],
     sentiment: SummarySentiment.bearish,
     confidence: AnalysisConfidence.low,
   );
 
   const neutralSummary = StockSummary(
-    overallAssessment: 'Sideways consolidation',
+    overallLines: ['Sideways consolidation'],
     sentiment: SummarySentiment.neutral,
     confidence: AnalysisConfidence.medium,
     hasConflict: true,
   );
+
+  String cardSemanticsLabel(WidgetTester tester) => tester
+      .widget<Semantics>(
+        find
+            .descendant(
+              of: find.byType(AiSummaryCard),
+              matching: find.byType(Semantics),
+            )
+            .first,
+      )
+      .properties
+      .label!;
+
+  bool isBulletDot(Widget w) =>
+      w is Container &&
+      w.decoration is BoxDecoration &&
+      (w.decoration! as BoxDecoration).shape == BoxShape.circle;
+
+  /// [line] 那一個條列項的圓點
+  Finder bulletDotOf(String line) => find.descendant(
+    of: find.ancestor(of: find.text(line), matching: find.byType(Row)).first,
+    matching: find.byWidgetPredicate(isBulletDot),
+  );
+
+  Color bulletDotColorOf(WidgetTester tester, String line) {
+    final dot = tester.widget<Container>(bulletDotOf(line));
+    return (dot.decoration! as BoxDecoration).color!;
+  }
 
   group('AiSummaryCard', () {
     testWidgets('shows shimmer skeleton when aiSummary is null', (
@@ -175,7 +204,8 @@ void main() {
       expect(find.text('Volume breakout'), findsNothing);
     });
 
-    testWidgets('shows auto_awesome icon', (tester) async {
+    // 摘要是規則模板算出來的，不是語言模型寫的：不用 ✦（auto_awesome）
+    testWidgets('🚨 標題圖示是 Icons.rule，不用 auto_awesome', (tester) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
         aiSummary: bullishSummary,
@@ -183,7 +213,8 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump();
 
-      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+      expect(find.byIcon(Icons.rule), findsOneWidget);
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
     });
 
     // 訊號強度條已移除（2026-07-26）。四個獨立理由：
@@ -283,6 +314,98 @@ void main() {
     });
   });
 
+  // 總評不接成一段：每個片段一行，跟下面三組同一種條列
+  group('總評逐行條列', () {
+    Future<void> pumpCard(WidgetTester tester, StockSummary summary) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(const StockDetailState().copyWith(aiSummary: summary)),
+      );
+      await tester.pump();
+    }
+
+    double topOf(WidgetTester tester, String text) =>
+        tester.getTopLeft(find.text(text)).dy;
+
+    testWidgets('🚨 每一行各自一個文字，照原順序、排在關鍵訊號之上', (tester) async {
+      await pumpCard(tester, bullishSummary);
+
+      expect(find.text('Strong bullish trend detected'), findsOneWidget);
+      expect(find.text('Score 72 of 100'), findsOneWidget);
+      expect(
+        topOf(tester, 'Strong bullish trend detected'),
+        lessThan(topOf(tester, 'Score 72 of 100')),
+      );
+      expect(
+        topOf(tester, 'Score 72 of 100'),
+        lessThan(topOf(tester, 'summary.keySignals')),
+      );
+    });
+
+    testWidgets('🚨 每一行前面都有圓點（總評 2 行＋訊號 2＋風險 1＋輔助 1）', (tester) async {
+      await pumpCard(tester, bullishSummary);
+
+      expect(find.byWidgetPredicate(isBulletDot), findsNWidgets(6));
+    });
+
+    testWidgets('只有一行（沒有訊號）也是條列', (tester) async {
+      await pumpCard(tester, bearishSummary);
+
+      expect(find.text('Bearish reversal expected'), findsOneWidget);
+      expect(find.byWidgetPredicate(isBulletDot), findsOneWidget);
+    });
+
+    // 紅／綠留給股價與多空，警示色留給風險；總評是中性的事實
+    testWidgets('🚨 總評的圓點用次要文字色，不用訊號的漲跌色', (tester) async {
+      await pumpCard(tester, bullishSummary);
+
+      final theme = Theme.of(tester.element(find.byType(AiSummaryCard)));
+      final neutralDot = theme.colorScheme.onSurfaceVariant.withValues(
+        alpha: 0.7,
+      );
+      expect(
+        bulletDotColorOf(tester, 'Strong bullish trend detected'),
+        neutralDot,
+      );
+      expect(bulletDotColorOf(tester, 'Score 72 of 100'), neutralDot);
+      // 對照：關鍵訊號仍是漲色
+      expect(
+        bulletDotColorOf(tester, 'Volume breakout'),
+        AppTheme.upColor.withValues(alpha: 0.7),
+      );
+    });
+
+    testWidgets('🚨 跟關鍵訊號同一種條列：字的樣式、文字左緣、圓點大小都相同', (tester) async {
+      await pumpCard(tester, bullishSummary);
+
+      const overall = 'Score 72 of 100';
+      const signal = 'Volume breakout';
+      expect(
+        tester.widget<Text>(find.text(overall)).style,
+        tester.widget<Text>(find.text(signal)).style,
+      );
+      expect(
+        tester.getTopLeft(find.text(overall)).dx,
+        tester.getTopLeft(find.text(signal)).dx,
+      );
+      expect(
+        tester.getSize(bulletDotOf(overall)),
+        tester.getSize(bulletDotOf(signal)),
+      );
+    });
+
+    testWidgets('🚨 報讀標籤逐行念總評（行與行之間有停頓）', (tester) async {
+      await pumpCard(tester, bullishSummary);
+
+      expect(
+        cardSemanticsLabel(tester),
+        'summary.title, summary.sentimentBullish, '
+        'Strong bullish trend detected, Score 72 of 100, '
+        '2 summary.keySignals, 1 summary.riskFactors',
+      );
+    });
+  });
+
   // 摘要是分析日（DB 最新價格日）的；頁頭可能是今天的即時報價，或為了對齊法人
   // 退回前一天。兩者不同天時卡片自己標日期
   group('資料日期', () {
@@ -309,18 +432,6 @@ void main() {
         tester.widget<DataAsOfLabel>(find.byType(DataAsOfLabel)).asOf;
 
     String monthDay(DateTime d) => '${d.month}/${d.day}';
-
-    String cardSemanticsLabel(WidgetTester tester) => tester
-        .widget<Semantics>(
-          find
-              .descendant(
-                of: find.byType(AiSummaryCard),
-                matching: find.byType(Semantics),
-              )
-              .first,
-        )
-        .properties
-        .label!;
 
     testWidgets('🚨 摘要日比頁頭舊（盤中，頁頭是今天的即時報價）→ 標摘要那天', (tester) async {
       await pumpCard(tester, summaryDate: dayBefore, basis: today);
