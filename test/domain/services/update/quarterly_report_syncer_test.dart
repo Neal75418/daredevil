@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -15,16 +16,20 @@ class MockTpexClient extends Mock implements TpexClient {}
 
 class FakeCompanion extends Fake implements QuarterlyReportCompanion {}
 
-QuarterlyReportEntry _entry(String symbol, {double? eps = 4.71}) =>
-    QuarterlyReportEntry(
-      symbol: symbol,
-      companyName: '測試$symbol',
-      year: 2026,
-      quarter: 2,
-      eps: eps,
-      netIncome: 790350,
-      revenue: 11481997,
-    );
+QuarterlyReportEntry _entry(
+  String symbol, {
+  double? eps = 4.71,
+  int year = 2026,
+  int quarter = 2,
+}) => QuarterlyReportEntry(
+  symbol: symbol,
+  companyName: '測試$symbol',
+  year: year,
+  quarter: quarter,
+  eps: eps,
+  netIncome: 790350,
+  revenue: 11481997,
+);
 
 StockMasterEntry _stock(String symbol, String market) => StockMasterEntry(
   symbol: symbol,
@@ -37,10 +42,9 @@ StockMasterEntry _stock(String symbol, String market) => StockMasterEntry(
 
 /// 季報雙源同步(2026-08-06 最新一季財報總覽)。
 ///
-/// 契約鏡射 InsiderTransferSyncer:
 /// - 上市(t187ap06_L_*)+上櫃(ap06_O_*)合併寫入
-/// - **per-source 隔離**:單側故障記 warning、另一側照常;兩側都掛才拋
-/// - RateLimitException 一律直接 rethrow(全域狀態)
+/// - **per-source 隔離**:單側故障時另一側照寫，寫完才拋
+/// - RateLimitException 不再打另一側(全域狀態)
 /// - 僅寫入 StockMaster 已知股票(FK constraint;興櫃/新掛牌落差丟棄)
 void main() {
   setUpAll(() {
@@ -99,9 +103,57 @@ void main() {
       () => tpex.getQuarterlyReports(),
     ).thenAnswer((_) async => [_entry('1570')]);
 
-    final count = await syncer.sync();
+    await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
+    final captured =
+        verify(() => db.insertQuarterlyReports(captureAny())).captured.single
+            as List<QuarterlyReportCompanion>;
+    expect(captured.map((c) => c.symbol.value), [
+      '1570',
+    ], reason: '上市掛掉,上櫃照常寫入');
+  });
 
-    expect(count, 1, reason: '上市掛掉,上櫃照常寫入');
+  test('上市抓到後上櫃被限流:上市照寫,限流往上拋', () async {
+    when(
+      () => twse.getQuarterlyReports(),
+    ).thenAnswer((_) async => [_entry('1232')]);
+    when(
+      () => tpex.getQuarterlyReports(),
+    ).thenAnswer((_) async => throw const RateLimitException());
+
+    await expectLater(syncer.sync(), throwsA(isA<RateLimitException>()));
+    final captured =
+        verify(() => db.insertQuarterlyReports(captureAny())).captured.single
+            as List<QuarterlyReportCompanion>;
+    expect(captured.map((c) => c.symbol.value), ['1232']);
+  });
+
+  test('一側失敗、另一側沒有可寫的:仍要拋錯', () async {
+    when(
+      () => twse.getQuarterlyReports(),
+    ).thenAnswer((_) async => throw const ApiException('twse down', 500));
+    when(
+      () => tpex.getQuarterlyReports(),
+    ).thenAnswer((_) async => [_entry('7777')]); // 不在主檔
+    await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
+  });
+
+  test('還沒結束的季不寫(來源的年度填錯)', () async {
+    final now = DeviceTime.now();
+    when(() => twse.getQuarterlyReports()).thenAnswer(
+      (_) async => [
+        _entry('1232'),
+        _entry('1232', year: now.year + 36, quarter: 3),
+        _entry('1232', year: now.year, quarter: (now.month + 2) ~/ 3),
+      ],
+    );
+    when(() => tpex.getQuarterlyReports()).thenAnswer((_) async => []);
+
+    expect(await syncer.sync(), 1);
+    final captured =
+        verify(() => db.insertQuarterlyReports(captureAny())).captured.single
+            as List<QuarterlyReportCompanion>;
+    expect(captured.single.year.value, 2026);
+    expect(captured.single.quarter.value, 2);
   });
 
   test('兩側都掛 → 拋出(讓 UpdateService 記 errors)', () async {

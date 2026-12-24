@@ -21,6 +21,10 @@ abstract final class DataFreshness {
   /// TDCC 股權分散表的公布週期（日曆天）。最新一期未滿這個天數就不重抓。
   static const int tdccIssueIntervalDays = 7;
 
+  /// 財報申報期限後幾天，還缺那一季才算來源有問題：財務比較網站比公開資訊
+  /// 觀測站晚一天，期限遇到假日會順延。
+  static const int financialReportGraceDays = 7;
+
   /// 交易日幾點起，當天收盤資料「應該已在」（台灣時間，時）。
   ///
   /// launchd 排程 15:30 更新、實測約 1 分鐘完成（2026-09 日誌 52–93s）；
@@ -49,10 +53,6 @@ abstract final class DataFreshness {
   // ==================================================
   // 時效性判斷
   // ==================================================
-
-  // 財報新鮮度不用「距今 N 天」常數——財報日期是季度截止日，天數啟發式
-  // 在每季發布後僅 ~2-6 週有效，其餘時間每輪重抓。統一走
-  // TaiwanCalendar.expectedLatestReportQuarter（發布行事曆感知）。
 
   /// 上櫃估值資料新鮮天數
   ///

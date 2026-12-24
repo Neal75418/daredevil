@@ -7,7 +7,6 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
-import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
@@ -602,70 +601,5 @@ class FundamentalRepository implements IFundamentalRepository {
       );
     }
     return wrote ? total : null;
-  }
-
-  /// 同步單檔股票的損益表資料（含 EPS、營收、毛利等）
-  ///
-  /// 從 FinMind API 取得近 2 年的季度損益表資料並寫入 DB。
-  /// 新鮮度檢查為發布行事曆感知（[TaiwanCalendar.expectedLatestReportQuarter]），
-  /// 已有應發布的最新一季即跳過。
-  @override
-  Future<int> syncFinancialStatements({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  }) async {
-    try {
-      // 新鮮度檢查：已有「此刻應已發布的最新一季」則跳過。
-      // 不能用「距今 N 天」啟發式——財報日期是季度截止日，發布後只有
-      // ~2-6 週會通過天數檢查，其餘時間每次更新都重抓全部候選股。
-      final latestDate = await _db.getLatestFinancialDataDate(symbol, 'INCOME');
-      final expectedQuarter = TaiwanCalendar.expectedLatestReportQuarter(
-        _clock.now(),
-      );
-      if (latestDate != null && !latestDate.isBefore(expectedQuarter)) {
-        return 0;
-      }
-
-      final data = await _finMind.getFinancialStatements(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: DateContext.formatYmd(endDate),
-      );
-      if (data.isEmpty) return 0;
-
-      final entries = <FinancialDataCompanion>[];
-      for (final item in data) {
-        try {
-          entries.add(
-            FinancialDataCompanion.insert(
-              symbol: symbol,
-              date: DateContext.parseQuarterDate(item.date),
-              statementType: 'INCOME',
-              dataType: item.type,
-              value: Value(item.value),
-              originName: Value(item.origin),
-            ),
-          );
-        } catch (e) {
-          AppLogger.debug(
-            'FundamentalRepo',
-            '$symbol: 跳過無法解析的財報項目 (date=${item.date})',
-          );
-        }
-      }
-
-      await _db.insertFinancialData(entries);
-      return entries.length;
-    } on RateLimitException {
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      throw DatabaseException(
-        'Failed to sync financial statements: $symbol',
-        e,
-      );
-    }
   }
 }

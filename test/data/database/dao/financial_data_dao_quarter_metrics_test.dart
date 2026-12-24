@@ -11,7 +11,7 @@ void main() {
     DateTime date,
     String statementType,
     String dataType,
-    double value,
+    double? value,
   ) => db.insertFinancialData([
     FinancialDataCompanion.insert(
       symbol: '2330',
@@ -42,6 +42,15 @@ void main() {
 
     expect(latest.date, DateTime(2026, 9, 30));
     expect(latest.metrics, {'Revenue': 1000, 'GrossProfit': 500});
+  });
+
+  test('值是空的項目不在指標裡(不是 0)', () async {
+    await put(DateTime(2026, 9, 30), 'INCOME', 'Revenue', 1000);
+    await put(DateTime(2026, 9, 30), 'INCOME', 'GrossProfit', null);
+
+    final latest = await db.getLatestQuarterMetrics('2330');
+
+    expect(latest.metrics, {'Revenue': 1000});
   });
 
   test('沒有損益表 → 沒有日期、沒有指標', () async {

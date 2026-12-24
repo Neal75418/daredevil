@@ -1,5 +1,6 @@
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/remote/financial_compare_client.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/rss_parser.dart';
@@ -19,6 +20,7 @@ import 'package:daredevil/data/repositories/trading_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
 import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/thesis/thesis_monitor_service.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:daredevil/domain/services/update/news_mention_snapshot_service.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 import 'package:daredevil/domain/services/update_service_deps.dart';
@@ -89,10 +91,8 @@ class UpdateServiceFactory {
     );
     final marketDataRepo = MarketDataRepository(
       database: database,
-      finMindClient: finMindClient,
       twseClient: twseClient,
       tpexClient: tpexClient,
-      clock: clock,
     );
     final tradingRepo = TradingRepository(
       database: database,
@@ -157,6 +157,11 @@ class UpdateServiceFactory {
           database: database,
           newsRepository: newsRepo,
           clock: clock,
+        ),
+        financialStatements: FinancialStatementSyncer(
+          database: database,
+          compareClient: FinancialCompareClient(),
+          mopsClient: mopsClient,
         ),
       ),
       clock: clock,

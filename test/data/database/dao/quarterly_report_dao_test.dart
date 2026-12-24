@@ -9,8 +9,8 @@ import 'package:daredevil/data/database/dao/quarterly_report_dao.dart';
 /// 口徑沿月營收總覽:
 /// - 「最新一季」= 資料裡實際存在的最大 (year, quarter)——零日曆邏輯
 /// - 只列 active 股票
-/// - 去年同期 EPS:官方 t187ap06 是**累計制**(Q2=上半年),FinMind 的
-///   financial_data EPS 是**單季**值(生產資料實測 2454 序列
+/// - 去年同期 EPS:官方 t187ap06 是**累計制**(Q2=上半年),
+///   financial_data 的 EPS 是**單季**值(生產資料實測 2454 序列
 ///   18.43→17.5→15.84→14.4 遞減,累計制不可能遞減)——基期必須
 ///   **加總去年 1..Q 季**,且 Q 季齊全才算(缺季 null,不硬算低估的
 ///   假基期把年增方向弄反)
@@ -53,7 +53,7 @@ void main() {
     String symbol,
     DateTime date,
     String dataType,
-    double value,
+    double? value,
   ) => FinancialDataCompanion.insert(
     symbol: symbol,
     date: date,
@@ -110,6 +110,19 @@ void main() {
     await db.insertQuarterlyReports([report('2330', 2026, 2, eps: 30.44)]);
     // 只有 2025Q2 單季、缺 2025Q1 → 不得拿 17.5 冒充 H1 基期
     await db.insertFinancialData([
+      finData('2330', DateTime(2025, 6, 30), 'EPS', 17.5),
+    ]);
+
+    final overview = await db.getQuarterlyReportOverview();
+
+    expect(overview!.rows.single.priorEps, isNull);
+  });
+
+  test('去年基期有一季是空值 → null(不能只加有值的那幾季)', () async {
+    await seedStocks();
+    await db.insertQuarterlyReports([report('2330', 2026, 2, eps: 30.44)]);
+    await db.insertFinancialData([
+      finData('2330', DateTime(2025, 3, 31), 'EPS', null),
       finData('2330', DateTime(2025, 6, 30), 'EPS', 17.5),
     ]);
 

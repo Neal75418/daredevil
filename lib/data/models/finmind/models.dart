@@ -3,10 +3,8 @@
 /// 從 finmind_client.dart 提取的所有資料模型類別。
 library;
 
-export 'balance_sheet.dart';
 export 'day_trading.dart';
 export 'daily_price.dart';
-export 'financial_statement.dart';
 export 'institutional.dart';
 export 'per.dart';
 export 'revenue.dart';

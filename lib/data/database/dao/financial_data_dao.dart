@@ -5,26 +5,6 @@ import 'package:daredevil/data/database/tables/market_data_tables.drift.dart';
 
 /// 財務報表操作
 mixin FinancialDataDaoMixin on $AppDatabase {
-  /// 某檔在指定財報類型下已有幾個「季別」(distinct date)
-  ///
-  /// 給 `_syncFinancialStatement` 的新鮮度檢查用。**只看最新一季會漏掉歷史**:
-  /// 2026-08-16 接入免費資產負債表後,官方端點把當季寫進全市場,若檢查只問
-  /// 「最新一季有沒有」就對每一檔成立,FinMind 的 per-symbol 路徑——歷史
-  /// Equity 的唯一來源——永遠不再執行(實測 529 檔缺 Q1,ROE 因此算不出來)。
-  Future<int> countFinancialDataQuarters(
-    String symbol,
-    String statementType,
-  ) async {
-    final expr = financialData.date.count(distinct: true);
-    final query = selectOnly(financialData)
-      ..addColumns([expr])
-      ..where(
-        financialData.symbol.equals(symbol) &
-            financialData.statementType.equals(statementType),
-      );
-    return (await query.getSingle()).read(expr) ?? 0;
-  }
-
   /// 批次新增財務資料
   Future<void> insertFinancialData(List<FinancialDataCompanion> entries) async {
     await batch((b) {
@@ -34,47 +14,44 @@ mixin FinancialDataDaoMixin on $AppDatabase {
     });
   }
 
-  /// 取得股票與報表類型的最新財務資料日期（新鮮度檢查用）
-  Future<DateTime?> getLatestFinancialDataDate(
-    String symbol,
-    String statementType,
+  /// 各檔由 [originName] 寫入的最新一季 EPS 的季末日
+  Future<Map<String, DateTime>> getLatestEpsDatesByOrigin(
+    String originName,
   ) async {
-    final result =
-        await (select(financialData)
-              ..where((t) => t.symbol.equals(symbol))
-              ..where((t) => t.statementType.equals(statementType))
-              ..orderBy([(t) => OrderingTerm.desc(t.date)])
-              ..limit(1))
-            .getSingleOrNull();
-    return result?.date;
-  }
-
-  /// 批次取得多檔股票的最新財務資料日期（新鮮度**預篩**用）
-  ///
-  /// 一次 GROUP BY 取代逐檔 [getLatestFinancialDataDate]——54 檔 × 2 表
-  /// 逐檔查在 app 的 isolate 連線上累積數秒。無資料的 symbol 不在回傳
-  /// Map 中（caller 以 null 視為需同步）。
-  Future<Map<String, DateTime>> getLatestFinancialDataDatesBatch(
-    List<String> symbols,
-    String statementType,
-  ) async {
-    if (symbols.isEmpty) return {};
-
-    final maxDate = financialData.date.max();
-    final query = selectOnly(financialData)
-      ..addColumns([financialData.symbol, maxDate])
-      ..where(financialData.statementType.equals(statementType))
-      ..where(financialData.symbol.isIn(symbols))
-      ..groupBy([financialData.symbol]);
-
-    final rows = await query.get();
-    // read() 對 aggregate 運算式回 UTC 表示，與逐檔版（table 映射、local）
-    // 是同一時刻的不同表示——isBefore 比較不受影響，但為了與
-    // [getLatestFinancialDataDate] 完全等價（含 == 語意），統一轉 local。
+    final latest = financialData.date.max();
+    final rows =
+        await (selectOnly(financialData)
+              ..addColumns([financialData.symbol, latest])
+              ..where(
+                financialData.statementType.equals('INCOME') &
+                    financialData.dataType.equals('EPS') &
+                    financialData.originName.equals(originName),
+              )
+              ..groupBy([financialData.symbol]))
+            .get();
+    // aggregate 讀回來是 UTC，轉成跟資料列一樣的本地時間
     return {
       for (final row in rows)
-        if (row.read(maxDate) != null)
-          row.read(financialData.symbol)!: row.read(maxDate)!.toLocal(),
+        row.read(financialData.symbol)!: row.read(latest)!.toLocal(),
+    };
+  }
+
+  /// 某一季末日有幾檔權益總計，依來源分（沒有來源標記的歸在空字串）
+  Future<Map<String, int>> countEquityByOrigin(DateTime quarterEnd) async {
+    final count = financialData.symbol.count();
+    final rows =
+        await (selectOnly(financialData)
+              ..addColumns([financialData.originName, count])
+              ..where(
+                financialData.statementType.equals('BALANCE') &
+                    financialData.dataType.equals('Equity') &
+                    financialData.date.equals(quarterEnd),
+              )
+              ..groupBy([financialData.originName]))
+            .get();
+    return {
+      for (final row in rows)
+        row.read(financialData.originName) ?? '': row.read(count)!,
     };
   }
 

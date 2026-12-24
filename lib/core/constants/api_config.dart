@@ -49,16 +49,6 @@ abstract final class ApiConfig {
   /// 在市 1,359 檔含約 440 檔沒有價格的興櫃類,官方約 918 檔(0.68)。
   static const double foreignShareholdingMinCoverageRatio = 0.5;
 
-  /// 財報「歷史已完整」的最少季數(當期 + 前四季)
-  ///
-  /// 2026-08-16 迴歸修復:接入免費資產負債表後,新鮮度檢查若只看「最新一季
-  /// 有沒有」,官方端點一寫入就對每一檔成立,FinMind 的 per-symbol 路徑
-  /// ——**歷史 Equity 的唯一來源**——永遠不再執行。實測正式 DB:有 Q2 的
-  /// 1,830 檔中 529 檔缺 Q1,ROE 的平均權益分母因此算不出來且補不到。
-  ///
-  /// 5 = 對齊 `_findEquityAboutOneYearBefore` 需要的「一年前那季」。
-  static const int financialHistoryMinQuarters = 5;
-
   /// t187ap03_L 官方名單的完整性下限（實際 ~1093 家）。低於此值視為
   /// 部分回應——殭屍清理（官方名單缺席→標下市）當輪跳過，避免 API
   /// 截斷造成大規模誤殺；per-symbol 的產業別覆蓋不受此限（部分名單
@@ -93,6 +83,30 @@ abstract final class ApiConfig {
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
       'AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36';
 
+  /// 證交所「財務比較 e 點通」base URL——上市櫃單季財報
+  static const String financialCompareUrl = 'https://mopsfin.twse.com.tw';
+
+  /// 單季財報一次請求幾家公司（實測 100 家多半 5 秒內，偶爾十幾秒）
+  static const int financialBatchSize = 100;
+
+  /// 單季財報一輪最多幾批，每批五次請求。全市場約 2,000 家，四輪補完；
+  /// 補完後只查新申報的公司。
+  static const int financialMaxBatchesPerRun = 5;
+
+  /// 財報歷史留到最新一季的幾年前同一季。EPS 規則讀 8 季，ROE 的平均權益要
+  /// 去年同季。
+  static const int financialHistoryYears = 2;
+
+  /// 財報來源的請求間隔（毫秒）
+  static const int financialRequestDelayMs = 1000;
+
+  /// 某一季的財報，有值的檔數達到有成交公司的這個比例就算齊。官方的權益
+  /// 頁面最少的一季（2024 年第三季）約 0.94。
+  static const double financialMinCoverageRatio = 0.9;
+
+  /// 過去各季的權益總計一輪最多補幾季，每季兩次請求、每次約 1 MB
+  static const int equityHistoryMaxQuartersPerRun = 2;
+
   /// 月營收公布期窗口:每月 1~此日內,每日更新掃 MOPS 漸進 CSV。
   /// 法定申報截止 10 日,+4 天緩衝(補申報/更正)。
   static const int mopsRevenueWindowLastDay = 14;
@@ -102,34 +116,6 @@ abstract final class ApiConfig {
 
   /// 重試延遲（毫秒）
   static const int retryDelayMs = 1000;
-
-  /// 財報（損益表＋資產負債表）每輪回填目標數上限——上市＋上櫃**單一佇列**
-  ///
-  /// 2026-09-05 收成單一「最舊優先」佇列之前這裡是兩個常數：上市 150（依候選
-  /// 順序取前 N）＋上櫃 100（最舊優先）。上市那條的排序鍵其實是波動度（live
-  /// 路徑 `quickFilterPrices` 依波動度降冪），低波動大型股永遠排不進名額窗——
-  /// app DB 實查 460 檔零 EPS，其中 18 檔當天有評分（台灣大、群光、佳世達…），
-  /// 7 條 EPS／ROE 規則對它們無聲不觸發；五輪日誌實測被回填的 102 檔裡
-  /// 0 檔來自那 460 檔。
-  ///
-  /// 200 = 整點滿額度時 [financialBackfillReserve] 公式的值
-  /// `(600 − 0 − 200) ÷ 2`——讓「上限」與「額度」在滿額時吻合，而不是兩個旋鈕。
-  /// 實際每輪由 `UpdateService.financialQuotaForBudget` 依剩餘額度下修。
-  /// 穩態下佇列選到的都是新鮮股、被 `_filterNeedingStatementSync` 濾成零呼叫，
-  /// 所以上限只影響回填期的收斂速度，不影響長期用量。
-  static const int financialSyncMaxCount = 200;
-
-  /// 財報回填(上市+上櫃合併)的小時額度保留量(2026-08-05 季報季修復)。
-  ///
-  /// 上市佇列原無額度守衛——「重跑 needy 為空」的假設在**季報季**破產:
-  /// Q2 一開始全市場同時變 needy,當時上限上市 150＋上櫃 100、實測單輪 488 次呼叫,單輪
-  /// 吃掉 82% 小時額度(2026-08-05 實測 494/600),連點更新即 402、其他
-  /// FinMind 步驟全滅。
-  ///
-  /// 200 的量法:單輪非財報 FinMind 用量以 ~50 計(外資持股不走 FinMind,
-  /// 實際更少)×2 輪+緩衝——保證同一小時內「一輪重回填+一輪快速手動」
-  /// 都不會撞 402。
-  static const int financialBackfillReserve = 200;
 
   /// 上櫃當沖端點在**不帶 `date` 參數**呼叫時，可接受的資料落後天數上限
   ///
@@ -324,9 +310,6 @@ abstract final class ApiConfig {
   /// 逐月呼叫回補，計數跨月累計（`DividendBackfillBreaker`），被停掉的市場在
   /// 之後的月份也不再處理。
   static const int dividendBackfillMaxConsecutiveFailures = 3;
-
-  /// 財報同步回溯天數（約 2 年）
-  static const int financialSyncLookbackDays = 730;
 
   // ==================================================
   // 指數深度回補（解鎖大盤位階 MA60 長窗深度）

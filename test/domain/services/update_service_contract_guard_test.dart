@@ -123,4 +123,12 @@ void main() {
       reason: '契約點數量驟減 = 可能有人把它們拿掉了',
     );
   });
+
+  // 沒接上時整步靜默略過、沒有任何錯誤，財報從此不再更新
+  test('正式環境的組裝有接上財報同步', () {
+    final factory = File(
+      'lib/domain/services/update_service_factory.dart',
+    ).readAsStringSync();
+    expect(factory, contains('financialStatements: FinancialStatementSyncer('));
+  });
 }

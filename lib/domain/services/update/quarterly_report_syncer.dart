@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
@@ -13,10 +15,10 @@ import 'package:daredevil/data/remote/twse_client.dart';
 /// 10~11 月/1~3 月)端點逐日填充,平時回傳最後完整季——每次更新都同步,
 /// 總覽頁因此恆有資料:公布期看進度、平時看完整清單。
 ///
-/// 契約鏡射 [InsiderTransferSyncer]:
-/// - 雙源 per-source 隔離:單側故障記 warning、另一側照常;兩側都掛才拋
-/// - RateLimitException 一律直接 rethrow(全域狀態)
-/// - 僅寫入 StockMaster 已知股票(FK constraint)
+/// - 雙源 per-source 隔離:單側故障時另一側照寫,寫完才拋——單季財報靠這份
+///   清單決定要補誰,缺一個市場不能沒有訊號
+/// - RateLimitException 不再打另一側(全域狀態)
+/// - 僅寫入 StockMaster 已知股票(FK constraint)、已經結束的季
 class QuarterlyReportSyncer {
   const QuarterlyReportSyncer({
     required AppDatabase database,
@@ -49,26 +51,26 @@ class QuarterlyReportSyncer {
     for (final entry in fetchers.entries) {
       try {
         entries.addAll(await entry.value());
-      } on RateLimitException {
-        rethrow;
+      } on RateLimitException catch (e) {
+        firstError = e;
+        break;
       } catch (e) {
         AppLogger.warning('QuarterlyReportSyncer', '${entry.key}源失敗,另一側照常', e);
         firstError ??= e;
       }
     }
-    if (entries.isEmpty) {
-      if (firstError != null) throw firstError;
-      AppLogger.debug('QuarterlyReportSyncer', 'API 回傳空資料');
-      return 0;
-    }
-
     // 僅寫入 DB 已知股票(FK constraint);興櫃/新掛牌落差直接丟棄
     final knownStocks = await _db.getAllActiveStocks();
     final knownSymbols = knownStocks.map((s) => s.symbol).toSet();
 
+    // 來源的年度填錯會變成「最新一季」,總覽與財報都會停在那一季
+    final today = DateContext.normalize(DeviceTime.now());
+    bool hasEnded(QuarterlyReportEntry e) =>
+        DateContext.quarterEnd(e.year, e.quarter).isBefore(today);
+
     final companions = <QuarterlyReportCompanion>[
       for (final e in entries)
-        if (knownSymbols.contains(e.symbol))
+        if (knownSymbols.contains(e.symbol) && hasEnded(e))
           QuarterlyReportCompanion(
             symbol: Value(e.symbol),
             year: Value(e.year),
@@ -79,18 +81,14 @@ class QuarterlyReportSyncer {
           ),
     ];
 
-    if (companions.isEmpty) {
-      AppLogger.debug('QuarterlyReportSyncer', '無可寫入的季報資料');
-      return 0;
-    }
-
-    await _db.insertQuarterlyReports(companions);
+    if (companions.isNotEmpty) await _db.insertQuarterlyReports(companions);
     AppLogger.info(
       'QuarterlyReportSyncer',
-      '季報同步完成: ${companions.length} 筆'
-          '(來源 ${entries.length} 筆,過濾未知代號 '
+      '季報同步: 寫入 ${companions.length} 筆'
+          '(來源 ${entries.length} 筆,未知代號或還沒結束的季 '
           '${entries.length - companions.length})',
     );
+    if (firstError != null) throw firstError;
     return companions.length;
   }
 }

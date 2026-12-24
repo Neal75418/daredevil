@@ -20,7 +20,7 @@ void main() {
     DateTime date,
     String statementType,
     String dataType,
-    double value,
+    double? value,
   ) => db.insertFinancialData([
     FinancialDataCompanion.insert(
       symbol: symbol,
@@ -34,7 +34,7 @@ void main() {
   /// 塞滿四季淨利 + 兩個時點的權益
   Future<void> seedFull({
     required String symbol,
-    required List<double> quarterlyNet, // 由舊到新,長度 4
+    required List<double?> quarterlyNet, // 由舊到新,長度 4
     required double equityNow,
     required double equityYearAgo,
   }) async {
@@ -118,6 +118,17 @@ void main() {
     await put('1111', DateTime(2025, 6, 30), 'BALANCE', 'Equity', 200);
     final roe = await db.getROEHistoryBatch(['1111']);
     expect(roe['1111'] ?? const [], isEmpty, reason: '缺季時用可得資料湊 ×4 正是舊口徑的錯誤');
+  });
+
+  test('四季裡有一季是空值(來源沒有單季值) → 不產生該季 ROE', () async {
+    await seedFull(
+      symbol: '1111',
+      quarterlyNet: [10, null, 10, 10],
+      equityNow: 200,
+      equityYearAgo: 200,
+    );
+    final roe = await db.getROEHistoryBatch(['1111']);
+    expect(roe['1111'] ?? const [], isEmpty);
   });
 
   test('缺去年同期權益 → 退回期末權益(不放棄該季,但不得用錯的分子)', () async {

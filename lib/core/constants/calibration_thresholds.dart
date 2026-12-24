@@ -235,14 +235,14 @@ abstract final class CalibrationThresholds {
     'WEEK_52_LOW',
   };
 
-  /// 需要 FinMind 基本面資料（revenue／financial／valuation）才能觸發的規則。
+  /// 需要基本面資料（revenue／financial／valuation）才能觸發的規則。
   ///
-  /// 與 [notBackfillableReasons] 的差別是**補得到,只是很貴**:三個 phase 約
-  /// 需 symbols×3 次 FinMind 呼叫、額度 600/hr,實測十餘小時。
+  /// 與 [notBackfillableReasons] 的差別是**補得到,只是很貴**:revenue 與
+  /// valuation 各需 symbols 次 FinMind 呼叫、額度 600/hr,要好幾個小時。
   ///
   /// **為什麼要顯式列出**（2026-08-23 code review 指出）：涵蓋警告原本只分
   /// 「不可回補」與「其他」兩群，於是一條**新加的價格規則**（樣本為 0 只因為
-  /// 它比上次 replay 新）也會被建議去跑十幾小時的 FinMind——那補不到它，真正
+  /// 它比上次 replay 新）也會被建議去跑好幾個小時的 FinMind——那補不到它，真正
   /// 的解是重跑 Stage 2 replay。2026-08 的 `BREAK_MA20` / `RECLAIM_MA20` 正是
   /// 這種情況。給錯方向的建議與不給建議一樣糟。
   static const Set<String> fundamentalsDependentReasons = {

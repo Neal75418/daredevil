@@ -19,6 +19,7 @@ import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/thesis/thesis_monitor_service.dart';
 import 'package:daredevil/domain/services/scoring_service.dart';
 import 'package:daredevil/domain/services/update/dividend_backfiller.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:daredevil/domain/services/update/market_day_refetcher.dart';
 import 'package:daredevil/domain/services/update/news_mention_snapshot_service.dart';
 
@@ -72,6 +73,7 @@ class UpdateServices {
     this.newsMentionSnapshot,
     this.marketDayRefetcher,
     this.dividendBackfiller,
+    this.financialStatements,
   });
 
   final AnalysisService? analysis;
@@ -92,4 +94,8 @@ class UpdateServices {
   /// 除權除息歷史回補。null 時由 [UpdateService] 用真實依賴建立（有 TWSE 或
   /// TPEx client 時）；測試注入用。
   final DividendBackfiller? dividendBackfiller;
+
+  /// 單季財報與過去各季的權益總計。null = 不同步（測試預設）；正式環境由
+  /// `UpdateServiceFactory` 一律接上。
+  final FinancialStatementSyncer? financialStatements;
 }

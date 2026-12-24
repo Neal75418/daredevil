@@ -16,6 +16,7 @@ import 'package:daredevil/domain/repositories/institutional_repository.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
 import 'package:daredevil/domain/repositories/stock_repository.dart';
 import 'package:daredevil/domain/repositories/trading_repository.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -31,6 +32,8 @@ class _MockInstitutionalRepo extends Mock implements IInstitutionalRepository {}
 
 class _MockFundamentalRepo extends Mock implements IFundamentalRepository {}
 
+class _MockFinancials extends Mock implements FinancialStatementSyncer {}
+
 class _MockTradingRepo extends Mock implements ITradingRepository {}
 
 MarketDayBackfillResult _backfilled(int rows) =>
@@ -42,6 +45,7 @@ void main() {
   late _MockPriceRepo priceRepo;
   late _MockInstitutionalRepo institutionalRepo;
   late _MockFundamentalRepo fundamentalRepo;
+  late _MockFinancials financials;
   late _MockTradingRepo tradingRepo;
   late BackfillDeps deps;
   late List<String> logs;
@@ -56,6 +60,7 @@ void main() {
     priceRepo = _MockPriceRepo();
     institutionalRepo = _MockInstitutionalRepo();
     fundamentalRepo = _MockFundamentalRepo();
+    financials = _MockFinancials();
     tradingRepo = _MockTradingRepo();
 
     deps = BackfillDeps(
@@ -64,6 +69,7 @@ void main() {
       priceRepo: priceRepo,
       institutionalRepo: institutionalRepo,
       fundamentalRepo: fundamentalRepo,
+      financials: financials,
       tradingRepo: tradingRepo,
     );
 
@@ -93,12 +99,14 @@ void main() {
       ),
     ).thenAnswer((_) async => 24);
     when(
-      () => fundamentalRepo.syncFinancialStatements(
-        symbol: any(named: 'symbol'),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
+      () => financials.syncIncome(any(), since: any(named: 'since')),
+    ).thenAnswer(
+      (inv) async => (
+        companies: (inv.positionalArguments[0] as List).length,
+        rows: (inv.positionalArguments[0] as List).length * 8,
+        error: null,
       ),
-    ).thenAnswer((_) async => 8);
+    );
     when(
       () => fundamentalRepo.syncValuationData(
         symbol: any(named: 'symbol'),
@@ -310,6 +318,41 @@ void main() {
       },
     );
 
+    test('單季財報有一批不對：記失敗，寫進去的照算，後續 phase 照跑', () async {
+      when(
+        () => financials.syncIncome(any(), since: any(named: 'since')),
+      ).thenAnswer(
+        (_) async =>
+            (companies: 1, rows: 8, error: const ParseException('格式不對')),
+      );
+
+      final result = await makeBackfiller(makeConfig()).run();
+
+      final phase = result.phases.firstWhere((p) => p.phase == 'financial');
+      expect(phase.failedSymbols, hasLength(1));
+      expect(phase.symbolsSucceeded, 1);
+      expect(phase.rowsInserted, 8);
+      expect(result.phases.any((p) => p.phase == 'valuation'), isTrue);
+    });
+
+    test('單季財報連不上：中止，不跑後續 phase', () async {
+      when(
+        () => financials.syncIncome(any(), since: any(named: 'since')),
+      ).thenAnswer((_) async => throw const NetworkException('逾時'));
+
+      await expectLater(
+        makeBackfiller(makeConfig()).run(),
+        throwsA(isA<NetworkException>()),
+      );
+      verifyNever(
+        () => fundamentalRepo.syncValuationData(
+          symbol: any(named: 'symbol'),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      );
+    });
+
     test(
       'RateLimitException aborts immediately without running next phase',
       () async {
@@ -328,11 +371,7 @@ void main() {
         await expectLater(backfiller.run(), throwsA(isA<RateLimitException>()));
 
         verifyNever(
-          () => fundamentalRepo.syncFinancialStatements(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
+          () => financials.syncIncome(any(), since: any(named: 'since')),
         );
       },
     );
@@ -350,11 +389,7 @@ void main() {
 
       await expectLater(backfiller.run(), throwsA(isA<NetworkException>()));
       verifyNever(
-        () => fundamentalRepo.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
+        () => financials.syncIncome(any(), since: any(named: 'since')),
       );
     });
   });
@@ -792,11 +827,7 @@ void main() {
           ),
         );
         verifyNever(
-          () => fundamentalRepo.syncFinancialStatements(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
+          () => financials.syncIncome(any(), since: any(named: 'since')),
         );
         verifyNever(
           () => fundamentalRepo.syncValuationData(
@@ -1153,6 +1184,7 @@ void main() {
         priceRepo: priceRepo,
         institutionalRepo: institutionalRepo,
         fundamentalRepo: fundamentalRepo,
+        financials: financials,
       );
       final backfiller = Backfiller(
         config: makeConfig(),

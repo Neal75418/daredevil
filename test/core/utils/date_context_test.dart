@@ -148,6 +148,20 @@ void main() {
       });
     });
 
+    test('quarterEnd：季末日；季別往回減會跨年', () {
+      expect(
+        [for (var q = 1; q <= 4; q++) DateContext.quarterEnd(2024, q)],
+        [
+          DateTime(2024, 3, 31),
+          DateTime(2024, 6, 30),
+          DateTime(2024, 9, 30),
+          DateTime(2024, 12, 31),
+        ],
+      );
+      expect(DateContext.quarterEnd(2026, 0), DateTime(2025, 12, 31));
+      expect(DateContext.quarterEnd(2026, -5), DateTime(2024, 9, 30));
+    });
+
     group('formatYmd', () {
       test('formats date as YYYY-MM-DD', () {
         final date = DateTime(2024, 3, 15);

@@ -117,10 +117,7 @@ abstract final class MarketClientMixin {
           );
         }
         final data = response.data;
-        if (data is! List) {
-          AppLogger.warning(tag, '$label($suffix): 非預期資料型別');
-          continue;
-        }
+        if (data is! List) throw ParseException('$tag $label: 非預期資料型別');
         for (final item in data) {
           if (item is! Map<String, dynamic>) continue;
           results.addAll(parseRow(item));

@@ -7604,7 +7604,7 @@ class FinancialDataEntry extends i0.DataClass
   /// 資料項目（如 Revenue、IncomeAfterTaxes、TotalAssets——⚠️ NetIncome 是 0 筆的幻影 key，見 financial_data_dao）
   final String dataType;
 
-  /// 數值（千元）
+  /// 數值（元）；來源沒有、或數字不是單季時是空值
   final double? value;
 
   /// 原始中文名稱

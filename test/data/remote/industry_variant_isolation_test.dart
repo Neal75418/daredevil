@@ -151,6 +151,23 @@ void main() {
         expect(result, isNotEmpty);
       });
 
+      test('全部業別都是非 List 型別 → 拋出', () async {
+        when(
+          () => dio.get<dynamic>(
+            any(),
+            queryParameters: any(named: 'queryParameters'),
+            options: any(named: 'options'),
+          ),
+        ).thenAnswer(
+          (_) async => Response<dynamic>(
+            requestOptions: RequestOptions(),
+            statusCode: 200,
+            data: {'unexpected': 'shape'},
+          ),
+        );
+        await expectLater(call(), throwsA(isA<ParseException>()));
+      });
+
       test('非 200 → 該業別記為失敗,其餘照收', () async {
         when(
           () => dio.get<dynamic>(

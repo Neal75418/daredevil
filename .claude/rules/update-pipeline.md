@@ -13,7 +13,7 @@ paths:
 ```mermaid
 flowchart LR
     US(["<b>UpdateService</b><br/>Coordinator"])
-    Sync["<b>11 Syncer / Updater</b><br/>StockList<br/>HistoricalPrice<br/>Institutional<br/>MarketData<br/>Fundamental<br/>QuarterlyReport<br/>Dividend<br/>MarketIndex<br/>News<br/>TdccHolding<br/>InsiderTransfer"]
+    Sync["<b>12 Syncer / Updater</b><br/>StockList<br/>HistoricalPrice<br/>Institutional<br/>MarketData<br/>Fundamental<br/>FinancialStatement<br/>QuarterlyReport<br/>Dividend<br/>MarketIndex<br/>News<br/>TdccHolding<br/>InsiderTransfer"]
     Help["<b>3 Helpers</b><br/>BatchDataBuilder<br/>BatchDataLoader<br/>CandidateSelector"]
     Post["<b>Post-Update</b><br/><i>fail-safe</i><br/>RuleAccuracy<br/>ThesisMonitor<br/>TrailingMaAlert<br/>NewsMentionSnapshot<br/>ZeroingImpact"]
 
@@ -37,13 +37,13 @@ flowchart LR
 
 `UpdateService` — 協調所有 syncer 執行順序 + 錯誤處理。
 住在 `lib/domain/services/`，**不在 `update/` 底下**（`update/update.dart` 只是 barrel export）。
-`market_day_refetcher`／`news_mention_snapshot_service`／`history_coverage`／`zeroing_impact_reporter`／`dividend_backfiller`／`dividend_coverage` 刻意不進 barrel，由使用者直接 import。
+`market_day_refetcher`／`financial_statement_syncer`／`news_mention_snapshot_service`／`history_coverage`／`zeroing_impact_reporter`／`dividend_backfiller`／`dividend_coverage` 刻意不進 barrel，由使用者直接 import。
 
-### 11 Syncer / Updater
+### 12 Syncer / Updater
 
-stock list、price、institutional、market data、fundamental、news、market index、
-TDCC holding、dividend、insider transfer、quarterly report。
-以下五個有非顯而易見的行為，其餘照名稱理解即可（dividend 的除權除息部分見下方
+stock list、price、institutional、market data、fundamental、financial statement、news、
+market index、TDCC holding、dividend、insider transfer、quarterly report。
+以下六個有非顯而易見的行為，其餘照名稱理解即可（dividend 的除權除息部分見下方
 「步驟 6.6」）。
 
 **`HistoricalPriceSyncer`** — 三道閘，缺一都會讓「該補的沒補」看起來像正常結束
@@ -73,27 +73,36 @@ TDCC holding、dividend、insider transfer、quarterly report。
 - 限流中止把原始例外放進 `HistoricalPriceSyncResult.rateLimitError`（**不 rethrow**，
   已抓到的資料要保留），caller 據此設 `rateLimitedAbort`
 
-**`FundamentalSyncer`** — 先吃免費全市場資料，再動 FinMind 佇列
+**`FundamentalSyncer`** — 估值、營收，加上步驟 4.7 的最新一季全市場資產負債表
 
-- **前置**（2026-08-16）：`syncMarketWideBalanceSheets` 走六業別 × 兩市場共 12 個**免額度**
-  t187ap07 端點，一次補齊全市場資產負債表，讓後面兩條 FinMind 佇列的單位成本**砍半**。
-  ⚠️ 因此「財報是額度唯一瓶頸」的舊成本模型已不準
-- **單一「最舊優先」佇列**（2026-09-05）：`FundamentalSyncer.selectFinancialBacklog`——自選＋熱門
-  優先（不套 ETF 過濾、計入上限），其餘全市場候選**先剔 ETF**、再依 INCOME 最新日期由舊到新
-  （無資料視為最舊、同日以代號決勝）取到上限。純排序在 `selectStaleFinancialTargets`
-- ⚠️ 之前是兩條佇列：上市取候選前 150（live 路徑候選是**波動度降冪**，cached 路徑是代號升冪），
-  上櫃另走最舊優先。前者讓低波動大型股永遠排不進名額窗——app DB 實查 460 檔零 EPS、18 檔當天有
-  評分（台灣大、群光、佳世達…），7 條 EPS／ROE 規則對它們無聲不觸發；五輪日誌被回填的 102 檔裡
-  0 檔來自那 460 檔。分開兩條的唯一理由是餓死，最舊優先下餓死在結構上不可能，故一併收掉
-- **額度節流只剩一個數字**：`UpdateService.financialQuotaForBudget` 回傳 `int`，
-  ＝`(budget − used − financialBackfillReserve) ÷ 2` 夾在 `[0, financialSyncMaxCount=200]`；
-  0 時整段短路。2026-08-05 季報季修復（全市場同時變 needy、單輪 488 次吃掉 82% 小時額度）的
-  reserve=200 機制原樣保留
-- 排序查詢失敗 **fail-closed 只回自選＋熱門**：退回全清單會讓整包候選逐檔打 FinMind
-- 守門：`test/domain/services/update/financial_backlog_single_entry_guard_test.dart` 掃 lib 斷言
-  `syncFinancialStatements(symbols:)` 呼叫點恰 1 且舊佇列符號不得復活
-- **回填期**每輪都選得出全新的 stale 股，重跑不會變便宜（額度感知因此必要）；**收斂後**選到的
-  都是新鮮股、被 `_filterNeedingStatementSync` 濾成零呼叫——兩句講的是同一條佇列的兩個階段
+- `syncMarketWideBalanceSheets`：六業別 × 兩市場共 12 個免額度 t187ap07 端點，每輪都寫。端點只有
+  最新一季。一個市場失敗時另一個照寫（被限流就不再打下一個，已抓到的照寫），寫完才
+  拋錯（本輪 PARTIAL）——當季權益沒有別的來源
+
+**`FinancialStatementSyncer`** — 步驟 5.6：單季損益五項（EPS、淨利、營收、毛利、營業利益）與過去各季的
+權益總計，寫進 `financial_data`；都是官方來源、不需要 token、不吃 FinMind 額度
+
+- **單季損益**走證交所「財務比較 e 點通」（`FinancialCompareClient`），一次 100 家、一個項目一個請求。
+  t187ap06 是年度累計，**不能相減還原單季 EPS**（加權平均股數不同，約一成公司對不上）。網站比公開
+  資訊觀測站晚一天，剛申報的公司當晚查不到、隔天才補上
+- ⚠️ **網站的「單季」不一定是單季**：公司只申報半年報的年度（多半是上市櫃之前），第二季的數字是上半年
+  合計、第四季是下半年合計。判法是同一年的前一季沒有值，這種季寫成**空值**；來源沒有值的季也寫空值，
+  蓋掉別的來源留下的半年或全年合計。讀 `financial_data` 的人要能處理空值。第一季有值、第二季卻仍是
+  半年合計的判不出來（2025Q2 有 4 家，來源自己的錯）
+- **要補誰看來源標記**（`originName`），不看「值對不對」：不是這個來源寫的就換掉。對象是當天有成交的
+  四碼公司加上已申報最新一季的公司；已申報的要有最新一季，還沒申報的有前一季就夠。⚠️ 別改成「單季
+  加總 ≠ 官方累計就重抓」：約 1% 公司自己申報的單季與累計本來就對不上，會變成每輪白抓
+- 先查 EPS，網站有比手上新的季才查其餘四項；一輪最多 `ApiConfig.financialMaxBatchesPerRun` 批，
+  自選＋熱門排最前面。整批的單季淨利加總過半與官方累計對不上＝網站的單位或口徑變了，那批不收
+  （一批能比對的不到 5 家時不判斷，公布期剛開始、一次只有幾家時就沒有這道核對）
+- **停止更新也要有訊號**：已申報的公司網站一家都查不到（5 家以上）→ 拋錯；申報期限過了 7 天、有成交的
+  公司不到九成有那一季、這一輪又沒有寫入 → 拋錯（網站或季報清單停在舊的一季時，請求全部成功、也沒有
+  公司要補，只有這裡看得出來）。都是本輪 PARTIAL
+- 不存在的代號（ETF、下市）網站會**默默略過、後面往前移**：一律用回應裡的代號對應，不靠請求順序
+- **過去各季的權益**走公開資訊觀測站 t163sb05（`MopsClient.getTotalEquity`），一個市場一季一個請求，每季
+  只抓一次；頁面沒有寫年度，靠「資產＝負債＋權益」逐列驗欄位沒有取錯
+- 限流與網路錯誤改拋不帶原因的 `NetworkException`（其餘例外原樣拋），`UpdateService` 只記錯、不中止
+  整輪：兩個網站都不是每日行情的主機。帶原因的話，設定頁會因為訊息裡的 429 誤判成每日行情被限流
 
 **`QuarterlyReportSyncer`**（2026-08-06）
 
@@ -101,7 +110,9 @@ TDCC holding、dividend、insider transfer、quarterly report。
   官方申報快照寫入 `quarterly_report`
 - 每次更新都跑：公布期端點逐日填充、平時回最後完整季
 - 雙源 per-source 隔離 + 業別 per-variant 隔離；金融業別未申報時回單一全 null 佔位列，
-  model 的 null-aware 解析自然拒收
+  model 的 null-aware 解析自然拒收。一個市場失敗時另一個照寫，寫完才拋錯（本輪 PARTIAL）——
+  單季財報靠這份清單決定要補誰
+- 還沒結束的季不寫：來源的年度填錯會變成「最新一季」，總覽與財報都會停在那一季
 
 **`MarketDataUpdater`** — 除當日籌碼外還有兩類回補
 

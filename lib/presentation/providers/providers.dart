@@ -262,10 +262,7 @@ final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
 
 /// 市場資料儲存庫 Provider（第一階段：擴展市場資料）
 final marketDataRepositoryProvider = Provider<MarketDataRepository>((ref) {
-  return MarketDataRepository(
-    database: ref.watch(databaseProvider),
-    finMindClient: ref.watch(finMindClientProvider),
-  );
+  return MarketDataRepository(database: ref.watch(databaseProvider));
 });
 
 /// 基本面資料儲存庫 Provider（第六階段：營收、本益比、股價淨值比、殖利率）

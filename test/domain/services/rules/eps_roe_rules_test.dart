@@ -2,6 +2,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/models.dart';
 import 'package:daredevil/domain/services/rules/fundamental_scan_rules.dart';
+import 'package:daredevil/domain/services/rules/stock_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../helpers/price_data_generators.dart';
@@ -270,6 +271,51 @@ void main() {
       // epsConsecutiveQuarters = 2, needs 3 entries (2+1)
       // Only 2 entries → length < 3 → returns null
       expect(rule.evaluate(context, data), isNull);
+    });
+  });
+
+  // 來源沒有單季值的季是空值，不能當成 0，也不能跳過去接下一季
+  group('EPS 有空值的季', () {
+    /// 由新到舊的八季
+    StockData withEps(List<double?> values) => createTestStockData(
+      prices: _generatePricesAboveMA(maPeriod: 20),
+      epsHistory: [
+        for (final (i, value) in values.indexed)
+          createTestFinancialData(
+            date: DateTime(2025, 3 - i * 3 + 1, 0),
+            dataType: 'EPS',
+            value: value,
+          ),
+      ],
+    );
+    TriggeredReason? evaluate(StockRule rule, List<double?> values) {
+      final data = withEps(values);
+      return rule.evaluate(
+        AnalysisContext(
+          evaluationTime: DateTime(2025, 6, 1),
+          trendState: TrendState.range,
+          indicators: indicatorsFromPrices(data.prices),
+        ),
+        data,
+      );
+    }
+
+    test('連續成長：中間一季是空值就斷了', () {
+      const rule = EPSConsecutiveGrowthRule();
+      expect(evaluate(rule, [2, 2, 2, 2, 1, 1, 1, 1]), isNotNull);
+      expect(evaluate(rule, [2, null, 2, 2, 1, 1, 1, 1]), isNull);
+    });
+
+    test('衰退：最新一季是空值不算衰退', () {
+      const rule = EPSDeclineWarningRule();
+      expect(evaluate(rule, [1, 1, 1, 1, 2, 2, 2, 2]), isNotNull);
+      expect(evaluate(rule, [null, 1, 2, 2, 2, 2, 2, 2]), isNull);
+    });
+
+    test('衰退：去年同季是空值不能當成 0 來比', () {
+      const rule = EPSDeclineWarningRule();
+      expect(evaluate(rule, [-1, -1, 1, 1, 0, 0, 1, 1]), isNotNull);
+      expect(evaluate(rule, [-1, -1, 1, 1, null, null, 1, 1]), isNull);
     });
   });
 

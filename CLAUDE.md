@@ -97,6 +97,7 @@ Data 層提供實作；`domain/repositories/` 介面**只保留有真消費者�
 例外：市場日價格寫入的平盤價抓取（`PriceRepository._fetchTwseBasePrices`／`_fetchTpexBasePrices`）把限流與失敗放進回傳的 `BasePriceStatus`、不拋——平盤價在 transaction 之前抓，價格已抓到、要和平盤價寫進同一個 transaction；在這裡拋出，價格也寫不進去、呼叫端也拿不到回傳值（呼叫端怎麼處理見 `.claude/rules/update-pipeline.md`「平盤價」）
 例外：每日全市場價格（`PriceRepository.syncAllPricesForDate`）一邊成功且有資料時，另一邊的 `NetworkException` 不往上拋——放進 `MarketSyncResult.networkErrors`、由 `UpdateService._syncDailyPrices` 記錯（本輪 PARTIAL），已抓到的市場照寫（上櫃全市場行情約 2 MB，常在傳輸中被切斷）；兩邊都斷、或另一邊也沒資料時照舊往上拋
 例外：上櫃 ETF 外資持股（`ShareholdingRepository._fetchTpex` 呼叫的公開資訊觀測站）任何失敗（含限流）只記 warning、上櫃股票照寫——那是可能關站的舊版過渡站，往上拋會讓關站後每一輪都是 PARTIAL、蓋掉真的問題
+例外：單季財報與過去各季的權益總計（`FinancialStatementSyncer`）的限流一律改拋 `NetworkException`——兩個網站都不是每日行情的主機，被擋不該中止整輪更新；這輪仍記錯（PARTIAL）
 例外：含息報酬指數（`MarketIndexSyncer.sync`）抓不到時一律改拋 `NetworkException`，限流也是——它只供一個徽章用，限流會中止整輪更新，而證交所的端點改名或下架時回的是 HTML 頁、會被當成限流；這輪仍記錯（PARTIAL）
 
 ### Isolate 通訊

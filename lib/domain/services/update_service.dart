@@ -29,6 +29,7 @@ import 'package:daredevil/domain/services/thesis/thesis_monitor_service.dart';
 import 'package:daredevil/domain/services/rule_engine.dart';
 import 'package:daredevil/domain/services/scoring_service.dart';
 import 'package:daredevil/domain/services/update/dividend_backfiller.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:daredevil/domain/services/update/market_day_refetcher.dart';
 import 'package:daredevil/domain/services/update/news_mention_snapshot_service.dart';
 import 'package:daredevil/domain/services/update/update.dart';
@@ -42,7 +43,7 @@ import 'package:daredevil/domain/services/update_service_deps.dart';
 /// 2. 更新股票清單
 /// 3. 取得每日價格
 /// 4. 取得法人資料（可選）
-/// 5. 取得 RSS 新聞
+/// 5. 取得 RSS 新聞、補財報
 /// 6. 篩選候選股票（候選優先策略）
 /// 7. 執行分析
 /// 8. 套用規則引擎（寫 daily_reason）
@@ -146,6 +147,7 @@ class UpdateService {
                tpexClient: clients.tpex,
              )
            : null,
+       _financialStatementSyncer = services.financialStatements,
        _dividendBackfiller =
            services.dividendBackfiller ??
            ((clients.twse != null || clients.tpex != null)
@@ -202,6 +204,7 @@ class UpdateService {
   final DividendBackfiller? _dividendBackfiller;
   final InsiderTransferSyncer? _insiderTransferSyncer;
   final QuarterlyReportSyncer? _quarterlyReportSyncer;
+  final FinancialStatementSyncer? _financialStatementSyncer;
   final TwseClient? _twseClient;
   final TpexClient? _tpexClient;
   final MarketDayRefetcher _marketDayRefetcher;
@@ -355,6 +358,9 @@ class UpdateService {
 
       // 步驟 5.5：重抓未定案的日子（spec §4.5(b)）
       await _refetchNonFinalDays(ctx);
+
+      // 步驟 5.6：單季財報、過去各季的權益總計
+      await _syncFinancialStatements(ctx);
 
       // 步驟 6：篩選候選股票 + 補充上櫃資料
       ctx.reportProgress(6, 10, '篩選候選股票');
@@ -700,6 +706,33 @@ class UpdateService {
     }
   }
 
+  /// 步驟 5.6：單季財報、過去各季的權益總計。
+  ///
+  /// 要補哪些公司看本輪剛寫入的季報清單與當日價格，所以排在並行組之後；
+  /// 評分要用，所以排在評分之前。兩段來源不同、各自記錯，都不中止整輪。
+  Future<void> _syncFinancialStatements(_UpdateContext ctx) async {
+    if (ctx.rateLimitedAbort) return;
+    final syncer = _financialStatementSyncer;
+    if (syncer == null) return;
+    ctx.reportProgress(5, 10, '取得財報');
+    try {
+      final watchlist = await _db.getWatchlist();
+      await syncer.syncMissingIncome(
+        date: ctx.normalizedDate,
+        priority: {for (final w in watchlist) w.symbol, ..._popularStocks},
+      );
+    } catch (e) {
+      AppLogger.warning('UpdateService', '單季財報同步失敗', e);
+      ctx.result.recordError('單季財報同步失敗: $e', e);
+    }
+    try {
+      await syncer.syncEquityHistory(date: ctx.normalizedDate);
+    } catch (e) {
+      AppLogger.warning('UpdateService', '過去的權益總計同步失敗', e);
+      ctx.result.recordError('過去的權益總計同步失敗: $e', e);
+    }
+  }
+
   /// 步驟 6.6：除權除息同步至股利配發表。
   ///
   /// 放在並行同步之後依序執行：TWT49UDetail 逐列查明細，並行階段還有其他
@@ -946,28 +979,13 @@ class UpdateService {
     DateTime normalizedDate,
   ) async {
     if (ctx.rateLimitedAbort) return;
-    // 方法內共享自選清單，避免重複查詢。
-    // 包 try(2026-07-30 審查):此行在步驟 4 的 record .wait 分支內,
-    // 若裸拋 DatabaseException 會被包成 ParallelWaitError 直穿頂層 catch,
-    // message 不可讀且 RateLimitException 型別判定失效。讀不到自選就退化
-    // 為空優先集,其餘同步照跑。
-    List<WatchlistEntry> watchlist;
-    try {
-      watchlist = await _db.getWatchlist();
-    } catch (e) {
-      AppLogger.warning('UpdateService', '自選清單讀取失敗,以空集合續跑', e);
-      ctx.result.recordError('自選清單讀取失敗: $e', e);
-      watchlist = const [];
-    }
-    final watchlistSymbols = watchlist.map((w) => w.symbol).toSet();
-
     await _syncDayTradingAndMarginData(ctx, normalizedDate);
     if (ctx.rateLimitedAbort) return;
     await _syncTpexForeignShareholding(ctx, normalizedDate);
     if (ctx.rateLimitedAbort) return;
     await _syncFundamentalValuationAndRevenue(ctx, normalizedDate);
     if (ctx.rateLimitedAbort) return;
-    await _syncBalanceSheetAndEps(ctx, normalizedDate, watchlistSymbols);
+    await _syncBalanceSheets(ctx);
     if (ctx.rateLimitedAbort) return;
     await _syncKillerFeatures(ctx);
   }
@@ -1114,107 +1132,23 @@ class UpdateService {
     }
   }
 
-  /// 步驟 4.7：財報資料（EPS + 資產負債表）
-  Future<void> _syncBalanceSheetAndEps(
-    _UpdateContext ctx,
-    DateTime normalizedDate,
-    Set<String> watchlistSymbols,
-  ) async {
+  /// 步驟 4.7：最新一季的全市場資產負債表（ROE 的分母）
+  Future<void> _syncBalanceSheets(_UpdateContext ctx) async {
     if (ctx.rateLimitedAbort) return;
     final fundamentalSyncer = _fundamentalSyncer;
     if (fundamentalSyncer == null) return;
 
     try {
-      // 全市場資產負債表先跑(2026-08-16):免費官方端點一次拿上市 968 +
-      // 上櫃 859 檔,寫入後下面 syncBalanceSheets 的 per-statementType 新鮮度
-      // 檢查會提早 return、不打 FinMind。財報是額度的唯一瓶頸(129 檔 × 2
-      // = 258 次/輪,實測當天因額度保留只跑了 10 檔),這一步砍掉其中一半。
-      var marketWideBs = 0;
-      try {
-        marketWideBs = await fundamentalSyncer.syncMarketWideBalanceSheets();
-      } on RateLimitException {
-        rethrow;
-      } catch (e) {
-        AppLogger.warning('UpdateService', '全市場資產負債表同步失敗,退回逐檔', e);
-      }
-
-      // 單一「最舊優先」佇列(2026-09-05):自選＋熱門優先,其餘全市場依 INCOME
-      // 最新日期由舊到新。之前上市取候選前 N(live 路徑=波動度降冪)、上櫃另走
-      // 一條最舊優先佇列——低波動大型股永遠排不進上市名額窗,app DB 實查 460 檔
-      // 零 EPS、18 檔當天有評分。額度感知沿用 2026-08-05 的 reserve 機制,只是
-      // 不再拆成「上市先拿、上櫃吃剩」兩個數字。
-      final usage = _finMindClient?.hourlyUsage;
-      final limit = financialQuotaForBudget(usage: usage);
-      if (usage != null && limit < ApiConfig.financialSyncMaxCount) {
-        AppLogger.info(
-          'UpdateService',
-          '財報回填縮量: $limit 檔 (FinMind 已用 ${usage.used}/${usage.budget},'
-              '保留 ${ApiConfig.financialBackfillReserve})',
-        );
-      }
-      final priority = {...watchlistSymbols, ..._popularStocks};
-      final targets = limit == 0
-          ? const <String>[]
-          : await fundamentalSyncer.selectFinancialBacklog(
-              candidates: ctx.marketCandidates,
-              prioritySymbols: priority,
-              limit: limit,
-            );
-      if (targets.isNotEmpty) {
-        // 損益表與資產負債表無相依性，平行執行以縮短等待時間。
-        //
-        // **必須用 `Future.wait` 而非 record 的 `.wait`**：後者在任一支失敗時
-        // 拋 `ParallelWaitError` 包住底層例外，下面的 `on RateLimitException`
-        // 就永遠接不到 —— 而這是全流程 FinMind 用量最大的一步（2026-07-27
-        // 實測 338/384 = 88%），止血旗標死在這裡最不能接受。
-        // 實跑驗證：record `.wait` → ParallelWaitError<(int?, int?), ...>；
-        // `Future.wait` → 原型 RateLimitException，且同樣等所有 future 結束。
-        final counts = await Future.wait<int?>([
-          fundamentalSyncer.syncFinancialStatements(symbols: targets),
-          fundamentalSyncer.syncBalanceSheets(symbols: targets),
-        ]);
-        final epsCount = counts[0];
-        final bsCount = counts[1];
-        final bsLabel = bsCount == null ? '已快取' : '$bsCount';
-        AppLogger.info(
-          'UpdateService',
-          '步驟 4.7: 損益=$epsCount, 資負=$bsLabel, '
-              '全市場資負(免費)=$marketWideBs '
-              '(${targets.length} 檔，其中自選＋熱門 '
-              '${targets.where(priority.contains).length})',
-        );
-      }
+      final count = await fundamentalSyncer.syncMarketWideBalanceSheets();
+      AppLogger.info('UpdateService', '步驟 4.7: 全市場資產負債表=$count');
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
-      AppLogger.warning('UpdateService', '財報資料同步失敗 (rate limit)', e);
-      ctx.result.recordError('財報資料同步失敗 (rate limit): $e', e);
+      AppLogger.warning('UpdateService', '資產負債表同步失敗 (rate limit)', e);
+      ctx.result.recordError('資產負債表同步失敗 (rate limit): $e', e);
     } catch (e) {
-      AppLogger.warning('UpdateService', '財報資料同步失敗', e);
-      ctx.result.recordError('財報資料同步失敗: $e', e);
+      AppLogger.warning('UpdateService', '資產負債表同步失敗', e);
+      ctx.result.recordError('資產負債表同步失敗: $e', e);
     }
-  }
-
-  /// 依剩餘 FinMind 額度決定本輪財報回填目標數（上限
-  /// [ApiConfig.financialSyncMaxCount]）。
-  ///
-  /// affordable = (budget − used − [ApiConfig.financialBackfillReserve]) ÷ 2
-  /// （每檔打損益＋資負兩次）。整點滿額度時 = 200 = 上限；額度耗至 reserve 內
-  /// 回 0、整段跳過，同小時的第二輪不再 402（2026-08-05 季報季實測單輪 494/600）。
-  ///
-  /// 2026-09-05 之前回傳 `({twse, otc})`「上市先拿、上櫃吃剩」——那是兩條佇列
-  /// 的產物；佇列收成一條後只剩一個數字。
-  ///
-  /// [usage] 為 null（未掛 tracker）時回上限：**「量不到」不等於「沒額度」**，
-  /// 當成 0 會讓沒有 tracker 的環境完全停掉回填。這與
-  /// `FinMindClient.hourlyUsage` 刻意回 null 而非 0 是同一條原則。
-  @visibleForTesting
-  static int financialQuotaForBudget({
-    required ({int used, int budget})? usage,
-  }) {
-    if (usage == null) return ApiConfig.financialSyncMaxCount;
-    final affordable =
-        (usage.budget - usage.used - ApiConfig.financialBackfillReserve) ~/ 2;
-    return affordable.clamp(0, ApiConfig.financialSyncMaxCount);
   }
 
   /// 步驟 4.8：Killer Features 資料（警示、董監持股）
@@ -1349,8 +1283,7 @@ class UpdateService {
 
   Future<void> _finishUpdate(_UpdateContext ctx, UpdateResult result) async {
     final dateStr = '${ctx.normalizedDate.month}/${ctx.normalizedDate.day}';
-    // FinMind 是唯一有硬額度的 vendor（free tier 600/hr），也是唯一被
-    // per-symbol 消耗的來源（getFinancialStatements）。印**真實**用量而非
+    // FinMind 是唯一有硬額度的 vendor（free tier 600/hr）。印**真實**用量而非
     // 估算：2026-07-26 日誌曾報 94 calls、真實約 2 次（高報 47 倍），
     // 2026-07-27 靜態讀 code 追查上櫃財報覆蓋率時又連續三次估錯誰在吃額度。
     // 高報會讓人以為配額已緊而不敢調高上櫃相關上限，方向特別有害。

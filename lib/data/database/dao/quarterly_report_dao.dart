@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/market_data_tables.drift.dart';
 
@@ -49,7 +50,7 @@ class QuarterlyReportOverviewRow {
   /// 營業收入(千元,累計;金融業別無此欄)
   final double? revenue;
 
-  /// 去年同期 EPS(元,累計基期=去年 1..Q 季的 FinMind **單季** EPS
+  /// 去年同期 EPS(元,累計基期=去年 1..Q 季的**單季** EPS
   /// 加總;任一季缺漏即 null,不硬算低估的假基期)
   final double? priorEps;
 
@@ -86,38 +87,50 @@ mixin QuarterlyReportDaoMixin on $AppDatabase {
     });
   }
 
+  /// 季報清單裡最新的一季；公布期是正在申報的那一季
+  Future<({int year, int quarter})?> getLatestReportedQuarter() async {
+    final row =
+        await (select(quarterlyReport)
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.year),
+                (t) => OrderingTerm.desc(t.quarter),
+              ])
+              ..limit(1))
+            .getSingleOrNull();
+    return row == null ? null : (year: row.year, quarter: row.quarter);
+  }
+
+  /// 某一季各公司申報的累計淨利（仟元）；有申報但沒有這個數字的是 null
+  Future<Map<String, double?>> getReportedNetIncome(
+    int year,
+    int quarter,
+  ) async {
+    final rows = await (select(
+      quarterlyReport,
+    )..where((t) => t.year.equals(year) & t.quarter.equals(quarter))).get();
+    return {for (final row in rows) row.symbol: row.netIncome};
+  }
+
   /// 季報總覽:資料中最新一季的完整清單。
   ///
   /// 設計沿 [getRevenueOverviewForLatestMonth](2026-08-05 月營收總覽):
   /// - 「最新一季」= quarterly_report 實際存在的最大 (year, quarter)——
   ///   零日曆邏輯:公布期自然指向進行中的季,平時指向最後完整季
   /// - 只列 active 股票(殭屍下市股 join 排除)
-  /// - 去年同期 EPS:官方 t187ap06 是**累計制**(Q2=上半年),FinMind 的
-  ///   financial_data EPS 是**單季**值(2026-08-06 生產資料實測:2454 的
+  /// - 去年同期 EPS:官方 t187ap06 是**累計制**(Q2=上半年),
+  ///   financial_data 的 EPS 是**單季**值(2026-08-06 生產資料實測:2454 的
   ///   2025 四季序列 18.43→17.5→15.84→14.4 遞減,累計制不可能遞減)——
   ///   基期必須**加總去年 1..Q 季**的單季值,且 Q 季齊全才成立;缺季
   ///   寧可 null(UI 顯「—」)也不硬算:拿單季冒充累計基期會把年增
   ///   方向整個弄反(2454 實例:錯法 +12.94、正解 −5.49)
   Future<QuarterlyReportOverview?> getQuarterlyReportOverview() async {
-    final latest = await customSelect(
-      'SELECT year AS y, quarter AS q FROM quarterly_report '
-      'ORDER BY year DESC, quarter DESC LIMIT 1',
-      readsFrom: {quarterlyReport},
-    ).getSingleOrNull();
+    final latest = await getLatestReportedQuarter();
     if (latest == null) return null;
-    final year = latest.read<int>('y');
-    final quarter = latest.read<int>('q');
+    final (:year, :quarter) = latest;
 
-    // 去年 1..Q 季的季末日(FinMind EPS 列的主鍵日,已對 live DB 驗證
-    // 恰為 3/31、6/30、9/30、12/31)
+    // 去年 1..Q 季的季末日
     final priorQuarterEnds = [
-      for (var q = 1; q <= quarter; q++)
-        switch (q) {
-          1 => DateTime(year - 1, 3, 31),
-          2 => DateTime(year - 1, 6, 30),
-          3 => DateTime(year - 1, 9, 30),
-          _ => DateTime(year - 1, 12, 31),
-        },
+      for (var q = 1; q <= quarter; q++) DateContext.quarterEnd(year - 1, q),
     ];
     final datePlaceholders = List.filled(
       priorQuarterEnds.length,

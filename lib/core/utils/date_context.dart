@@ -70,17 +70,7 @@ class DateContext {
     return '$y-$m-$d';
   }
 
-  /// 解析季度日期字串（如 "2024-Q1" → DateTime(2024, 1, 1)）
-  ///
-  /// 若非季度格式則視為標準日期字串解析。
-  static DateTime parseQuarterDate(String dateStr) {
-    if (dateStr.contains('Q')) {
-      final parts = dateStr.split('-Q');
-      final year = int.parse(parts[0]);
-      final quarter = int.parse(parts[1]);
-      final month = (quarter - 1) * 3 + 1;
-      return DateTime(year, month, 1);
-    }
-    return DateTime.parse(dateStr);
-  }
+  /// 某年第 [quarter] 季（1～4）的季末日，`financial_data` 用它當日期
+  static DateTime quarterEnd(int year, int quarter) =>
+      DateTime(year, quarter * 3 + 1, 0);
 }

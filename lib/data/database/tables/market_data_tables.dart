@@ -70,10 +70,10 @@ class DayTrading extends Table {
 /// 季報快照(官方申報事實,2026-08-06)。
 ///
 /// 來源:TWSE/TPEx openapi 綜合損益表(t187ap06 六業別 × 兩市場,公布期
-/// 逐日填充)。與 [FinancialData](FinMind 回補)的差異:本表反映「誰已
-/// 申報」的**官方事實**,不受自家回補佇列進度影響——季報總覽頁的清單
+/// 逐日填充)。與 [FinancialData] 的差異:本表反映「誰已
+/// 申報」的**官方事實**,不受單季財報的同步進度影響——季報總覽頁的清單
 /// 完整性以此為基礎(沿月營收 MOPS 的同一設計原則)。
-/// EPS/淨利為**累計制**(Q2=上半年);FinMind 的 financial_data EPS 是
+/// EPS/淨利為**累計制**(Q2=上半年);financial_data 的 EPS 是
 /// **單季**值,口徑不同——YoY 基期須加總去年各季(見
 /// QuarterlyReportDaoMixin)。
 class QuarterlyReport extends Table {
@@ -120,7 +120,7 @@ class FinancialData extends Table {
   /// 資料項目（如 Revenue、IncomeAfterTaxes、TotalAssets——⚠️ NetIncome 是 0 筆的幻影 key，見 financial_data_dao）
   TextColumn get dataType => text()();
 
-  /// 數值（千元）
+  /// 數值（元）；來源沒有、或數字不是單季時是空值
   RealColumn get value => real().nullable()();
 
   /// 原始中文名稱

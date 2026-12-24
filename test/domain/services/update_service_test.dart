@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/default_stocks.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
@@ -7,13 +6,13 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
-import 'package:daredevil/data/remote/api_budget_tracker.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
 import 'package:daredevil/data/repositories/trading_repository.dart';
@@ -27,13 +26,13 @@ import 'package:daredevil/domain/repositories/news_repository.dart'
 import 'package:daredevil/domain/repositories/price_repository.dart'
     show BasePriceFetch, BasePriceStatus, MarketSyncResult;
 import 'package:daredevil/domain/services/scoring_service.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:daredevil/domain/services/update/market_day_refetcher.dart';
 import 'package:daredevil/domain/services/update/dividend_backfiller.dart';
 import 'package:daredevil/domain/services/update/dividend_coverage.dart';
 import 'package:daredevil/domain/services/update/news_mention_snapshot_service.dart';
 import 'package:daredevil/domain/services/thesis/thesis_monitor_service.dart';
 import 'package:daredevil/core/utils/clock.dart';
-import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 import 'package:daredevil/domain/services/update_service_deps.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +55,11 @@ class MockTwseClient extends Mock implements TwseClient {}
 class MockTpexClient extends Mock implements TpexClient {}
 
 class MockFundamentalRepository extends Mock implements FundamentalRepository {}
+
+class MockMarketDataRepository extends Mock implements MarketDataRepository {}
+
+class MockFinancialStatementSyncer extends Mock
+    implements FinancialStatementSyncer {}
 
 class MockScoringService extends Mock implements ScoringService {}
 
@@ -327,6 +331,8 @@ void main() {
     TpexClient? tpex,
     FinMindClient? finMind,
     FundamentalRepository? fundamental,
+    MarketDataRepository? marketData,
+    FinancialStatementSyncer? financials,
     NewsMentionSnapshotService? newsMentionSnapshot,
     TradingRepository? trading,
     ShareholdingRepository? shareholding,
@@ -348,6 +354,7 @@ void main() {
         news: mockNewsRepo,
         analysis: mockAnalysisRepo,
         fundamental: fundamental,
+        marketData: marketData,
         trading: trading,
         shareholding: shareholding,
         warning: warning,
@@ -365,6 +372,7 @@ void main() {
         thesisMonitor: thesisMonitor,
         marketDayRefetcher: refetcher ?? mockRefetcher,
         dividendBackfiller: realDividendBackfiller ? null : mockBackfiller,
+        financialStatements: financials,
       ),
     );
   }
@@ -483,11 +491,11 @@ void main() {
 
       final result = await buildService().runDailyUpdate(forDate: tradingDay);
 
-      // 步驟 4(record .wait 分支)的 getWatchlist 必須降級記錄而非裸拋;
+      // 步驟 4(record .wait 分支)裡補歷史價格也讀自選,必須記錄而非裸拋;
       // 全域 stub 也會讓步驟 6(candidate_selector,順序路徑)拋錯終止 run,
       // 那是頂層 catch 的正常職責——重點是訊息必須可讀、不得是
       // ParallelWaitError 包裝(修復前步驟 4 會先以 ParallelWaitError 收場)
-      expect(result.errors, anyElement(contains('自選清單讀取失敗')));
+      expect(result.errors, anyElement(startsWith('歷史資料更新失敗')));
       expect(
         result.message ?? '',
         isNot(contains('ParallelWaitError')),
@@ -1149,13 +1157,6 @@ void main() {
           ),
         ).thenAnswer((_) async => 0);
         when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-        when(
-          () => mockFundamental.syncFinancialStatements(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenAnswer((_) async => 0);
 
         final service = buildService(fundamental: mockFundamental);
         final result = await service.runDailyUpdate(forDate: tradingDay);
@@ -1181,13 +1182,6 @@ void main() {
         () => mockFundamental.syncAllMarketRevenue(
           any(),
           force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
         ),
       ).thenAnswer((_) async => 0);
       // watchlist 含一檔上櫃股 → 觸發 OTC watchlist 補充
@@ -1224,42 +1218,6 @@ void main() {
 
       expect(result.success, isTrue);
       expect(result.errors, anyElement(contains('上櫃自選估值')));
-    });
-
-    test('財報 generic 同步失敗應記錄到 result.errors', () async {
-      final mockFundamental = MockFundamentalRepository();
-      when(
-        () => mockTdcc.getAllHoldingDistribution(),
-      ).thenAnswer((_) async => {});
-      // 全市場基本面成功
-      when(
-        () => mockFundamental.syncAllMarketValuation(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mockFundamental.syncAllMarketRevenue(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      // 上櫃自選：watchlist 空 → 早退（getWatchlist 已 stub 回空）
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-      // 財報：generic exception
-      when(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('EPS format changed'));
-
-      final service = buildService(fundamental: mockFundamental);
-      final result = await service.runDailyUpdate(forDate: tradingDay);
-
-      expect(result.success, isTrue);
-      expect(result.errors, anyElement(contains('財報')));
     });
   });
 
@@ -1462,34 +1420,6 @@ void main() {
     });
   });
 
-  // 步驟 4.7 的 rate limit 止血旗標翻不起來 —— record `.wait` 包掉例外型別
-  //
-  // 修正前 update_service.dart 用 Dart record 的 `.wait` 平行跑損益表與資產
-  // 負債表（現已改 `Future.wait<int?>`）。record `.wait` 在任一支失敗時拋的是
-  // **ParallelWaitError**，不是底層例外，於是 `on RateLimitException` 永遠不會觸發。
-  //
-  // 2026-07-27 實跑驗證（非推理）：
-  //   A record.wait  → 落 generic，型別 ParallelWaitError<(int?, int?), ...>
-  //   B Future.wait  → 分型 catch 命中
-  //   C 兩者皆錯     → Future.wait 拋清單中第一個
-  //   D             → Future.wait 仍等所有 future 結束，不留 unhandled error
-  //
-  // 影響：`UpdateResult.recordError` 的 `if (exception is RateLimitException)`
-  // 判不到 → `hasRateLimitError` 恆為 false → 今日頁的限流專屬提示永遠不亮，
-  // 使用者只看到一般警告數。
-  //
-  // 步驟 4.7 是全流程 FinMind 用量最大的一步（2026-07-27 實測 338/384 = 88%），
-  // 止血旗標偏偏死在這裡。
-  //
-  // **嚴重度校正**：一併查過的兩項後果不成立，故非 high——
-  //   步驟 4.8 的 warning/insider repo 一行 FinMind 都沒有（只有 TWSE/TPEx，
-  //   額度 10000），不存在「繼續打爆掉的 API」；且額度用完後
-  //   finmind_client 的 checkBudget 在發網路請求前就擋下。
-  //   真正的損害只有錯誤分類與 UI 提示。
-  //
-  // 當時掃過全部 16 處 record `.wait`：只有財報那處落在有 `on RateLimitException`
-  // 的 try 裡。步驟 4 平行組那處包的四個 helper 各自有內部 try/catch 並自行設
-  // rateLimitedAbort，例外不會逸出——**不是同型，別順手改**。
   // 2026-08-01 實機(run #123 force):額度 600/600 時 getStockList 拋
   // RateLimitException,syncer 按慣例 rethrow,但當時 _syncStockList 是唯一
   // **完全沒有** try/catch 的 pipeline 步驟——整輪「未捕捉例外」硬摔,
@@ -1513,133 +1443,20 @@ void main() {
     });
   });
 
-  group('步驟 4.7：rate limit 例外分型', () {
-    test('🚨 財報同步撞限流時 hasRateLimitError 必須為 true', () async {
+  // 當季資產負債表的來源是證交所 openapi，跟每日行情同一家：被限流要止血；
+  // 其他失敗沒有別的來源可退，必須記進 errors
+  group('步驟 4.7：全市場資產負債表', () {
+    late MockMarketDataRepository marketData;
+
+    setUp(() {
       when(
         () => mockTdcc.getAllHoldingDistribution(),
       ).thenAnswer((_) async => {});
-      when(
-        () => mockPriceRepo.syncAllPricesForDate(
-          any(),
-          force: any(named: 'force'),
-          ledger: any(named: 'ledger'),
-        ),
-      ).thenAnswer(
-        (_) async => MarketSyncResult(
-          count: 3,
-          candidates: const ['2330', '2317', '2454'],
-          dataDate: tradingDay,
-        ),
-      );
       when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-
-      final mockFundamental = MockFundamentalRepository();
-      when(
-        () => mockFundamental.syncAllMarketValuation(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mockFundamental.syncAllMarketRevenue(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      // 損益表那支撞限流；資產負債表正常 —— 正是 record `.wait` 會包掉的情境
-      when(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException());
-
-      final service = buildService(fundamental: mockFundamental);
-      final result = await service.runDailyUpdate(forDate: tradingDay);
-
-      expect(
-        result.hasRateLimitError,
-        isTrue,
-        reason:
-            'record `.wait` 把 RateLimitException 包成 ParallelWaitError，'
-            '`on RateLimitException` 接不到 → 旗標死在 FinMind 用量最大的那一步',
-      );
-      expect(
-        result.errors.any((e) => e.contains('rate limit')),
-        isTrue,
-        reason: '錯誤訊息要保留 rate limit 分類，否則事後追查配額問題語意消失',
-      );
-    });
-  });
-
-  // 步驟 4.7 的目標清單來自單一「最舊優先」佇列（2026-09-05）：自選＋熱門優先，
-  // 其餘全市場依 INCOME 最新日期由舊到新（`FundamentalSyncer.selectFinancialBacklog`）。
-  //
-  // 這組測試守的是**接線**：佇列算出來卻沒接進同步呼叫、或算出的額度沒真的傳
-  // 下去，都是靜默 no-op——日誌照印、測試照綠，而覆蓋率原地不動。
-  group('financialQuotaForBudget(額度感知,2026-09-05 收成單一數字)', () {
-    // 背景:2026-08-05 季報季全市場同時變 needy → 單輪 488 次呼叫吃掉 82%
-    // 小時額度,連點更新即 402。reserve 200 就是為此存在。
-    test('🚨 整點滿額度:取滿上限,且總支出必留 reserve', () {
-      final limit = UpdateService.financialQuotaForBudget(
-        usage: (used: 0, budget: 600),
-      );
-      expect(limit, ApiConfig.financialSyncMaxCount);
-      expect(
-        600 - limit * 2,
-        greaterThanOrEqualTo(ApiConfig.financialBackfillReserve),
-        reason: '財報支出後必須留 reserve 給本輪其餘步驟+下一次手動更新',
-      );
+      marketData = MockMarketDataRepository();
     });
 
-    test('🚨 同小時第二輪:額度耗到 reserve 內 → 0(快速通過)', () {
-      expect(
-        UpdateService.financialQuotaForBudget(usage: (used: 450, budget: 600)),
-        0,
-      );
-      expect(
-        UpdateService.financialQuotaForBudget(usage: (used: 650, budget: 600)),
-        0,
-        reason: 'sliding 窗內可能已超額，相減會是負的，不得回負數',
-      );
-    });
-
-    test('部分額度:(600-300-200)/2 = 50', () {
-      expect(
-        UpdateService.financialQuotaForBudget(usage: (used: 300, budget: 600)),
-        50,
-      );
-    });
-
-    test('usage null(未掛 tracker)→ 回上限(量不到≠沒額度)', () {
-      expect(
-        UpdateService.financialQuotaForBudget(usage: null),
-        ApiConfig.financialSyncMaxCount,
-      );
-    });
-
-    test('單調性：已用越多、可補越少，且永不超過上限', () {
-      var prev = ApiConfig.financialSyncMaxCount + 1;
-      for (var used = 0; used <= 700; used += 7) {
-        final limit = UpdateService.financialQuotaForBudget(
-          usage: (used: used, budget: 600),
-        );
-        expect(limit, inInclusiveRange(0, ApiConfig.financialSyncMaxCount));
-        expect(limit, lessThanOrEqualTo(prev), reason: 'used=$used 時反而變多了');
-        prev = limit;
-      }
-      expect(prev, 0, reason: '額度用滿後應收斂到 0');
-    });
-  });
-
-  group('步驟 4.7：財報回填單一佇列', () {
-    /// 上市候選遠多於 `financialSyncMaxCount`，模擬正式環境
-    /// （2026-07-27 日誌：上市候選 1372 檔 vs 上限 150）
-    final twseCandidates = [for (var i = 0; i < 400; i++) '${2000 + i}'];
-    const otcSymbol = '5471'; // 松翰，上櫃、無財報
-
-    MockFundamentalRepository buildFundamentalMock() {
+    MockFundamentalRepository fundamental() {
       final mock = MockFundamentalRepository();
       when(
         () => mock.syncAllMarketValuation(any(), force: any(named: 'force')),
@@ -1647,217 +1464,128 @@ void main() {
       when(
         () => mock.syncAllMarketRevenue(any(), force: any(named: 'force')),
       ).thenAnswer((_) async => 0);
-      when(
-        () => mock.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mock.syncOtcValuation(
-          any(),
-          date: any(named: 'date'),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mock.syncOtcRevenue(any(), force: any(named: 'force')),
-      ).thenAnswer((_) async => 0);
       return mock;
     }
 
-    void stubCandidates(List<String> candidates) {
+    Future<UpdateResult> run() => buildService(
+      fundamental: fundamental(),
+      marketData: marketData,
+    ).runDailyUpdate(forDate: tradingDay);
+
+    test('失敗要記進 errors，不中止整輪', () async {
       when(
-        () => mockPriceRepo.syncAllPricesForDate(
-          any(),
-          force: any(named: 'force'),
-          ledger: any(named: 'ledger'),
-        ),
-      ).thenAnswer(
-        (_) async => MarketSyncResult(
-          count: candidates.length,
-          candidates: candidates,
-          dataDate: tradingDay,
-        ),
-      );
+        () => marketData.syncMarketWideBalanceSheets(),
+      ).thenAnswer((_) async => throw Exception('t187ap07 改版'));
+      final result = await run();
+      expect(result.success, isTrue);
+      expect(result.errors, anyElement(startsWith('資產負債表同步失敗')));
+      expect(result.hasRateLimitError, isFalse);
+    });
+
+    test('撞限流：標限流', () async {
+      when(
+        () => marketData.syncMarketWideBalanceSheets(),
+      ).thenAnswer((_) async => throw const RateLimitException());
+      final result = await run();
+      expect(result.hasRateLimitError, isTrue);
+    });
+  });
+
+  group('步驟 5.6：單季財報與過去的權益總計', () {
+    late MockFinancialStatementSyncer financials;
+
+    setUp(() {
       when(
         () => mockTdcc.getAllHoldingDistribution(),
       ).thenAnswer((_) async => {});
-    }
-
-    test('🚨 上櫃候選排在上市之後仍須拿到財報同步——不靠專屬名額，靠最舊優先', () async {
-      // 上市候選全部已新鮮、上櫃那檔無資料：舊的「取候選前 150」會把名額全給上市
-      // 再被下游新鮮度過濾清空；單一佇列下無資料者排隊首
-      final fresh = TaiwanCalendar.expectedLatestReportQuarter(DateTime.now());
-      stubCandidates([...twseCandidates, otcSymbol]);
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
+      financials = MockFinancialStatementSyncer();
       when(
-        () => mockDb.getLatestFinancialDataDatesBatch(any(), any()),
-      ).thenAnswer((_) async => {for (final s in twseCandidates) s: fresh});
-
-      final mockFundamental = buildFundamentalMock();
-      final service = buildService(fundamental: mockFundamental);
-      await service.runDailyUpdate(forDate: tradingDay);
-
-      verify(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: otcSymbol,
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
+        () => financials.syncMissingIncome(
+          date: any(named: 'date'),
+          priority: any(named: 'priority'),
         ),
-      ).called(1);
+      ).thenAnswer((_) async => 0);
+      when(
+        () => financials.syncEquityHistory(date: any(named: 'date')),
+      ).thenAnswer((_) async => 0);
     });
 
-    test('🚨 額度吃緊時回填必須縮量（守接線：算出的上限要真的傳下去）', () async {
-      stubCandidates([
-        ...twseCandidates,
-        for (var i = 0; i < 60; i++) '${5400 + i}',
-      ]);
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-      when(
-        () => mockDb.getLatestFinancialDataDatesBatch(any(), any()),
-      ).thenAnswer((_) async => const {});
+    Future<UpdateResult> run() => buildService(
+      financials: financials,
+    ).runDailyUpdate(forDate: tradingDay);
 
-      // used=60 → affordable=(600-60-200)/2=170。若接線漏掉、仍傳上限 200，
-      // 這裡會是 200；若退回舊的固定值也不會剛好 170。
-      final tracker = ApiBudgetTracker();
-      for (var i = 0; i < 60; i++) {
-        tracker.recordCall(ApiVendor.finMind);
-      }
-      final finMind = FinMindClient(budgetTracker: tracker);
-      addTearDown(finMind.close);
-
-      final mockFundamental = buildFundamentalMock();
-      final service = buildService(
-        fundamental: mockFundamental,
-        finMind: finMind,
-      );
-      await service.runDailyUpdate(forDate: tradingDay);
-
-      final synced = verify(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: captureAny(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).captured.cast<String>();
-
-      expect(
-        synced.length,
-        170,
-        reason: '熱門 15 檔計入上限，其餘 155 個名額給最舊優先；總數必須等於算出的額度',
-      );
-      expect(
-        synced,
-        containsAll(DefaultStocks.popularStocks),
-        reason:
-            '熱門股不在候選池，只能經由 priority 進來；接線若把 priority 丟掉，'
-            '名額會被候選補滿、總數仍是 170 而這裡轉紅',
-      );
-    });
-
-    test('🚨 額度耗至 reserve 內:財報整段跳過(同小時第二輪不再 402)', () async {
-      stubCandidates([...twseCandidates, otcSymbol]);
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-      when(
-        () => mockDb.getLatestFinancialDataDatesBatch(any(), any()),
-      ).thenAnswer((_) async => const {});
-
-      final tracker = ApiBudgetTracker();
-      for (var i = 0; i < 520; i++) {
-        tracker.recordCall(ApiVendor.finMind);
-      }
-      final finMind = FinMindClient(budgetTracker: tracker);
-      addTearDown(finMind.close);
-
-      final mockFundamental = buildFundamentalMock();
-      final service = buildService(
-        fundamental: mockFundamental,
-        finMind: finMind,
-      );
-      await service.runDailyUpdate(forDate: tradingDay);
-
-      verifyNever(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
-    });
-
-    test('🚨 自選股必須經由 priority 進回填，且額度吃緊時先截熱門、不截自選', () async {
-      // priority = {...watchlist, ...popular}：自選在前。used=380 → limit=10，
-      // priority 有 1+15=16 檔 → 只同步前 10 檔。自選那檔不在候選池、也不是熱門，
-      // 只有 priority 這條路能到它；若接線漏掉 watchlist、或 popular 排在前面，這裡轉紅
-      const watched = '5471';
+    test('自選與熱門優先，排在當日資料之後、評分之前', () async {
       when(() => mockDb.getWatchlist()).thenAnswer(
-        (_) async => [WatchlistEntry(symbol: watched, createdAt: tradingDay)],
+        (_) async => [WatchlistEntry(symbol: '5471', createdAt: tradingDay)],
       );
-      stubCandidates(twseCandidates);
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-      when(
-        () => mockDb.getLatestFinancialDataDatesBatch(any(), any()),
-      ).thenAnswer((_) async => const {});
+      final result = await run();
+      expect(result.errors, isNot(anyElement(contains('單季財報'))));
 
-      final tracker = ApiBudgetTracker();
-      for (var i = 0; i < 380; i++) {
-        tracker.recordCall(ApiVendor.finMind);
-      }
-      final finMind = FinMindClient(budgetTracker: tracker);
-      addTearDown(finMind.close);
-
-      final mockFundamental = buildFundamentalMock();
-      final service = buildService(
-        fundamental: mockFundamental,
-        finMind: finMind,
-      );
-      await service.runDailyUpdate(forDate: tradingDay);
-
-      final synced = verify(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: captureAny(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
+      final captured = verifyInOrder([
+        () => mockRefetcher.refetchPending(
+          today: any(named: 'today'),
+          ledger: any(named: 'ledger'),
         ),
-      ).captured.cast<String>();
-
-      expect(synced.length, 10, reason: 'limit=(600-380-200)/2=10');
-      expect(synced, contains(watched), reason: '自選股在 priority 最前，截斷截的是熱門股');
-      expect(
-        synced.where(DefaultStocks.popularStocks.contains).length,
-        9,
-        reason: '剩下 9 個名額給熱門股，回填一檔都沒有',
-      );
+        () => financials.syncMissingIncome(
+          date: tradingDay,
+          priority: captureAny(named: 'priority'),
+        ),
+        () => financials.syncEquityHistory(date: tradingDay),
+        () => mockScoring.scoreStocksInIsolate(
+          candidates: any(named: 'candidates'),
+          date: any(named: 'date'),
+          batchData: any(named: 'batchData'),
+          watchlistSymbols: any(named: 'watchlistSymbols'),
+        ),
+      ]).captured;
+      expect(captured[1].single, {'5471', ...DefaultStocks.popularStocks});
     });
 
-    test('🚨 低波動、無 INCOME 的上市股必須排在「已新鮮的候選」前面——名額不是給波動度的', () async {
-      // 生產實況(2026-09-05 app DB):460 檔只有官方批次給的資產負債表、零 EPS,
-      // 其中 18 檔當天有評分且全是上市大型低波動股(台灣大 3045、群光 2385…)。
-      // live 路徑的候選依波動度降冪,上市名額窗取前 N → 這些股票永遠排不進去;
-      // 本週五輪實測被回填的 102 檔裡 0 檔來自那 460 檔。
-      const starved = '3045';
-      final fresh = TaiwanCalendar.expectedLatestReportQuarter(DateTime.now());
-      // 名額窗塞滿「已新鮮」的高波動候選,餓死的那檔排在最後
-      final volatileFresh = [for (var i = 0; i < 400; i++) '${2000 + i}'];
-      stubCandidates([...volatileFresh, starved]);
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
+    test('單季財報失敗：記錯，權益總計照抓、照常評分', () async {
       when(
-        () => mockDb.getLatestFinancialDataDatesBatch(any(), any()),
-      ).thenAnswer((_) async => {for (final s in volatileFresh) s: fresh});
+        () => financials.syncMissingIncome(
+          date: any(named: 'date'),
+          priority: any(named: 'priority'),
+        ),
+      ).thenAnswer((_) async => throw const NetworkException('逾時'));
+      final result = await run();
 
-      final mockFundamental = buildFundamentalMock();
-      final service = buildService(fundamental: mockFundamental);
-      await service.runDailyUpdate(forDate: tradingDay);
-
+      expect(result.success, isTrue);
+      expect(result.errors, anyElement(startsWith('單季財報同步失敗')));
+      expect(result.hasRateLimitError, isFalse);
       verify(
-        () => mockFundamental.syncFinancialStatements(
-          symbol: starved,
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
+        () => financials.syncEquityHistory(date: any(named: 'date')),
+      ).called(1);
+      verify(
+        () => mockScoring.scoreStocksInIsolate(
+          candidates: any(named: 'candidates'),
+          date: any(named: 'date'),
+          batchData: any(named: 'batchData'),
+          watchlistSymbols: any(named: 'watchlistSymbols'),
         ),
       ).called(1);
+    });
+
+    test('過去的權益總計失敗：記錯', () async {
+      when(
+        () => financials.syncEquityHistory(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw const NetworkException('逾時'));
+      final result = await run();
+      expect(result.success, isTrue);
+      expect(result.errors, anyElement(startsWith('過去的權益總計同步失敗')));
+    });
+
+    test('本輪已被限流：不再發請求', () async {
+      when(
+        () => mockStockRepo.syncStockList(),
+      ).thenThrow(const RateLimitException());
+      await run();
+      verifyNever(
+        () => financials.syncMissingIncome(
+          date: any(named: 'date'),
+          priority: any(named: 'priority'),
+        ),
+      );
     });
   });
 

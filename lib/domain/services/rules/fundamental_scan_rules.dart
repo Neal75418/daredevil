@@ -385,10 +385,8 @@ class EPSYoYSurgeRule extends StockRule with FundamentalTechnicalFilter {
     if (latestEps == null || latestEps <= 0) return null;
 
     // 找去年同季（用季度編號比較）
-    // FinancialDataEntry.date 為季度截止日（FinMind 損益表回傳日曆日期如
-    // 2024-03-31，由 parseQuarterDate 的非 "YYYY-QN" 分支原樣解析），
-    // 例如 Q1 = 3月, Q2 = 6月, Q3 = 9月, Q4 = 12月，非申報日期。
-    // (month - 1) ~/ 3 對季末(3/6/9/12)與季初(1/4/7/10)月份都映射到季度編號 0~3，故仍正確。
+    // FinancialDataEntry.date 是季末日（Q1 = 3/31、Q4 = 12/31），不是申報日；
+    // (month - 1) ~/ 3 得到季別編號 0~3。
     final latestQuarter = (latest.date.month - 1) ~/ 3;
     double? lastYearEps;
     for (int i = FundamentalParams.epsQuarterOffset; i < eps.length; i++) {

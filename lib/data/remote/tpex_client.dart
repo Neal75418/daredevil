@@ -1175,8 +1175,8 @@ class TpexClient {
 
   /// 上櫃全市場資產負債表(mopsfin_t187ap07_O_*,六業別合併)
   ///
-  /// 與 [TwseClient.getAllBalanceSheets] 同構。2026-08-16 接入,取代
-  /// FinMind 逐檔的 BalanceSheet。⚠️ 金額單位千元,由 model 轉成元。
+  /// 與 [TwseClient.getAllBalanceSheets] 同構。
+  /// ⚠️ 金額單位千元,由 model 轉成元。
   Future<List<MarketWideFinancial>> getAllBalanceSheets() {
     return MarketClientMixin.executeRequest(_tag, '資產負債表', () async {
       const cacheKey = 'balanceSheets';

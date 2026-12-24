@@ -28,7 +28,7 @@
 |:---|:---|:---|
 | 新增或修改規則 | 完整管線 `./scripts/calibrate.sh` | ~45–75 分鐘 |
 | 回補了新的歷史資料 | 完整管線 | 同上 |
-| 要補基本面（EPS/ROE/PE/PBR） | `BACKFILL_SKIP_FUNDAMENTALS=0 ./scripts/calibrate-retry.sh` | **~13 小時** |
+| 要補基本面（EPS/ROE/PE/PBR） | `BACKFILL_SKIP_FUNDAMENTALS=0 ./scripts/calibrate-retry.sh` | **~8.5 小時** |
 | 改統計方法或 gate 閾值 | 只跑 `dart run tool/recalibrate.dart` | 數秒 |
 | 以上都沒發生 | 不用跑 | — |
 
@@ -53,7 +53,7 @@ n=11,742）；那是資料變了，不是時間到了。
 | 它說 | 意思 | 該做 |
 |:---|:---|:---|
 | N 條無 replay 樣本，**但所需資料都在** | 規則比上次 replay 新 | 重跑 Stage 2（約 12 分） |
-| N 條**需要 FinMind 基本面資料** | 老問題，要額度 | 通常不動；要補才 `BACKFILL_SKIP_FUNDAMENTALS=0` |
+| N 條**需要基本面資料** | 老問題，要額度 | 通常不動；要補才 `BACKFILL_SKIP_FUNDAMENTALS=0` |
 | N 條**這條管線抓不到資料** | 集保／內部人／警示股／新聞無 backfill phase；52 週的回放沒有除權除息配發資料（見下） | 忽略，重跑無效（52 週見下方警告） |
 
 > ⚠️ **WEEK_52_HIGH／WEEK_52_LOW（2026-10 起）**：52 週改用除權除息配發表的除權息參考價還原後判斷，
@@ -100,8 +100,8 @@ replay **12–60 分**（實測增量情境 12 分,腳本 banner 保守估 30–
 **合計約 45 分鐘**；缺口更大時 backfill 會拉長，故實務上抓 45–75 分。
 
 **基本面預設跳過**（`BACKFILL_SKIP_FUNDAMENTALS` 預設 `1`）。revenue /
-financial / valuation 三個 phase 需約 7,710 次 FinMind 呼叫、額度 600/hr
-（工具自己估 ~12h51m），單次跑不完，而撞限流會 **abort 整個 backfill**——
+valuation 兩個 phase 需約 5,140 次 FinMind 呼叫（每檔各一次）、額度 600/hr
+（約 8.5 小時；financial 走證交所財務比較，不吃額度），單次跑不完，而撞限流會 **abort 整個 backfill**——
 連帶讓下一輪只打 1 次的 stock_list 也被鎖在門外。要補時明確 opt-in：
 
 ```bash

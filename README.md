@@ -81,7 +81,7 @@ _See what changed, without noise._
 | 台股日價 | TWSE / TPEX 官方 API；FinMind 做上櫃個股與櫃買指數的歷史回補 | 每日 |
 | 法人籌碼 | TWSE T86 / TPEX（免費全市場）                          | 每日 |
 | 外資持股 | TWSE / TPEX（免費全市場）；上櫃 ETF 用公開資訊觀測站   | 每日 |
-| 基本面   | TWSE / TPEX / FinMind                                  | 每日 |
+| 基本面   | TWSE / TPEX / 公開資訊觀測站；營收與估值的個股回補用 FinMind | 每日 |
 | 集保分布 | TDCC                                                   | 每週 |
 | 新聞     | 多源 RSS                                               | 即時 |
 | 盤中報價 | TWSE MIS：App 開著時抓畫面上顯示的股票；有還沒觸發的到價提醒（高於／低於）時另查那些股票——App 開著時由 App 查，macOS 另有 launchd 排程（App 關著也跑） | 畫面約 15 秒一輪（股票多時拉長）；到價提醒每 5 分鐘 |

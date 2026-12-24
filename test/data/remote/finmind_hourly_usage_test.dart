@@ -17,7 +17,7 @@
 //      與 _tpex.getAllMonthlyRevenue()，全市場各 1 次
 //   ② 據此估「尖峰 500/600、餘裕僅 100」→ 前提整個是錯的
 //   ③ 據此建議「上櫃財報配額只能設 50 慢慢回填」→ 為了遷就不存在的壓力
-// 實際上 FinMind 唯一的 per-symbol 消耗只有 getFinancialStatements。
+// 實際上當時 FinMind 唯一的 per-symbol 消耗只有逐檔財報。
 //
 // 三次都是靜態讀 code 推估。要停止這種錯誤，需要的是**真實數字**，
 // 所以把 tracker 的計數接出來。

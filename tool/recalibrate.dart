@@ -786,18 +786,18 @@ void _printReplayContext(Database db) {
     // 無效建議,會讓人以為問題出在沒跑夠。
     bool notBackfillable(String id) =>
         CalibrationThresholds.notBackfillableReasons.contains(id);
-    bool needsFinMind(String id) =>
+    bool needsFundamentalData(String id) =>
         CalibrationThresholds.fundamentalsDependentReasons.contains(id);
 
     final unfixable = coverage.uncalibrated.where(notBackfillable).toList();
     final needsFundamentals = coverage.uncalibrated
-        .where(needsFinMind)
+        .where(needsFundamentalData)
         .toList();
     // 三群而非兩群(2026-08-23 code review):既不是「抓不到」也不是「要基本
     // 面」→ 資料都在,只是這條規則比上次 replay 新。解是重跑 Stage 2,不是
-    // 燒十幾小時 FinMind 額度。2026-08 的 BREAK_MA20 / RECLAIM_MA20 正是如此。
+    // 燒好幾個小時的 FinMind 額度。2026-08 的 BREAK_MA20 / RECLAIM_MA20 正是如此。
     final needsReplay = coverage.uncalibrated
-        .where((id) => !notBackfillable(id) && !needsFinMind(id))
+        .where((id) => !notBackfillable(id) && !needsFundamentalData(id))
         .toList();
 
     if (needsReplay.isNotEmpty) {
@@ -809,7 +809,7 @@ void _printReplayContext(Database db) {
       );
     }
     if (needsFundamentals.isNotEmpty) {
-      print('   ⚠️  ${needsFundamentals.length} 條需要 FinMind 基本面資料:');
+      print('   ⚠️  ${needsFundamentals.length} 條需要基本面資料:');
       print('      ${_previewIds(needsFundamentals)}');
       print('      → 補得到但很貴(額度 600/hr;實際次數跑 BACKFILL_DRY_RUN=1');
       print('        看 FinMind calls total):');

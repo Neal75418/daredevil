@@ -1,4 +1,5 @@
 import 'package:daredevil/core/constants/data_freshness.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 
 /// 休市日資料的來源
@@ -310,38 +311,10 @@ class TaiwanCalendar {
     return current;
   }
 
-  /// 此刻應已發布的最新一季財報的**季度起始日**
-  ///
-  /// 依台股申報期限（Q1→5/15、Q2→8/14、Q3→11/14、年報→3/31）取保守月界。
-  /// 與 financial_data 儲存的**季度截止日**（如 Q1 = 3/31）比較時，用
-  /// `!latestDate.isBefore(expected)` 判斷「已有該季」——截止日必不早於
-  /// 自身季度起始日、且早於下一季起始日。
-  ///
-  /// 新鮮度檢查必須用這個（發布行事曆感知），不能用「距今 N 天」啟發式：
-  /// 財報日期是季度截止日，發布後只有 ~2-6 週會通過天數檢查，其餘時間
-  /// 每次更新都會重抓（2026-07-14 實測損益表因此每輪多燒 54 檔 FinMind）。
-  static DateTime expectedLatestReportQuarter(DateTime now) {
-    final month = now.month;
-    if (month >= 5 && month < 8) {
-      return DateTime(now.year, 1, 1); // Q1（5/15 截止申報）
-    } else if (month >= 8 && month < 11) {
-      return DateTime(now.year, 4, 1); // Q2（8/14）
-    } else if (month >= 11) {
-      return DateTime(now.year, 7, 1); // Q3（11/14）
-    } else if (month == 4) {
-      return DateTime(now.year - 1, 10, 1); // Q4/年報（3/31 已截止）
-    }
-    // 1-3 月：年報 3/31 尚未截止，只能期待前一年 Q3。
-    // ⚠️ 必須回 Q3 自身起始 7/1、不能回 10/1——Q3 截止日 9/30 < 10/1
-    // 會被判「缺最新季」，1-3 月每輪更新都重抓（繼承 bug，review 修正）。
-    return DateTime(now.year - 1, 7, 1);
-  }
-
   /// 此刻應已有的最新一個交易日收盤資料日（回傳該日 0 點）
   ///
   /// 交易日 [DataFreshness.dailyDataReadyHour] 點後是當天；之前、或非交易日，
-  /// 是前一個交易日。與 [expectedLatestReportQuarter] 同理由：「資料落後」
-  /// 必須行事曆感知——週一早上的上週五資料、連假後的節前資料都不算過期。
+  /// 是前一個交易日。「資料落後」必須行事曆感知——週一早上的上週五資料、連假後的節前資料都不算過期。
   static DateTime expectedLatestTradingDataDate(DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
     if (isTradingDay(today) && now.hour >= DataFreshness.dailyDataReadyHour) {
@@ -362,12 +335,34 @@ class TaiwanCalendar {
     return behind;
   }
 
+  /// 到 [date] 為止，申報期限已經過了 [DataFreshness.financialReportGraceDays]
+  /// 天的最新一季財報（季末日）
+  ///
+  /// 期限：前三季是季末後 45 天（5/15、8/14、11/14），年報是次年 3/31。
+  static DateTime latestDueReportQuarterEnd(DateTime date) {
+    var quarterEnd = DateContext.quarterEnd(date.year, (date.month - 1) ~/ 3);
+    while (true) {
+      final deadline = quarterEnd.month == 12
+          ? DateTime(quarterEnd.year + 1, 3, 31)
+          : DateTime(quarterEnd.year, quarterEnd.month, quarterEnd.day + 45);
+      final due = DateTime(
+        deadline.year,
+        deadline.month,
+        deadline.day + DataFreshness.financialReportGraceDays,
+      );
+      if (!due.isAfter(date)) return quarterEnd;
+      quarterEnd = DateContext.quarterEnd(
+        quarterEnd.year,
+        quarterEnd.month ~/ 3 - 1,
+      );
+    }
+  }
+
   /// 此刻應已公布的最新一個「月營收」月份（回傳該月 1 日）
   ///
   /// 台股月營收於次月 10 日前公布。10 日當天視為未截止（保守：避免當天
   /// 早上尚未公布就誤判「缺最新月」而重抓），故 10 日含以前只能期待上上月。
-  /// 與 [expectedLatestReportQuarter] 同理由：新鮮度檢查必須行事曆感知，
-  /// 不能用「距今 N 天」啟發式。
+  /// 新鮮度檢查必須行事曆感知，不能用「距今 N 天」啟發式。
   static DateTime expectedLatestRevenueMonth(DateTime now) {
     final monthsBack = now.day > 10 ? 1 : 2;
     return DateTime(now.year, now.month - monthsBack, 1);

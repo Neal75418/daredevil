@@ -1,21 +1,12 @@
-// 全市場財報解析(2026-08-16)
+// 全市場資產負債表解析（t187ap07，六業別 × 兩市場，最新一季）
 //
-// **為什麼要接**:財報是 FinMind 額度的唯一瓶頸——逐檔、且損益表與資產
-// 負債表各一次。129 檔待回填就是 258 次呼叫,佔小時額度 43%,實測當天
-// 因額度保留只跑了 10 檔(日誌:「財報回填縮量: 上市 129 檔…已用 142/600」)。
-//
-// 而 TWSE/TPEx 有免費的全市場端點:t187ap06(綜合損益表)、t187ap07
-// (資產負債表),各六業別,合計上市 975 + 上櫃 863 筆。
-//
-// **範圍只到資產負債表**(2026-08-16 切換來源時發現的兩個陷阱):
-//   1. **單位差 1000 倍**:FinMind Equity 299,322,066,000(元)vs
-//      TWSE 權益總計 299,322,066(千元)。
-//   2. **損益表是年度累計、FinMind 是單季**:實測台泥 GrossProfit
-//      Q1 6,208,390 + Q2 6,783,334 = 12,991,724 千元,恰為 TWSE 的
-//      「營業毛利」。把累計值混進以單季為語意的 financial_data,會讓
-//      2026-08-16 才改成同季 YoY 的 EPS 規則靜默錯亂(數字看起來都合理)。
-//      EPS 更不能單純相減——它用加權平均股數計算。
-//   故損益表維持 FinMind,本 model 只處理 BALANCE。
+// 兩個陷阱：
+//   1. **單位差 1000 倍**：financial_data 存元，端點給千元。
+//   2. **損益表是年度累計**：實測台泥單季營業毛利 Q1 6,208,390 +
+//      Q2 6,783,334 = 12,991,724 千元，恰為 t187ap06 的「營業毛利」。把累計值
+//      混進以單季為語意的 financial_data，會讓同季 YoY 的 EPS 規則靜默錯亂
+//      （數字看起來都合理）。EPS 更不能單純相減——它用加權平均股數計算。
+//   故本 model 只處理 BALANCE，單季損益走 FinancialCompareClient。
 //
 // **只寫兩個欄位**:Equity(ROE 的分母)與 TotalAssets(目前沒有讀取者,
 // 當初一併寫入,無特定保留理由)。
@@ -23,7 +14,7 @@
 // TotalLiabilitiesEquity 等十餘個)全是 0 處消費者,不寫:免費端點隨時可
 // 再抓,不寫沒有不可逆的損失,寫了只是讓已有 99 萬列的表繼續膨脹。
 //
-// **日期**:ROC 年 + 季別 → 季末日,必須與 FinMind 既有資料同格式,
+// **日期**:ROC 年 + 季別 → 季末日,必須與 financial_data 其他列同格式,
 // 否則 ROE 的近四季合計與 EPS 的去年同季比對會撈不到。
 import 'package:flutter_test/flutter_test.dart';
 
@@ -56,8 +47,7 @@ void main() {
   };
 
   group('日期換算', () {
-    test('🚨 ROC 年季 → 季末日,必須與 FinMind 既有資料同格式', () {
-      // financial_data 實際存的是季末日(實測 2392:2026-06-30、2026-03-31)
+    test('🚨 ROC 年季 → 季末日,必須與 financial_data 其他列同格式', () {
       final rows = MarketWideFinancial.parseBalance(balanceRow);
       expect(rows.first.date, DateTime(2026, 6, 30));
     });
@@ -76,10 +66,9 @@ void main() {
   });
 
   group('資產負債表', () {
-    test('🚨 單位必須轉成「元」——與 FinMind 既有資料一致', () {
-      // 實測 DB(FinMind 來源):1101 的 Equity = 299,322,066,000 元
-      // 而 TWSE 給的是 299,322,066 千元 —— 差 1000 倍。混寫會讓 ROE
-      // 的分母差三個數量級,而且不會有任何錯誤訊息
+    test('🚨 單位必須轉成「元」——與 financial_data 其他列一致', () {
+      // 端點給的是 299,322,066 千元。混寫會讓 ROE 的分母差三個數量級,
+      // 而且不會有任何錯誤訊息
       final rows = MarketWideFinancial.parseBalance(balanceRow);
       final byType = {for (final r in rows) r.dataType: r.value};
       expect(byType['Equity'], 299322066000.0, reason: 'ROE 的分母,單位=元');
@@ -95,7 +84,7 @@ void main() {
 
     test('🚨 Equity 取「權益總計」而非「歸屬於母公司業主之權益合計」', () {
       // 兩者在有非控制權益的公司會差很多(台泥 299,322,066 vs 237,429,168),
-      // 而 FinMind 的 Equity 是合併總額——取錯會讓 ROE 系統性偏高
+      // ROE 的分子含非控制權益,分母也要用合併總額——取錯會系統性偏高
       final r = MarketWideFinancial.parseBalance({
         ...balanceRow,
         '歸屬於母公司業主之權益合計': '237429168.00',
@@ -150,14 +139,14 @@ void main() {
   // 有人看到「損益表端點也是免費的」就順手接上去。
   test('🚨 文件:TWSE 損益表是年度累計,不可寫進以單季為語意的 financial_data', () {
     // 2026-08-16 實測(單位:千元)
-    const finMindQ1GrossProfit = 6208390.0; // DB: 6,208,390,000 元
-    const finMindQ2GrossProfit = 6783334.0; // DB: 6,783,334,000 元
+    const q1GrossProfit = 6208390.0;
+    const q2GrossProfit = 6783334.0;
     final twseGrossProfit = double.parse(incomeRow['營業毛利（毛損）淨額'] as String);
 
     expect(
-      finMindQ1GrossProfit + finMindQ2GrossProfit,
+      q1GrossProfit + q2GrossProfit,
       twseGrossProfit,
-      reason: 'TWSE 的「營業毛利」= FinMind Q1 + Q2,證明它是年度累計',
+      reason: 'TWSE 的「營業毛利」= 單季 Q1 + Q2,證明它是年度累計',
     );
 
     // EPS 更不能相減:它用加權平均股數計算,Q1 0.1 + Q2 0.29 = 0.39

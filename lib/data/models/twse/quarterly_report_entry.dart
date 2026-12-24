@@ -10,7 +10,7 @@ import 'package:daredevil/core/utils/logger.dart';
 /// 各養一個 factory。
 ///
 /// 數字口徑(對 live 快照驗證):淨利/營收=千元、EPS=元,**皆為累計制**
-/// (Q2=上半年)。注意 financial_data 的 FinMind EPS 是**單季**值,
+/// (Q2=上半年)。注意 financial_data 的 EPS 是**單季**值,
 /// 口徑不同——YoY 比較須在 DAO 層加總去年各季。
 class QuarterlyReportEntry {
   const QuarterlyReportEntry({

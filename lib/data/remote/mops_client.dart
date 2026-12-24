@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:meta/meta.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/stock_patterns.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
@@ -49,7 +50,8 @@ class MopsMonthlyRevenue {
   final double? ytdYoyGrowth;
 }
 
-/// 公開資訊觀測站(舊版 `mopsov.twse.com.tw`)client:月營收、上櫃 ETF 外資持股。
+/// 公開資訊觀測站(舊版 `mopsov.twse.com.tw`)client:月營收、上櫃 ETF 外資持股、
+/// 過去各季的權益總計。
 ///
 /// **為什麼需要它**:TWSE openapi 彙總表(t187ap05_L)是月批式——申報期
 /// (每月 1~10 日)結束後才切換到新月份;而 MOPS 的 t21sc03 CSV 在申報期
@@ -304,6 +306,122 @@ class MopsClient {
     }
     if (result.isEmpty) {
       throw const ApiException('MOPS 上櫃 ETF 外資持股: 頁面沒有可用的資料列', null);
+    }
+    return result;
+  }
+
+  /// 某一季全市場的權益總計（元），代號 → 值。
+  ///
+  /// openapi 的資產負債表（t187ap07）只有最新一季，過去的季走這裡。那一季
+  /// 還沒公布時回空的；頁面格式不符拋 [ApiException]、整批不收。
+  Future<Map<String, double>> getTotalEquity({
+    required int year,
+    required int quarter,
+    required MopsMarket market,
+  }) {
+    return MarketClientMixin.executeRequest(_tag, '權益總計', () async {
+      final response = await _dio.post<List<int>>(
+        '/mops/web/ajax_t163sb05',
+        data: {
+          'encodeURIComponent': '1',
+          'step': '1',
+          'firstin': '1',
+          'off': '1',
+          'isQuery': 'Y',
+          'TYPEK': market.name,
+          'year': '${year - 1911}',
+          'season': '$quarter'.padLeft(2, '0'),
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      if (response.statusCode != 200 || response.data == null) {
+        throw ApiException(
+          '$_tag 權益總計 error: ${response.statusCode}',
+          response.statusCode,
+        );
+      }
+      final equity = parseTotalEquity(
+        response.data!,
+        quarter: quarter,
+        market: market,
+      );
+      AppLogger.info(
+        _tag,
+        '權益總計 $year Q$quarter(${market.name}): ${equity.length} 家',
+      );
+      return equity;
+    });
+  }
+
+  static final _tableRow = RegExp('<tr[^>]*>(.*?)</tr>', dotAll: true);
+  static final _tableCell = RegExp('<t[hd][^>]*>(.*?)</t[hd]>', dotAll: true);
+
+  /// 解析 t163sb05 的 HTML（純函式，供測試直接餵 bytes）
+  ///
+  /// 頁面依業別分成幾張表，欄數與欄名各不相同（權益叫「權益總計」或「權益
+  /// 總額」），所以每張表照自己的表頭找欄位。逐列驗「資產＝負債＋權益」，有
+  /// 一列對不上就整批不收（實測上市櫃八季、一萬五千多列全部相等）。
+  ///
+  /// 標題只有市場和季別、沒有年度，年度無從核對。
+  @visibleForTesting
+  static Map<String, double> parseTotalEquity(
+    List<int> bytes, {
+    required int quarter,
+    required MopsMarket market,
+  }) {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (text.contains('SECURITY REASONS')) {
+      throw const ApiException('MOPS 回應是 WAF 安全頁', null);
+    }
+    if (text.contains('查詢無資料')) return const {};
+
+    final title =
+        '${market == MopsMarket.sii ? '上市' : '上櫃'}公司第'
+        '${const ['一', '二', '三', '四'][quarter - 1]}季資料';
+    if (!text.contains(title)) {
+      throw ApiException('MOPS 權益總計: 頁面標題不是「$title」', null);
+    }
+
+    final result = <String, double>{};
+    (int, int, int)? columns;
+    for (final row in _tableRow.allMatches(text)) {
+      final cells = [
+        for (final cell in _tableCell.allMatches(row[1]!))
+          cell[1]!.replaceAll(_etfMarkup, ''),
+      ];
+      if (cells.isEmpty) continue;
+      if (cells.first == '公司代號') {
+        final [assets, liabilities, equity] = [
+          for (final name in const ['資產', '負債', '權益'])
+            cells.indexWhere((c) => c == '$name總計' || c == '$name總額'),
+        ];
+        if (assets < 0 || liabilities < 0 || equity < 0) {
+          throw const ApiException('MOPS 權益總計: 表頭找不到需要的欄位', null);
+        }
+        columns = (assets, liabilities, equity);
+        continue;
+      }
+      if (columns == null || !StockPatterns.isValidCode(cells.first)) continue;
+
+      final (assetsAt, liabilitiesAt, equityAt) = columns;
+      final assets = TwParseUtils.parseFormattedDouble(cells[assetsAt]);
+      final liabilities = TwParseUtils.parseFormattedDouble(
+        cells[liabilitiesAt],
+      );
+      final equity = TwParseUtils.parseFormattedDouble(cells[equityAt]);
+      if (assets == null ||
+          liabilities == null ||
+          equity == null ||
+          (assets - liabilities - equity).abs() > 1) {
+        throw ApiException(
+          'MOPS 權益總計: ${cells.first} 的資產不等於負債加權益，疑似欄位錯位',
+          null,
+        );
+      }
+      result[cells.first] = equity * 1000;
+    }
+    if (result.isEmpty) {
+      throw const ApiException('MOPS 權益總計: 頁面沒有可用的資料列', null);
     }
     return result;
   }

@@ -1262,10 +1262,8 @@ class ReplayCalibrator {
   /// 季財報的「實際公布日」（台股揭露期限）：Q1≈5/15、Q2≈8/14、Q3≈11/14、
   /// 年報(Q4)次年 3/31。
   ///
-  /// ⚠️ 刻意「季正規化」而非對輸入日 +45 天 —— 因 codebase 內財報 date 語意不
-  /// 一致（backfill/calibration.db 存季底 3/31…；app 另一路徑 parseQuarterDate
-  /// 存季初 1/1…）。本函式從 month 推季號，對「季初或季底」輸入皆給同一公布日，
-  /// 消除該歧義。[anyDateInQuarter] 是季內任一日。public 供測試。
+  /// ⚠️ 刻意「季正規化」而非對輸入日 +45 天：從 month 推季號，季初或季底的
+  /// 日期都給同一公布日。[anyDateInQuarter] 是季內任一日。public 供測試。
   static DateTime financialVisibleDate(DateTime anyDateInQuarter) {
     final quarter = (anyDateInQuarter.month - 1) ~/ 3; // 0=Q1 .. 3=Q4
     final year = anyDateInQuarter.year;

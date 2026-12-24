@@ -5,7 +5,7 @@
 //
 // Stage 3: Historical data backfill CLI for calibration purposes.
 //
-// 把 2 年（可自訂）的台股歷史資料從 TWSE + FinMind 抓下來寫進獨立的
+// 把 2 年（可自訂）的台股歷史資料從官方端點與 FinMind 抓下來寫進獨立的
 // calibration DB，供 Stage 4 `tool/replay_calibrator.dart` 消費產出
 // `rule_accuracy` 表，再由 `tool/recalibrate.dart` 生成 calibrated
 // rule scores JSON。詳細設計、資料源清單與實測耗時見 docs/CALIBRATION.md。
@@ -33,7 +33,8 @@
 //   2. daily_institutional   via backfillInstitutionalByDate（T86/TPEx 批次）
 //   3. day_trading           via TradingRepository.syncAllDayTradingFromTwse
 //   4. monthly_revenue       via FundamentalRepository.syncMonthlyRevenue
-//   5. financial_data (EPS)  via FundamentalRepository.syncFinancialStatements
+//   5. financial_data (EPS)  via FinancialStatementSyncer.syncIncome
+//                            （證交所財務比較 e 點通，一次 100 家）
 //   6. stock_valuation (PER) via FundamentalRepository.syncValuationData
 //
 // 除權除息不 backfill：52 週新高／新低改用配發表的除權息參考價還原
@@ -44,12 +45,13 @@
 //
 // 價格/法人走 per-day batch（每市場每日 1 call），批間有
 // interDayDelayMs（預設 5000ms）顯式 delay。FinMind 600/hr (with token)
-// 只剩營收/財報/估值 phase 會碰到。
+// 只剩營收/估值 phase 會碰到。
 //
 // ## Resumability
 //
 // 所有 phase 都 idempotent — 價格/法人走 per-day「已達目標列數即跳過」
-// 檢查（resume guard），營收/財報走 existing-data 檢查。script 中途被
+// 檢查（resume guard），營收走 existing-data 檢查，財報每次重抓（約 120 次
+// 請求）。script 中途被
 // kill 可以直接重跑續傳。
 //
 // ## 錯誤處理
@@ -71,6 +73,7 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/remote/financial_compare_client.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
@@ -85,6 +88,7 @@ import 'package:daredevil/domain/repositories/institutional_repository.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
 import 'package:daredevil/domain/repositories/stock_repository.dart';
 import 'package:daredevil/domain/repositories/trading_repository.dart';
+import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
 import 'tool_db.dart';
@@ -170,7 +174,7 @@ class BackfillConfig {
 
   /// 跳過 3 個基本面 phase（revenue / financial / valuation）。
   ///
-  /// 基本面是 FinMind quota 最大宗（~3× 價格用量）。第一階段 walk-forward
+  /// 營收與估值是 FinMind quota 最大宗（每檔各一次）。第一階段 walk-forward
   /// 只驗證價格類規則時可跳過，省下大量配額；基本面留作選配第二階段。
   final bool skipFundamentals;
 
@@ -237,6 +241,7 @@ class BackfillDeps {
     required this.priceRepo,
     required this.institutionalRepo,
     required this.fundamentalRepo,
+    required this.financials,
     this.finMind,
     this.tradingRepo,
   });
@@ -246,6 +251,7 @@ class BackfillDeps {
   final IPriceRepository priceRepo;
   final IInstitutionalRepository institutionalRepo;
   final IFundamentalRepository fundamentalRepo;
+  final FinancialStatementSyncer financials;
 
   /// 當沖 repository — 僅 day_trading phase 需要。
   ///
@@ -414,7 +420,7 @@ class Backfiller {
       if (dayTrading != null) phases.add(dayTrading);
     }
 
-    // 基本面 3 phase 是 FinMind quota 最大宗 — skipFundamentals 時跳過，
+    // 營收與估值是 FinMind quota 最大宗 — skipFundamentals 時跳過，
     // 只跑價格 + 法人（第一階段 walk-forward 只驗價格類規則）。
     if (!config.skipFundamentals) {
       phases.add(
@@ -428,17 +434,7 @@ class Backfiller {
           ),
         ),
       );
-      phases.add(
-        await _runPhase(
-          name: 'financial',
-          symbols: symbols,
-          syncOne: (symbol) => deps.fundamentalRepo.syncFinancialStatements(
-            symbol: symbol,
-            startDate: startDate,
-            endDate: endDate,
-          ),
-        ),
-      );
+      phases.add(await _backfillFinancials(symbols, since: startDate));
       phases.add(
         await _runPhase(
           name: 'valuation',
@@ -458,6 +454,32 @@ class Backfiller {
     final result = BackfillResult(phases: phases, totalDuration: totalDuration);
     _logSummary(result);
     return result;
+  }
+
+  /// 單季財報：一次請求 100 家，不逐檔
+  ///
+  /// 限流已由 syncer 轉成 [NetworkException]，跟其他 phase 一樣往上拋、中止
+  /// 整個 backfill；內容不對只記失敗。
+  Future<PhaseResult> _backfillFinancials(
+    List<String> symbols, {
+    required DateTime since,
+  }) async {
+    _log('');
+    _log('▶️  Phase [financial] — ${symbols.length} symbols');
+    final start = DeviceTime.now();
+    final (:companies, :rows, :error) = await deps.financials.syncIncome(
+      symbols,
+      since: since,
+    );
+    if (error != null) _log('  ⚠️  單季財報有一批沒寫入: $error');
+    return PhaseResult(
+      phase: 'financial',
+      symbolsProcessed: symbols.length,
+      symbolsSucceeded: companies,
+      rowsInserted: rows,
+      failedSymbols: [if (error != null) '$error'],
+      duration: DeviceTime.now().difference(start),
+    );
   }
 
   /// 執行單一 phase — 對所有 symbol 呼叫 [syncOne]
@@ -1297,12 +1319,14 @@ class Backfiller {
       );
     } else {
       _log('    - Revenue:       ${symbols.length} (FinMind per-symbol)');
-      _log('    - Financial:     ${symbols.length} (FinMind per-symbol)');
+      _log(
+        '    - Financial:     ~${(symbols.length / 100).ceil() * 5} (證交所財務比較)',
+      );
       _log('    - Valuation:     ${symbols.length} (FinMind per-symbol)');
     }
-    // FinMind 用量 = 基本面三 phase + (價格走 FinMind 時的每 symbol 一次)
+    // FinMind 用量 = 營收、估值兩 phase + (價格走 FinMind 時的每 symbol 一次)
     final totalFinMind =
-        (config.skipFundamentals ? 0 : symbols.length * 3) +
+        (config.skipFundamentals ? 0 : symbols.length * 2) +
         (config.pricesViaFinMind && !config.onlyDayTrading
             ? symbols.length
             : 0);
@@ -1424,8 +1448,9 @@ Future<int> runBackfillCli(List<String> args) async {
       tpexClient: tpex,
       clock: clock,
     );
+    final mops = MopsClient();
     final fundamentalRepo = FundamentalRepository(
-      mops: MopsClient(),
+      mops: mops,
       db: db,
       finMind: finMind,
       twse: twse,
@@ -1446,6 +1471,11 @@ Future<int> runBackfillCli(List<String> args) async {
       priceRepo: priceRepo,
       institutionalRepo: institutionalRepo,
       fundamentalRepo: fundamentalRepo,
+      financials: FinancialStatementSyncer(
+        database: db,
+        compareClient: FinancialCompareClient(),
+        mopsClient: mops,
+      ),
       finMind: finMind,
       tradingRepo: tradingRepo,
     );

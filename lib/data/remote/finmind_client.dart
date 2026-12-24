@@ -566,42 +566,6 @@ class FinMindClient {
   /// 檢查是否已設定 token
   bool get hasToken => _token?.isNotEmpty ?? false;
 
-  // ==================================================
-  // 延伸市場資料 API
-  // ==================================================
-
-  /// 取得綜合損益表資料
-  ///
-  /// 資料集: TaiwanStockFinancialStatements
-  /// 回傳: 按季度的損益表資料
-  Future<List<FinMindFinancialStatement>> getFinancialStatements({
-    required String stockId,
-    required String startDate,
-    String? endDate,
-  }) => _fetchDateRange(
-    dataset: 'TaiwanStockFinancialStatements',
-    stockId: stockId,
-    startDate: startDate,
-    endDate: endDate,
-    fromJson: FinMindFinancialStatement.tryFromJson,
-  );
-
-  /// 取得資產負債表資料
-  ///
-  /// 資料集: TaiwanStockBalanceSheet
-  /// 回傳: 按季度的資產負債表資料
-  Future<List<FinMindBalanceSheet>> getBalanceSheet({
-    required String stockId,
-    required String startDate,
-    String? endDate,
-  }) => _fetchDateRange(
-    dataset: 'TaiwanStockBalanceSheet',
-    stockId: stockId,
-    startDate: startDate,
-    endDate: endDate,
-    fromJson: FinMindBalanceSheet.tryFromJson,
-  );
-
   /// 釋放底層 Dio HTTP 連線資源。
   ///
   /// 由 Riverpod provider 的 `ref.onDispose` 呼叫；當 `cacheDurationProvider`

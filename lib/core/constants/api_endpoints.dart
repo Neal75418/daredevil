@@ -227,8 +227,7 @@ abstract final class ApiEndpoints {
 
   /// 上市資產負債表(t187ap07_L_業別;後綴同季報)
   ///
-  /// 2026-08-16 接入:取代 FinMind 逐檔的 BalanceSheet——那是額度的唯一
-  /// 瓶頸(129 檔 × 2 = 258 次/輪)。⚠️ 金額單位是**千元**,FinMind 是元。
+  /// ⚠️ 金額單位是**千元**,寫進 financial_data 前由 model 轉成元。
   static String twseBalanceSheet(String suffix) =>
       '$twseOpenDataBaseUrl/v1/opendata/t187ap07_L_$suffix';
 
