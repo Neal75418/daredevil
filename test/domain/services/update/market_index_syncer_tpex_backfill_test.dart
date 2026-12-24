@@ -32,6 +32,8 @@ class _FixedClock implements AppClock {
 }
 
 void main() {
+  setUpAll(() => registerFallbackValue(DateTime(2020)));
+
   final now = DateTime(2026, 7, 22);
   late MockAppDatabase mockDb;
   late MockTwseClient mockTwse;
@@ -74,6 +76,9 @@ void main() {
       requestDelay: Duration.zero,
     );
     when(() => mockDb.upsertMarketIndices(any())).thenAnswer((_) async {});
+    when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer(
+      (_) async => {DateTime(2026, 7, 20): 50000, DateTime(2026, 7, 21): 50100},
+    );
   });
 
   void stubTpexHistory(List<MarketIndexEntry> rows) {
@@ -218,7 +223,6 @@ void main() {
   group('sync() 接線（fail-soft）', () {
     test('櫃買回補丟 RateLimitException → sync 不中止、正常回傳', () async {
       when(() => mockTwse.getMarketIndices()).thenAnswer((_) async => []);
-      when(() => mockFinMind.getTotalReturnIndex()).thenAnswer((_) async => []);
       // 通用 stub：dashboard 檢查給足量深歷史（跳過近期/深度回補）、
       // 櫃買給空（觸發櫃買回補）
       when(
@@ -247,9 +251,9 @@ void main() {
         ),
       ).thenThrow(const RateLimitException('quota'));
 
-      // 不應丟出例外（fail-soft），也不影響回傳
+      // 不應丟出例外（fail-soft）；1 筆是回補之前寫入的含息報酬指數
       final synced = await syncer.sync();
-      expect(synced, 0);
+      expect(synced, 1);
     });
   });
 }

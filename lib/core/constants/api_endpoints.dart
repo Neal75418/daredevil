@@ -101,6 +101,9 @@ abstract final class ApiEndpoints {
   /// 大盤各類指數（每日收盤後更新）
   static const String twseMarketIndex = '/rwd/zh/afterTrading/MI_INDEX';
 
+  /// 加權股價報酬指數（含息；一次回一整個月）
+  static const String twseTotalReturnIndex = '/rwd/zh/TAIEX/MFI94U';
+
   /// 上市注意股票
   /// 回傳交易量異常、價格異常波動的股票清單
   /// 2025 年後端點變更：TWTAVU → notice

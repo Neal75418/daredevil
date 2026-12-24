@@ -1,6 +1,5 @@
-import 'package:drift/drift.dart';
-
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
@@ -16,7 +15,8 @@ import 'package:daredevil/data/remote/twse_client.dart';
 /// 大盤指數歷史同步器
 ///
 /// 從 TWSE MI_INDEX API 取得指數資料，篩選 Dashboard 重點指數後寫入 MarketIndex 表。
-/// 供大盤總覽走勢圖與大盤位階（MA20/MA60 乖離）使用。
+/// 供大盤總覽走勢圖與大盤位階（MA20/MA60 乖離）使用；含息報酬指數（TWSE
+/// MFI94U）供 Hero 的股息貢獻徽章使用。
 ///
 /// - [sync] 同步當日資料，資料不足時自動觸發 [backfill]；同步後一律嘗試
 ///   [backfillDeepHistory]（fail-safe，見其 doc）。
@@ -88,6 +88,7 @@ class MarketIndexSyncer {
   /// 僅同步 Dashboard 需要的重點指數（MarketIndexNames.dashboardIndices，
   /// 現為 8 個），回傳寫入筆數。
   /// 同步後若 DB 資料不足 [_backfillThreshold] 筆，自動觸發歷史回補。
+  /// 含息報酬指數抓不到時，回補跑完才拋 [NetworkException]。
   Future<int> sync() async {
     var synced = 0;
 
@@ -136,30 +137,23 @@ class MarketIndexSyncer {
       }
     }
 
-    // 同步 FinMind 含息報酬指數
-    if (_finMind != null) {
-      try {
-        final triData = await _finMind.getTotalReturnIndex();
-        if (triData.length >= 2) {
-          final companions = _convertTotalReturnIndex(triData);
-          if (companions.isNotEmpty) {
-            await _db.upsertMarketIndices(companions);
-            synced += companions.length;
-            AppLogger.info(
-              'MarketIndexSyncer',
-              '含息報酬指數同步完成: ${companions.length} 筆',
-            );
-          }
-        }
-      } on RateLimitException {
-        rethrow;
-      } on NetworkException {
-        rethrow;
-      } catch (e) {
-        AppLogger.warning('MarketIndexSyncer', '含息報酬指數同步失敗', e);
-      }
+    // 在回補之前抓：新安裝時回補會連打幾十次證交所，容易撞到限流。抓不到就
+    // 往上拋，讓這輪記成部分失敗，但回補照跑。限流也當網路錯誤拋：呼叫端看到
+    // 限流會中止整輪更新，只供一個徽章用的資料不該有這個影響，而且證交所的
+    // 端點改名或下架時回的是 HTML 頁，會被當成限流。
+    try {
+      synced += await _syncTotalReturnIndex();
+    } on AppException catch (e) {
+      AppLogger.warning('MarketIndexSyncer', '含息報酬指數同步失敗', e);
+      throw const NetworkException('含息報酬指數同步失敗');
+    } finally {
+      await _backfillHistory();
     }
 
+    return synced;
+  }
+
+  Future<void> _backfillHistory() async {
     // 無論今日同步是否成功，都檢查是否需要歷史回補
     await _backfillIfNeeded();
 
@@ -178,8 +172,6 @@ class MarketIndexSyncer {
     } catch (e) {
       AppLogger.warning('MarketIndexSyncer', '櫃買指數歷史回補失敗，不影響當日同步', e);
     }
-
-    return synced;
   }
 
   /// 櫃買指數歷史一次性回補（解鎖櫃買位階 MA60 所需深度）
@@ -492,34 +484,67 @@ class MarketIndexSyncer {
     }
   }
 
-  /// 將含息報酬指數轉換為 DB companion
+  /// 同步含息報酬指數：抓往前 [DataFreshness.totalReturnIndexLookbackDays]
+  /// 天涵蓋到的每個月，整段覆寫，漏掉的日子下一輪自動補上。回傳寫入筆數。
   ///
-  /// FinMind 只回傳 date + price，需自行計算 change/changePct（前後日比較）
-  List<MarketIndexCompanion> _convertTotalReturnIndex(
-    List<FinMindTotalReturnIndex> data,
-  ) {
-    // 按日期升序排列
-    final sorted = [...data]..sort((a, b) => a.date.compareTo(b.date));
-    final companions = <MarketIndexCompanion>[];
+  /// 證交所只給收盤值，漲跌由前一個交易日算；最舊那天沒有前一天可比、不寫，
+  /// 以免把資料庫裡已經算好的漲跌蓋成 0。往前這段一定有交易日，一筆都沒有
+  /// 就是來源出問題，拋 [ParseException]。
+  Future<int> _syncTotalReturnIndex() async {
+    final now = _clock.now();
+    final from = now.subtract(
+      const Duration(days: DataFreshness.totalReturnIndexLookbackDays),
+    );
+    final months = [
+      for (
+        var month = DateTime(from.year, from.month);
+        !month.isAfter(now);
+        month = DateTime(month.year, month.month + 1)
+      )
+        month,
+    ];
 
-    for (var i = 0; i < sorted.length; i++) {
-      final item = sorted[i];
-      final prevPrice = i > 0 ? sorted[i - 1].price : item.price;
-      final change = item.price - prevPrice;
-      final changePct = prevPrice != 0 ? (change / prevPrice) * 100 : 0.0;
-
-      companions.add(
-        MarketIndexCompanion(
-          date: Value(item.date),
-          name: const Value(MarketIndexNames.totalReturnIndex),
-          close: Value(item.price),
-          change: Value(i > 0 ? change : 0),
-          changePercent: Value(i > 0 ? changePct : 0),
-        ),
-      );
+    final closes = <DateTime, double>{};
+    for (final (i, month) in months.indexed) {
+      if (i > 0) await Future.delayed(_requestDelay);
+      closes.addAll(await _twse.getTotalReturnIndex(month));
     }
 
-    return companions;
+    final days = closes.keys.toList()..sort();
+    final companions = [
+      for (var i = 1; i < days.length; i++)
+        _totalReturnRow(
+          days[i],
+          close: closes[days[i]]!,
+          previousClose: closes[days[i - 1]]!,
+        ),
+    ];
+    if (companions.isEmpty) {
+      throw const ParseException('含息報酬指數沒有任何可用的資料');
+    }
+
+    await _db.upsertMarketIndices(companions);
+    AppLogger.info(
+      'MarketIndexSyncer',
+      '含息報酬指數同步完成: ${companions.length} 筆，最新 '
+          '${DateContext.formatYmd(days.last)}',
+    );
+    return companions.length;
+  }
+
+  MarketIndexCompanion _totalReturnRow(
+    DateTime day, {
+    required double close,
+    required double previousClose,
+  }) {
+    final change = close - previousClose;
+    return MarketIndexCompanion.insert(
+      date: day,
+      name: MarketIndexNames.totalReturnIndex,
+      close: close,
+      change: change,
+      changePercent: change / previousClose * 100,
+    );
   }
 
   /// 篩選 Dashboard 重點指數並轉換為 DB companion

@@ -11,4 +11,3 @@ export 'institutional.dart';
 export 'per.dart';
 export 'revenue.dart';
 export 'stock_info.dart';
-export 'total_return_index.dart';

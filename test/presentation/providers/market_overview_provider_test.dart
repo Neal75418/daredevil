@@ -1123,7 +1123,7 @@ void main() {
       for (final (date, value) in points) (date: date, value: value),
     ];
 
-    // 加權 14:00 就有今天，含息報酬指數晚上才寫入：終點要停在兩邊都有的那天
+    // 含息報酬指數可能比加權指數晚寫入：終點要停在兩邊都有的那天
     test('🚨 含息落後一天 → 終點取兩邊都有的最後一天', () {
       final result = computeDividendContribution(
         priceIndex: series([(d1, 100), (d2, 110), (d3, 105)]),
@@ -1184,7 +1184,7 @@ void main() {
     });
   });
 
-  // 每日更新 15:30 寫入今天的加權，含息報酬指數要晚幾個小時才寫入
+  // 含息報酬指數可能比加權指數晚寫入（分開公布、分開抓）
   test('🚨 DB 的加權已有今天、含息停在前一天 → 股息貢獻算到前一天', () async {
     setupEmptyDefaults();
     final d1 = DateTime(2026, 11, 4);

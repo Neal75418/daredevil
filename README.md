@@ -78,7 +78,7 @@ _See what changed, without noise._
 
 | 資料     | 來源                                                   | 頻率 |
 |:---------|:-------------------------------------------------------|:-----|
-| 台股日價 | TWSE / TPEX 官方 API；FinMind 做個股逐檔歷史回補與指數 | 每日 |
+| 台股日價 | TWSE / TPEX 官方 API；FinMind 做上櫃個股與櫃買指數的歷史回補 | 每日 |
 | 法人籌碼 | TWSE T86 / TPEX（免費全市場）                          | 每日 |
 | 外資持股 | TWSE / TPEX（免費全市場）；上櫃 ETF 用公開資訊觀測站   | 每日 |
 | 基本面   | TWSE / TPEX / FinMind                                  | 每日 |

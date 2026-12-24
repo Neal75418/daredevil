@@ -245,11 +245,14 @@ abstract final class DataFreshness {
   static const int revenueDisplayMonths = 6;
 
   // ==================================================
-  // 總報酬指數查詢回溯天數
+  // 含息報酬指數查詢回溯天數
   // ==================================================
 
-  /// FinMind 總報酬指數預設查詢回溯天數
-  static const int totalReturnIndexLookbackDays = 60;
+  /// 含息報酬指數每輪往前抓幾個日曆天（證交所一次給一整個月，實際抓涵蓋到
+  /// 的每個月）
+  ///
+  /// 等於股息貢獻徽章讀的範圍：`getIndexHistoryBatch(days: 30)` 另加 10 天。
+  static const int totalReturnIndexLookbackDays = 40;
 
   // ==================================================
   // 大盤位階歷史查詢回溯天數

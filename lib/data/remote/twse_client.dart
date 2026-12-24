@@ -1766,6 +1766,68 @@ class TwseClient {
     );
   }
 
+  /// 取得含息報酬指數（發行量加權股價報酬指數）[month] 那個月每個交易日的
+  /// 收盤值
+  ///
+  /// 端點: /rwd/zh/TAIEX/MFI94U，一次回一整個月。查詢日期晚於今天會被拒絕，
+  /// 所以一律帶當月 1 日。不是那個月的列略過；那個月還沒有資料時回空的。
+  Future<Map<DateTime, double>> getTotalReturnIndex(DateTime month) {
+    const operation = '含息報酬指數';
+    return MarketClientMixin.executeRequest(_tag, operation, () async {
+      final firstDay = DateTime(month.year, month.month);
+      final response = await _dio.get(
+        ApiEndpoints.twseTotalReturnIndex,
+        queryParameters: {
+          'response': 'json',
+          'date': TwParseUtils.formatDateCompact(firstDay),
+        },
+      );
+      if (response.statusCode != 200) {
+        throw ApiException(
+          '$_tag API error: ${response.statusCode}',
+          response.statusCode,
+        );
+      }
+
+      final data = MarketClientMixin.decodeResponseData(
+        response.data,
+        _tag,
+        operation,
+      );
+      if (data == null) return {};
+      final rows = MarketClientMixin.validateTwseStat(data, _tag, operation);
+      if (rows == null) return {};
+
+      final fields = data['fields'] as List<dynamic>?;
+      final closeCol = fields?.indexOf('發行量加權股價報酬指數') ?? -1;
+      if (closeCol < 0) {
+        AppLogger.warning(_tag, '$operation: 找不到數值欄，整批丟棄 (fields=$fields)');
+        return {};
+      }
+
+      final parsed = MarketClientMixin.parseRows(
+        rows: rows,
+        parser: (row) => MarketClientMixin.safeParseRow(
+          row: row,
+          minLength: closeCol + 1,
+          tag: _tag,
+          operation: operation,
+          parser: () {
+            final day = TwParseUtils.parseSlashRocDate(row[0].toString());
+            final close = TwParseUtils.parsePrice(row[closeCol]);
+            if (day == null || close == null) return null;
+            if (DateTime(day.year, day.month) != firstDay) return null;
+            return MapEntry(day, close);
+          },
+        ),
+        tag: _tag,
+        operation: operation,
+        date: firstDay,
+      );
+      return Map.fromEntries(parsed);
+    });
+  }
+
   // ==================================================
   // 三大法人買賣金額統計 API
   // ==================================================

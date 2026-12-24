@@ -5,6 +5,7 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/services/update/market_index_syncer.dart';
+import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -116,6 +117,10 @@ void main() {
 
     // 寫入捕捉
     when(() => mockDb.upsertMarketIndices(any())).thenAnswer((_) async {});
+    // 預設給兩天：最舊那天不寫，所以每次 sync 固定多寫一筆含息報酬指數
+    when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer(
+      (_) async => {DateTime(2026, 6, 11): 50000, DateTime(2026, 6, 12): 50100},
+    );
 
     // 預設：近期回補門檻永遠滿足（30 筆）、深度回補視為尚無資料（略過）。
     // 個別測試視需要覆寫 stubHistoryBatch(deepHistory: ...)。
@@ -154,6 +159,7 @@ void main() {
       // 攤平所有 upsert 呼叫的 companion
       final allCompanions = captured
           .expand((c) => c as List<MarketIndexCompanion>)
+          .where((c) => c.name.value != MarketIndexNames.totalReturnIndex)
           .toList();
 
       // 只有正常那筆被寫入，髒未來日期被跳過
@@ -189,9 +195,173 @@ void main() {
       ).captured;
       final allCompanions = captured
           .expand((c) => c as List<MarketIndexCompanion>)
+          .where((c) => c.name.value != MarketIndexNames.totalReturnIndex)
           .toList();
 
       expect(allCompanions.length, 2);
+    });
+  });
+
+  group('sync 的含息報酬指數', () {
+    setUp(() {
+      when(() => mockTwse.getMarketIndices()).thenAnswer((_) async => []);
+    });
+
+    Future<List<DateTime>> requestedMonths(DateTime now) async {
+      await MarketIndexSyncer(
+        database: mockDb,
+        twseClient: mockTwse,
+        clock: _FixedClock(now),
+        requestDelay: Duration.zero,
+      ).sync();
+      return verify(
+        () => mockTwse.getTotalReturnIndex(captureAny()),
+      ).captured.cast<DateTime>();
+    }
+
+    test('抓往前 40 天涵蓋到的每個月，由舊到新', () async {
+      // 往前 40 天＝5/6
+      expect(await requestedMonths(DateTime(2026, 6, 15, 15, 30)), [
+        DateTime(2026, 5),
+        DateTime(2026, 6),
+      ]);
+    });
+
+    test('月初往前 40 天跨三個月，也跨年', () async {
+      // 往前 40 天＝2026/11/25
+      expect(await requestedMonths(DateTime(2027, 1, 4, 15, 30)), [
+        DateTime(2026, 11),
+        DateTime(2026, 12),
+        DateTime(2027),
+      ]);
+    });
+
+    test('每個月之間照 requestDelay 間隔', () async {
+      const delay = Duration(milliseconds: 60);
+      final requestedAt = <Duration>[];
+      final watch = Stopwatch()..start();
+      when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer((_) async {
+        requestedAt.add(watch.elapsed);
+        return {DateTime(2026, 6, 11): 50000, DateTime(2026, 6, 12): 50100};
+      });
+
+      await MarketIndexSyncer(
+        database: mockDb,
+        twseClient: mockTwse,
+        clock: _FixedClock(fixedNow),
+        requestDelay: delay,
+      ).sync();
+
+      expect(requestedAt, hasLength(2));
+      expect(requestedAt[1] - requestedAt[0], greaterThanOrEqualTo(delay));
+    });
+
+    test('漲跌跨月接著算（不看回應的順序）；最舊一天沒有前一天可比、不寫', () async {
+      when(() => mockTwse.getTotalReturnIndex(DateTime(2026, 5))).thenAnswer(
+        (_) async => {
+          DateTime(2026, 5, 29): 50500.0,
+          DateTime(2026, 5, 28): 50000.0,
+        },
+      );
+      when(
+        () => mockTwse.getTotalReturnIndex(DateTime(2026, 6)),
+      ).thenAnswer((_) async => {DateTime(2026, 6): 50000.0});
+
+      expect(await syncer.sync(), 2);
+
+      final written =
+          verify(() => mockDb.upsertMarketIndices(captureAny())).captured.single
+              as List<MarketIndexCompanion>;
+      expect(written.map((c) => c.name.value).toSet(), {
+        MarketIndexNames.totalReturnIndex,
+      });
+      expect(written.map((c) => (c.date.value, c.close.value)), [
+        (DateTime(2026, 5, 29), 50500.0),
+        (DateTime(2026, 6), 50000.0),
+      ]);
+      expect(written[0].change.value, closeTo(500, 1e-9));
+      expect(written[0].changePercent.value, closeTo(1, 1e-9));
+      expect(written[1].change.value, closeTo(-500, 1e-9));
+      expect(written[1].changePercent.value, closeTo(-500 / 50500 * 100, 1e-9));
+    });
+
+    test('當月還沒有資料：照寫前面的月份', () async {
+      when(() => mockTwse.getTotalReturnIndex(DateTime(2026, 5))).thenAnswer(
+        (_) async => {
+          DateTime(2026, 5, 28): 50000.0,
+          DateTime(2026, 5, 29): 50500.0,
+        },
+      );
+      when(
+        () => mockTwse.getTotalReturnIndex(DateTime(2026, 6)),
+      ).thenAnswer((_) async => {});
+
+      expect(await syncer.sync(), 1);
+    });
+
+    final failsNamingTheIndex = throwsA(
+      isA<NetworkException>().having(
+        (e) => '$e',
+        '訊息',
+        allOf(
+          contains('含息報酬指數'),
+          // 設定頁用訊息文字判斷是不是限流
+          predicate<String>((m) => !isRateLimitError(m), '不像限流'),
+        ),
+      ),
+    );
+
+    test('一筆都沒有：算失敗，不寫', () async {
+      when(
+        () => mockTwse.getTotalReturnIndex(any()),
+      ).thenAnswer((_) async => {});
+
+      await expectLater(syncer.sync(), failsNamingTheIndex);
+      verifyNever(() => mockDb.upsertMarketIndices(any()));
+    });
+
+    test('抓不到：一律當網路錯誤往上拋，不讓呼叫端當成限流中止整輪', () async {
+      for (final error in const [
+        RateLimitException('API 回傳 HTML 而非 JSON，疑似限流'),
+        NetworkException('down'),
+        ApiException('server error', 500),
+      ]) {
+        when(() => mockTwse.getTotalReturnIndex(any())).thenThrow(error);
+        await expectLater(syncer.sync(), failsNamingTheIndex);
+      }
+    });
+
+    test('程式錯誤原樣往上拋', () async {
+      const error = FormatException('bad');
+      when(() => mockTwse.getTotalReturnIndex(any())).thenThrow(error);
+
+      await expectLater(syncer.sync(), throwsA(same(error)));
+    });
+
+    test('在歷史回補之前抓（回補容易撞到限流），失敗也照樣回補', () async {
+      stubHistoryBatch(deepHistory: [entryAt(DateTime(2026, 6, 10))]);
+      final calls = <String>[];
+      when(() => mockTwse.getMarketIndices()).thenAnswer((_) async {
+        calls.add('當日指數');
+        return [];
+      });
+      when(
+        () => mockTwse.getMarketIndices(
+          date: any(named: 'date', that: isNotNull),
+        ),
+      ).thenAnswer((_) async {
+        calls.add('歷史回補');
+        return [];
+      });
+      when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer((_) async {
+        calls.add('含息報酬指數');
+        throw const RateLimitException('limit');
+      });
+
+      await expectLater(syncer.sync(), throwsA(isA<NetworkException>()));
+
+      // 每一種第一次出現的順序
+      expect(calls.toSet().toList(), ['當日指數', '含息報酬指數', '歷史回補']);
     });
   });
 
@@ -449,8 +619,8 @@ void main() {
 
       final synced = await syncer.sync();
 
-      // 當日同步不受影響：仍寫入 1 筆、sync() 未拋出例外
-      expect(synced, 1);
+      // 當日同步不受影響：加權 1 筆＋含息報酬指數 1 筆、sync() 未拋出例外
+      expect(synced, 2);
     });
   });
 }

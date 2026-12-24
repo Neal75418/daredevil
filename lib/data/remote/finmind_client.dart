@@ -4,13 +4,11 @@ import 'package:dio/dio.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/api_endpoints.dart';
-import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/lru_cache.dart';
 import 'package:daredevil/data/models/finmind/models.dart';
 import 'package:daredevil/data/remote/api_budget_tracker.dart';
-import 'package:daredevil/core/utils/device_time.dart';
 export 'package:daredevil/data/models/finmind/models.dart';
 
 /// FinMind API 客戶端（台股市場資料）
@@ -602,27 +600,6 @@ class FinMindClient {
     startDate: startDate,
     endDate: endDate,
     fromJson: FinMindBalanceSheet.tryFromJson,
-  );
-
-  /// 取得含息報酬指數（加權股價指數含息版本）
-  ///
-  /// 資料集: TaiwanStockTotalReturnIndex
-  /// stock_id 固定為 'TAIEX'
-  /// 回傳: 每日含息報酬指數（反映股息再投資的累積報酬）
-  Future<List<FinMindTotalReturnIndex>> getTotalReturnIndex({
-    String? startDate,
-  }) => _fetchDateRange(
-    dataset: 'TaiwanStockTotalReturnIndex',
-    stockId: 'TAIEX',
-    startDate:
-        startDate ??
-        () {
-          final d = DeviceTime.now().subtract(
-            const Duration(days: DataFreshness.totalReturnIndexLookbackDays),
-          );
-          return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        }(),
-    fromJson: FinMindTotalReturnIndex.tryFromJson,
   );
 
   /// 釋放底層 Dio HTTP 連線資源。
