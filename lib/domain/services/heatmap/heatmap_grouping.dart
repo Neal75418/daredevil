@@ -8,8 +8,9 @@ import 'package:daredevil/domain/models/heatmap.dart';
 ///
 /// - 股數 ≤ 0 或不是有限數（NaN、∞）視同沒有。
 /// - 上市只用外資持股（每天、全市場）。
-/// - 上櫃：兩個來源都有且相差超過 [HeatmapParams.shareMismatchRatio]
-///   （以較大的一方為分母）→ 不一致；否則取日期較新的，同日取外資持股。
+/// - 上櫃：外資持股的日期不比董監持股舊就用外資持股。董監持股較新時用董監
+///   持股，但兩者相差超過 [HeatmapParams.shareMismatchRatio]（以較大的一方
+///   為分母）→ 不一致：董監表的股數會比股價早反映面額變更，外資持股不會。
 SharesResolution resolveHeatmapShares({
   required String market,
   HeatmapShares? foreign,
@@ -26,16 +27,16 @@ SharesResolution resolveHeatmapShares({
     return f == null ? const SharesMissing() : SharesOk(f.shares);
   }
   final i = usable(insider);
-  if (f != null && i != null) {
-    final larger = math.max(f.shares, i.shares);
-    if ((f.shares - i.shares).abs() / larger >
-        HeatmapParams.shareMismatchRatio) {
-      return const SharesInconsistent();
-    }
-    return SharesOk(i.date.isAfter(f.date) ? i.shares : f.shares);
+  if (f == null || i == null) {
+    final only = f ?? i;
+    return only == null ? const SharesMissing() : SharesOk(only.shares);
   }
-  final only = f ?? i;
-  return only == null ? const SharesMissing() : SharesOk(only.shares);
+  if (!i.date.isAfter(f.date)) return SharesOk(f.shares);
+  final larger = math.max(f.shares, i.shares);
+  if ((f.shares - i.shares).abs() / larger > HeatmapParams.shareMismatchRatio) {
+    return const SharesInconsistent();
+  }
+  return SharesOk(i.shares);
 }
 
 /// 漲跌幅（%）＝漲跌 ÷（收盤 − 漲跌），與大盤統計同一公式。

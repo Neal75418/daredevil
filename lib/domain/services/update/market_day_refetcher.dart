@@ -469,29 +469,24 @@ class MarketDayRefetcher {
       }
     }
 
-    // 5. 外資持股（僅上市）
+    // 5. 外資持股
     final sh = _shareholdingRepo;
     if (sh != null) {
-      for (final day in daysOf(
-        MarketDataset.foreignShareholding,
-        MarketCode.twse,
-      )) {
-        final outcome = await attempt(
-          [
-            (
-              dataset: MarketDataset.foreignShareholding,
-              market: MarketCode.twse,
+      for (final market in [MarketCode.twse, MarketCode.tpex]) {
+        for (final day in daysOf(MarketDataset.foreignShareholding, market)) {
+          final outcome = await attempt(
+            [(dataset: MarketDataset.foreignShareholding, market: market)],
+            day,
+            () => sh.syncAllMarketShareholding(
+              market: market,
+              date: day,
+              force: true,
+              ledger: ledger,
             ),
-          ],
-          day,
-          () => sh.syncAllMarketShareholding(
-            date: day,
-            force: true,
-            ledger: ledger,
-          ),
-        );
-        if (outcome == _AttemptOutcome.rateLimitAbort) return;
-        if (outcome == _AttemptOutcome.networkStop) break;
+          );
+          if (outcome == _AttemptOutcome.rateLimitAbort) return;
+          if (outcome == _AttemptOutcome.networkStop) break;
+        }
       }
     }
   }

@@ -114,20 +114,17 @@ void main() {
       ]);
     });
 
-    test('9 組都有計畫（外資持股只有上市）', () {
+    test('五個資料集 × 兩市場共 10 組都有計畫', () {
       final plan = selectRefetchDays(
         candidateDays: [d1],
         fetches: const [],
         maxPerGroup: 10,
       );
-      expect(plan.keys, hasLength(9));
-      expect(
-        plan.containsKey((
-          dataset: MarketDataset.foreignShareholding,
-          market: MarketCode.tpex,
-        )),
-        isFalse,
-      );
+      expect(plan.keys, {
+        for (final ds in MarketDataset.values)
+          for (final m in [MarketCode.twse, MarketCode.tpex])
+            (dataset: ds, market: m),
+      });
     });
   });
 
@@ -230,12 +227,13 @@ void main() {
       });
       when(
         () => sh.syncAllMarketShareholding(
+          market: any(named: 'market'),
           date: any(named: 'date'),
           force: any(named: 'force'),
           ledger: any(named: 'ledger'),
         ),
-      ).thenAnswer((_) async {
-        calls.add('foreignShareholding');
+      ).thenAnswer((inv) async {
+        calls.add('foreignShareholding/${inv.namedArguments[#market]}');
         return 1;
       });
       refetcher = MarketDayRefetcher(
@@ -262,7 +260,8 @@ void main() {
         'dayTrading/TPEx',
         'margin',
         'margin',
-        'foreignShareholding',
+        'foreignShareholding/TWSE',
+        'foreignShareholding/TPEx',
       ]);
 
       // 🚨 I1a：只比對呼叫序列會漏掉「傳錯 ledger」「force 沒開」「日期錯位」
@@ -318,13 +317,16 @@ void main() {
           ledger: any(named: 'ledger', that: same(ledger)),
         ),
       ).called(1);
-      verify(
-        () => sh.syncAllMarketShareholding(
-          date: d,
-          force: true,
-          ledger: any(named: 'ledger', that: same(ledger)),
-        ),
-      ).called(1);
+      for (final market in [MarketCode.twse, MarketCode.tpex]) {
+        verify(
+          () => sh.syncAllMarketShareholding(
+            market: market,
+            date: d,
+            force: true,
+            ledger: any(named: 'ledger', that: same(ledger)),
+          ),
+        ).called(1);
+      }
     });
 
     test('法人兩市場同一天只打一次', () async {
@@ -391,6 +393,34 @@ void main() {
       expect(s.stoppedAt, d);
     });
 
+    test('上市外資持股斷線：上櫃外資持股照抓', () async {
+      when(
+        () => sh.syncAllMarketShareholding(
+          market: MarketCode.twse,
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw const NetworkException('x'));
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      expect(calls, contains('foreignShareholding/TPEx'));
+      expect(s.errors.single, contains('foreignShareholding/TWSE'));
+    });
+
+    test('上市外資持股限流：不再打上櫃外資持股', () async {
+      when(
+        () => sh.syncAllMarketShareholding(
+          market: MarketCode.twse,
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw const RateLimitException('429'));
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      expect(s.rateLimited, isTrue);
+      expect(calls, isNot(contains('foreignShareholding/TPEx')));
+    });
+
     test('正常跑完（沒有中止）時 stoppedAt 為 null', () async {
       final s = await refetcher.refetchPending(today: today, ledger: ledger);
       expect(s.stoppedAt, isNull);
@@ -406,7 +436,7 @@ void main() {
       ).thenThrow(const NetworkException('x'));
       final s = await refetcher.refetchPending(today: today, ledger: ledger);
       expect(calls, contains('prices/TPEx'));
-      expect(calls, contains('foreignShareholding'));
+      expect(calls, contains('foreignShareholding/TWSE'));
       expect(s.errors, isNotEmpty);
       expect(s.errors.single, contains('prices/TWSE'));
       expect(s.rateLimited, isFalse);
@@ -664,7 +694,7 @@ void main() {
       expect(calls, contains('prices/TWSE'));
       expect(calls, contains('prices/TPEx'));
       expect(calls, contains('institutional'));
-      expect(calls, contains('foreignShareholding'));
+      expect(calls, contains('foreignShareholding/TWSE'));
       expect(calls, isNot(contains('dayTrading/TWSE')));
       expect(calls, isNot(contains('margin')));
       expect(s.errors, isEmpty);

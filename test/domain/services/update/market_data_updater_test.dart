@@ -1,6 +1,9 @@
+import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
 import 'package:daredevil/data/repositories/trading_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
@@ -19,315 +22,132 @@ class MockWarningRepository extends Mock implements WarningRepository {}
 
 class MockInsiderRepository extends Mock implements InsiderRepository {}
 
+class _FakeLedger extends Fake implements MarketDayFetchLedger {}
+
 void main() {
-  late MockAppDatabase mockDb;
-  late MockTradingRepository mockTradingRepo;
-  late MockShareholdingRepository mockShareholdingRepo;
-  late MockWarningRepository mockWarningRepo;
-  late MockInsiderRepository mockInsiderRepo;
+  late MockAppDatabase db;
+  late MockTradingRepository trading;
+  late MockShareholdingRepository shareholding;
   late MarketDataUpdater updater;
+  final date = DateTime(2026, 12, 23);
 
-  final testDate = DateTime(2025, 1, 15);
-
-  /// 建立上櫃股票 master 資料
-  StockMasterEntry createOtcStock(String symbol) {
-    return StockMasterEntry(
-      symbol: symbol,
-      name: 'Test $symbol',
-      market: 'TPEx',
-      isActive: true,
-      updatedAt: testDate,
-    );
-  }
+  setUpAll(() => registerFallbackValue(DateTime(2026)));
 
   setUp(() {
-    mockDb = MockAppDatabase();
-    mockTradingRepo = MockTradingRepository();
-    mockShareholdingRepo = MockShareholdingRepository();
-    mockWarningRepo = MockWarningRepository();
-    mockInsiderRepo = MockInsiderRepository();
-
+    db = MockAppDatabase();
+    trading = MockTradingRepository();
+    shareholding = MockShareholdingRepository();
+    when(
+      () => shareholding.syncAllMarketShareholding(
+        market: any(named: 'market'),
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+        ledger: any(named: 'ledger'),
+      ),
+    ).thenAnswer((_) async => 918);
+    when(
+      () => shareholding.backfillForeignShareholding(
+        market: any(named: 'market'),
+        asOf: any(named: 'asOf'),
+        days: any(named: 'days'),
+        ledger: any(named: 'ledger'),
+      ),
+    ).thenAnswer((_) async => 3);
     updater = MarketDataUpdater(
-      database: mockDb,
-      tradingRepository: mockTradingRepo,
-      shareholdingRepository: mockShareholdingRepo,
-      warningRepository: mockWarningRepo,
-      insiderRepository: mockInsiderRepo,
+      database: db,
+      tradingRepository: trading,
+      shareholdingRepository: shareholding,
+      warningRepository: MockWarningRepository(),
+      insiderRepository: MockInsiderRepository(),
     );
   });
 
-  // ==========================================
-  // syncOtcCandidatesMarketData — 回歸測試
-  //
-  // 驗證 P2 修正：區分 RateLimitException 與一般錯誤
-  // 一般錯誤不應觸發 quotaExhausted 提前終止
-  // ==========================================
-  group('syncOtcCandidatesMarketData', () {
-    /// 設定 DB 回傳指定的上櫃股票清單
-    void setupOtcStocks(List<String> symbols) {
-      when(
-        () => mockDb.getStocksByMarket('TPEx'),
-      ).thenAnswer((_) async => symbols.map(createOtcStock).toList());
-    }
+  test('syncMarketWideData 只抓上市的外資持股，並補規則要比的那幾天', () async {
+    when(
+      () => trading.syncAllDayTradingFromTwse(
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+      ),
+    ).thenAnswer((_) async => 0);
+    when(
+      () => trading.syncAllDayTradingFromTpex(force: any(named: 'force')),
+    ).thenAnswer((_) async => 0);
+    when(
+      () => trading.syncAllMarginTrading(
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+      ),
+    ).thenAnswer((_) async => 0);
 
-    /// 設定新鮮度檢查：預設無快取資料
-    void setupFreshnessCheck({DateTime? latestDate}) {
-      when(
-        () => mockDb.getLatestDayTradingDate(),
-      ).thenAnswer((_) async => latestDate);
-    }
+    // 主檔 0 檔：略過當沖、融資券的 40 天回補
+    when(() => db.countStocksByMarket(any())).thenAnswer((_) async => 0);
 
-    /// 設定所有候選的 shareholding 新鮮度批次查詢
-    void setupShareholdingBatch(
-      List<String> symbols, {
-      Set<String> freshSymbols = const {},
-    }) {
-      final map = <String, ShareholdingEntry>{
-        for (final s in freshSymbols)
-          s: ShareholdingEntry(symbol: s, date: testDate),
-      };
-      when(
-        () => mockShareholdingRepo.getLatestShareholdingsBatch(any()),
-      ).thenAnswer((_) async => map);
-    }
+    final result = await updater.syncMarketWideData(date: date, force: true);
 
-    /// 設定 syncShareholding 成功
-    void setupSyncSuccess(String symbol, {int count = 5}) {
-      when(
-        () => mockShareholdingRepo.syncShareholding(
-          symbol,
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => count);
-    }
+    expect(result.foreignShareholdingCount, 918);
+    verify(
+      () => shareholding.syncAllMarketShareholding(
+        market: MarketCode.twse,
+        date: date,
+        force: true,
+      ),
+    ).called(1);
+    verify(
+      () => shareholding.backfillForeignShareholding(
+        market: MarketCode.twse,
+        asOf: date,
+        days: InstitutionalParams.foreignShareholdingLookbackDays + 1,
+      ),
+    ).called(1);
+    verifyNoMoreInteractions(shareholding);
+  });
 
-    /// 設定 syncShareholding 拋出一般錯誤
-    void setupSyncGenericError(String symbol) {
-      when(
-        () => mockShareholdingRepo.syncShareholding(
-          symbol,
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const NetworkException('Connection timeout'));
-    }
-
-    /// 設定 syncShareholding 拋出 RateLimitException
-    void setupSyncRateLimitError(String symbol) {
-      when(
-        () => mockShareholdingRepo.syncShareholding(
-          symbol,
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException());
-    }
-
-    test('returns zero result when candidates list is empty', () async {
-      final result = await updater.syncOtcCandidatesMarketData(
-        candidates: [],
-        date: testDate,
+  group('syncTpexForeignShareholding', () {
+    test('抓上櫃當天（強制重抓）、再補規則要比的那幾天，回傳當天筆數', () async {
+      final ledger = _FakeLedger();
+      expect(
+        await updater.syncTpexForeignShareholding(date: date, ledger: ledger),
+        918,
       );
 
-      expect(result.dayTradingCount, equals(0));
-      expect(result.shareholdingCount, equals(0));
+      // 當天 18:00 與 22:00 各更新一次，已經有資料也要重抓
+      verify(
+        () => shareholding.syncAllMarketShareholding(
+          market: MarketCode.tpex,
+          date: date,
+          force: true,
+          ledger: ledger,
+        ),
+      ).called(1);
+      verify(
+        () => shareholding.backfillForeignShareholding(
+          market: MarketCode.tpex,
+          asOf: date,
+          days: InstitutionalParams.foreignShareholdingLookbackDays + 1,
+          ledger: ledger,
+        ),
+      ).called(1);
     });
 
-    test('syncs shareholding successfully for OTC candidates', () async {
-      final candidates = ['6547', '8044'];
-      setupOtcStocks(candidates);
-      setupFreshnessCheck();
-
-      setupShareholdingBatch(candidates);
-      for (final symbol in candidates) {
-        setupSyncSuccess(symbol);
-      }
-
-      final result = await updater.syncOtcCandidatesMarketData(
-        candidates: candidates,
-        date: testDate,
-      );
-
-      expect(result.shareholdingCount, equals(2));
-    });
-
-    test('skips stocks with fresh shareholding data', () async {
-      final candidates = ['6547', '8044'];
-      setupOtcStocks(candidates);
-      setupFreshnessCheck(latestDate: testDate);
-
-      // 6547 已有新鮮資料，8044 沒有
-      setupShareholdingBatch(candidates, freshSymbols: {'6547'});
-      setupSyncSuccess('8044');
-
-      final result = await updater.syncOtcCandidatesMarketData(
-        candidates: candidates,
-        date: testDate,
-      );
-
-      // 只有 8044 被同步
-      expect(result.shareholdingCount, equals(1));
-      verifyNever(
-        () => mockShareholdingRepo.syncShareholding(
-          '6547',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
-    });
-
-    test(
-      'regression: generic errors do not trigger quota exhaustion early stop',
-      () async {
-        // 3 檔上櫃股票，第 1 檔拋出一般錯誤
-        // 修正前：任何錯誤都會設 quotaExhausted=true
-        // 修正後：一般錯誤只增加 errorCount，不設 quotaExhausted
-        final candidates = ['6547', '8044', '3293'];
-        setupOtcStocks(candidates);
-        setupFreshnessCheck();
-
-        setupShareholdingBatch(candidates);
-
-        // 6547 拋出一般錯誤（非 RateLimitException）
-        setupSyncGenericError('6547');
-        // 8044, 3293 正常同步
-        setupSyncSuccess('8044');
-        setupSyncSuccess('3293');
-
-        final result = await updater.syncOtcCandidatesMarketData(
-          candidates: candidates,
-          date: testDate,
+    for (final e in [
+      const NetworkException('斷線'),
+      const RateLimitException(),
+      const DatabaseException('欄名變了'),
+    ]) {
+      test('當天抓取失敗往上拋（${e.runtimeType}）', () async {
+        when(
+          () => shareholding.syncAllMarketShareholding(
+            market: any(named: 'market'),
+            date: any(named: 'date'),
+            force: any(named: 'force'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).thenAnswer((_) async => throw e);
+        await expectLater(
+          updater.syncTpexForeignShareholding(date: date),
+          throwsA(same(e)),
         );
-
-        // 即使 6547 失敗，8044 和 3293 仍應完成同步
-        expect(result.shareholdingCount, equals(2));
-      },
-    );
-
-    test(
-      'regression: RateLimitException sets quotaExhausted and stops early',
-      () async {
-        // 10 檔上櫃股票，分成 2 個 chunk (每 chunk 5 檔)
-        // 第 1 chunk 中有 2 個 RateLimitException
-        // 修正後：只有 RateLimitException 才設 quotaExhausted
-        final candidates = List.generate(10, (i) => '${6500 + i}');
-        setupOtcStocks(candidates);
-        setupFreshnessCheck();
-
-        setupShareholdingBatch(candidates);
-
-        // 第一批 chunk (6500-6504)：前 2 個拋 RateLimitException
-        setupSyncRateLimitError('6500');
-        setupSyncRateLimitError('6501');
-        for (var i = 2; i < 5; i++) {
-          setupSyncSuccess('${6500 + i}');
-        }
-
-        // 第二批 chunk (6505-6509)：正常同步
-        for (var i = 5; i < 10; i++) {
-          setupSyncSuccess('${6500 + i}');
-        }
-
-        final result = await updater.syncOtcCandidatesMarketData(
-          candidates: candidates,
-          date: testDate,
-        );
-
-        // quotaExhausted + errorCount>=2 => 第一批處理完即停止
-        // 第二批不應被同步
-        // shareholdingCount 只有第一批中成功的 3 檔
-        expect(result.shareholdingCount, equals(3));
-
-        // 驗證第二批的 symbol 沒有被呼叫 syncShareholding
-        for (var i = 5; i < 10; i++) {
-          verifyNever(
-            () => mockShareholdingRepo.syncShareholding(
-              '${6500 + i}',
-              startDate: any(named: 'startDate'),
-              endDate: any(named: 'endDate'),
-            ),
-          );
-        }
-      },
-    );
-
-    test(
-      'regression: mixed errors — generic first then RateLimitException',
-      () async {
-        // 驗證混合場景：先一般錯誤再 RateLimitException
-        // 一般錯誤不應中斷，遇到 RateLimit 才標記 quota exhausted
-        final candidates = ['6547', '8044', '3293', '6669', '4977'];
-        setupOtcStocks(candidates);
-        setupFreshnessCheck();
-
-        setupShareholdingBatch(candidates);
-
-        // 6547: 一般錯誤（不該觸發 quotaExhausted）
-        setupSyncGenericError('6547');
-        // 8044: 正常
-        setupSyncSuccess('8044');
-        // 3293: RateLimitException（應觸發 quotaExhausted）
-        setupSyncRateLimitError('3293');
-        // 6669: 正常
-        setupSyncSuccess('6669');
-        // 4977: 正常
-        setupSyncSuccess('4977');
-
-        final result = await updater.syncOtcCandidatesMarketData(
-          candidates: candidates,
-          date: testDate,
-        );
-
-        // 5 檔在同一 chunk（chunkSize=5），全部會嘗試
-        // 6547 失敗（一般）、8044 成功、3293 失敗（quota）、6669 成功、4977 成功
-        // quotaExhausted=true, errorCount=2 >= 2 => 會在此 chunk 結束後停止
-        // 但因只有 1 個 chunk 所以全部都已執行
-        expect(result.shareholdingCount, equals(3));
-      },
-    );
-
-    test(
-      'stops after maxTotalErrors (5) generic errors without quota exhaustion',
-      () async {
-        // 15 檔股票 = 3 chunks
-        // 前 5 檔全部拋一般錯誤 => 達到 maxTotalErrors=5 後停止
-        // 但 quotaExhausted 應為 false（非 RateLimitException）
-        final candidates = List.generate(15, (i) => '${7000 + i}');
-        setupOtcStocks(candidates);
-        setupFreshnessCheck();
-
-        setupShareholdingBatch(candidates);
-
-        // 第一批 (7000-7004)：全部一般錯誤
-        for (var i = 0; i < 5; i++) {
-          setupSyncGenericError('${7000 + i}');
-        }
-
-        // 第二、三批：正常
-        for (var i = 5; i < 15; i++) {
-          setupSyncSuccess('${7000 + i}');
-        }
-
-        final result = await updater.syncOtcCandidatesMarketData(
-          candidates: candidates,
-          date: testDate,
-        );
-
-        // 第一批全部失敗，達到 maxTotalErrors=5 後停止
-        expect(result.shareholdingCount, equals(0));
-
-        // 驗證第二批及以後沒有被呼叫
-        for (var i = 5; i < 15; i++) {
-          verifyNever(
-            () => mockShareholdingRepo.syncShareholding(
-              '${7000 + i}',
-              startDate: any(named: 'startDate'),
-              endDate: any(named: 'endDate'),
-            ),
-          );
-        }
-      },
-    );
+      });
+    }
   });
 }

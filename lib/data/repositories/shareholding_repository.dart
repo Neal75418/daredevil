@@ -4,13 +4,13 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/constants/chip_scoring_params.dart';
-import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/remote/mops_client.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 
@@ -20,79 +20,72 @@ import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 class ShareholdingRepository {
   ShareholdingRepository({
     required AppDatabase database,
-    required FinMindClient finMindClient,
     required TwseClient twseClient,
-    AppClock clock = const SystemClock(),
+    required TpexClient tpexClient,
+    required MopsClient mopsClient,
   }) : _db = database,
-       _client = finMindClient,
        _twse = twseClient,
-       _clock = clock;
+       _tpex = tpexClient,
+       _mops = mopsClient;
 
   final AppDatabase _db;
-  final FinMindClient _client;
   final TwseClient _twse;
-  final AppClock _clock;
+  final TpexClient _tpex;
+  final MopsClient _mops;
 
   // ==================================================
   // 外資持股
   // ==================================================
 
-  /// 全市場外資持股同步(TWSE MI_QFIIS,免費批次)
+  /// 同步 [market] 一整天的外資持股（官方免費來源，一次抓全市場）
   ///
-  /// **為什麼需要**:[syncShareholding] 走 FinMind 逐檔,受配額限制,而
-  /// update_service 只餵它「自選 + 熱門」約 48 檔。2026-08-14 實測上市候選
-  /// 344 檔僅 82 檔有外資資料(24%),上櫃因有輪替機制是 116/116(100%)
-  /// ——上櫃股拿到 FOREIGN_* 加分的機會因此是上市股的 4 倍,那是資料缺口
-  /// 不是市場事實。本方法一次補齊全市場上市股。
-  ///
-  /// 與當沖/融資融券同屬「免費批次 API」那一層,配額不是 bottleneck。
+  /// 上市走證交所 MI_QFIIS；上櫃的股票走櫃買中心、ETF 走公開資訊觀測站
+  /// （見 [_fetchTpex]）。回傳寫入筆數；休市或還沒公布回 0。
   Future<int> syncAllMarketShareholding({
+    required String market,
     required DateTime date,
     bool force = false,
     MarketDayFetchLedger? ledger,
   }) async {
+    assert(
+      market == MarketCode.twse || market == MarketCode.tpex,
+      '未知的市場別 $market',
+    );
     try {
-      // 新鮮度檢查用**覆蓋率**而非「有沒有列」(2026-08-16 實機修正)。
-      //
-      // 正式 DB 的 8/13 只有 213 筆——那是 FinMind 逐檔留下的零星結果,
-      // 而全市場應有 1,200+ 筆。用 `> 0` 判斷會把這種半殘的日子永遠跳過:
-      // 覆蓋看起來補了,實際上那天還是缺一千多檔,而且**再也不會被重抓**。
+      // 用覆蓋率而非「有沒有列」判斷抓過了沒：一天只有零星幾筆時，用 `> 0`
+      // 會把那天永遠跳過、再也不會補齊。分市場算，否則上市到齊的日子會讓
+      // 上櫃被跳過。
       if (!force) {
-        final existing = await _db.countShareholdingForDate(date);
-        final listed = await _db.countStocksByMarket(MarketCode.twse);
+        final existing = await _db.countShareholdingByDateAndMarket(
+          date,
+          market,
+        );
+        final listed = await _db.countStocksByMarket(market);
         final threshold =
             listed * ApiConfig.foreignShareholdingMinCoverageRatio;
         if (existing >= threshold) return 0;
       }
 
-      final data = await _twse.getAllForeignShareholding(date: date);
+      final data = market == MarketCode.twse
+          ? await _fetchTwse(date)
+          : await _fetchTpex(date);
       if (data.isEmpty) return 0;
 
-      // FK 過濾:MI_QFIIS 含 ETF 與尚未進 stock_master 的新標的,
-      // 直接寫會炸 foreign key constraint
+      // FK 過濾：官方清單含主檔沒有的標的（例如債券 ETF、剛掛牌的），直接
+      // 寫會炸 foreign key constraint
       final known = (await _db.getAllActiveStocks())
           .map((s) => s.symbol)
           .toSet();
 
-      // 端點失效防護(2026-08-16 code review):只留「entry 自身日期 ==
-      // 請求日期」的列。TWSE 對非交易日/無資料日會回**最近有資料的那天**,
-      // 而 client 用回應自帶的日期落庫、新鮮度檢查卻用請求日期——少了這道
-      // 守衛,回補 6 天時每一輪都可能寫成同一天,用 insertOrReplace 蓋掉
-      // 當日快照,而被跳過的日子因為始終查不到而永遠重抓。
+      // 只留資料日＝請求日的列：證交所對非交易日會回「最近有資料的那天」，
+      // 照寫會蓋掉別天的資料，而被跳過的日子因為始終查不到而永遠重抓。
       // 同款守衛見 trading_repository 的 `keep()`。
       final targetDate = DateContext.normalize(date);
       final entries = [
-        for (final item in data)
-          if (known.contains(item.symbol) &&
-              DateContext.normalize(item.date) == targetDate)
-            ShareholdingCompanion.insert(
-              symbol: item.symbol,
-              date: item.date,
-              foreignRemainingShares: Value(item.foreignRemainingShares),
-              foreignSharesRatio: Value(item.foreignSharesRatio),
-              foreignUpperLimitRatio: Value(item.foreignUpperLimitRatio),
-              sharesIssued: Value(item.sharesIssued),
-            ),
+        for (final e in data)
+          if (known.contains(e.symbol.value) &&
+              DateContext.normalize(e.date.value) == targetDate)
+            e,
       ];
       if (entries.isEmpty) return 0;
 
@@ -100,14 +93,15 @@ class ShareholdingRepository {
         await _db.insertShareholdingData(entries);
         await ledger?.report(
           dataset: MarketDataset.foreignShareholding,
-          market: MarketCode.twse,
+          market: market,
           date: targetDate,
           rows: entries.length,
         );
       });
       AppLogger.info(
         'ShareholdingRepo',
-        '全市場外資持股: ${entries.length} 筆 '
+        '全市場外資持股 $market ${DateContext.formatYmd(targetDate)}: '
+            '${entries.length} 筆 '
             '(來源 ${data.length} 筆,非在冊 ${data.length - entries.length} 筆)',
       );
       return entries.length;
@@ -116,11 +110,56 @@ class ShareholdingRepository {
     } on NetworkException {
       rethrow;
     } catch (e) {
-      throw DatabaseException('Failed to sync market-wide shareholding', e);
+      throw DatabaseException('Failed to sync $market shareholding', e);
     }
   }
 
-  /// 回補外資持股的歷史交易日(MI_QFIIS 支援 date 參數)
+  Future<List<ShareholdingCompanion>> _fetchTwse(DateTime date) async => [
+    for (final r in await _twse.getAllForeignShareholding(date: date))
+      ShareholdingCompanion.insert(
+        symbol: r.symbol,
+        date: r.date,
+        foreignRemainingShares: Value(r.foreignRemainingShares),
+        foreignSharesRatio: Value(r.foreignSharesRatio),
+        foreignUpperLimitRatio: Value(r.foreignUpperLimitRatio),
+        sharesIssued: Value(r.sharesIssued),
+      ),
+  ];
+
+  /// 上櫃：股票走櫃買中心，ETF 走公開資訊觀測站（櫃買那張表不含 ETF）
+  ///
+  /// 觀測站是官方的舊版過渡站、可能關站，所以只讓 ETF 靠它，而且失敗（含
+  /// 限流：跟證交所、櫃買是不同主機）只記 warning：關站後每輪都會失敗，
+  /// 往上拋會讓之後每一輪都顯示部分失敗、蓋掉真的問題。
+  Future<List<ShareholdingCompanion>> _fetchTpex(DateTime date) async {
+    final stocks = await _tpex.getAllForeignShareholding(date: date);
+    // 股票還沒公布時不單獨寫 ETF：那天會看起來像已經有資料
+    if (stocks.isEmpty) return const [];
+
+    var etfs = const <TpexForeignShareholding>[];
+    try {
+      etfs = await _mops.getOtcEtfForeignShareholding(date: date);
+    } catch (e) {
+      AppLogger.warning(
+        'ShareholdingRepo',
+        '上櫃 ETF 外資持股 ${DateContext.formatYmd(date)} 抓取失敗，只寫股票',
+        e,
+      );
+    }
+    return [
+      for (final r in [...stocks, ...etfs])
+        ShareholdingCompanion.insert(
+          symbol: r.symbol,
+          date: r.date,
+          foreignRemainingShares: Value(r.foreignRemainingShares),
+          foreignSharesRatio: Value(r.foreignSharesRatio),
+          foreignUpperLimitRatio: Value(r.foreignUpperLimitRatio),
+          sharesIssued: Value(r.sharesIssued),
+        ),
+    ];
+  }
+
+  /// 回補 [market] 外資持股的歷史交易日(官方來源都支援指定日期)
   ///
   /// **為什麼需要**:全市場同步補上了覆蓋,但 FOREIGN_SHAREHOLDING_
   /// INCREASING / DECREASING 讀的是**變化量**([InstitutionalParams.
@@ -132,6 +171,7 @@ class ShareholdingRepository {
   /// 重打一遍(回補迴圈收斂設計的第一條)。單日失敗不中斷其餘日子——
   /// 交易所對個別歷史日回空是常態,不該讓一天拖垮整輪。
   Future<int> backfillForeignShareholding({
+    required String market,
     required DateTime asOf,
     int days = 5,
     MarketDayFetchLedger? ledger,
@@ -147,6 +187,7 @@ class ShareholdingRepository {
       final day = i == 0 ? start : TaiwanCalendar.subtractTradingDays(start, i);
       try {
         final written = await syncAllMarketShareholding(
+          market: market,
           date: day,
           ledger: ledger,
         );
@@ -157,87 +198,20 @@ class ShareholdingRepository {
         // 單日失敗不中斷:交易所對個別歷史日回空/異常是常態
         AppLogger.warning(
           'ShareholdingRepo',
-          '外資持股回補 ${DateContext.formatYmd(day)} 失敗,續補其餘日子',
+          '外資持股回補 $market ${DateContext.formatYmd(day)} 失敗,續補其餘日子',
           e,
         );
       }
     }
     if (filled > 0) {
-      AppLogger.info('ShareholdingRepo', '外資持股回補: $filled 個交易日');
+      AppLogger.info('ShareholdingRepo', '外資持股回補 $market: $filled 個交易日');
     }
     return filled;
-  }
-
-  /// 取得外資持股歷史資料
-  Future<List<ShareholdingEntry>> getShareholdingHistory(
-    String symbol, {
-    int days = 60,
-  }) async {
-    final startDate = _clock.now().subtract(Duration(days: days + 30));
-    return _db.getShareholdingHistory(symbol, startDate: startDate);
-  }
-
-  /// 取得股票最新外資持股資料
-  Future<ShareholdingEntry?> getLatestShareholding(String symbol) {
-    return _db.getLatestShareholding(symbol);
-  }
-
-  /// 從 FinMind 同步外資持股資料
-  ///
-  /// 包含新鮮度檢查以避免不必要的 API 呼叫。
-  /// 若 [endDate]（或今日）的資料已存在則跳過。
-  Future<int> syncShareholding(
-    String symbol, {
-    required DateTime startDate,
-    DateTime? endDate,
-  }) async {
-    try {
-      // 新鮮度檢查：若已有目標日期資料則跳過
-      final targetDate = endDate ?? _clock.now();
-      final latest = await getLatestShareholding(symbol);
-      if (latest != null && DateContext.isSameDay(latest.date, targetDate)) {
-        return 0;
-      }
-
-      final data = await _client.getShareholding(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: endDate != null ? DateContext.formatYmd(endDate) : null,
-      );
-
-      final entries = data.map((item) {
-        return ShareholdingCompanion.insert(
-          symbol: item.stockId,
-          date: DateTime.parse(item.date),
-          foreignRemainingShares: Value(item.foreignInvestmentRemainingShares),
-          foreignSharesRatio: Value(item.foreignInvestmentSharesRatio),
-          foreignUpperLimitRatio: Value(item.foreignInvestmentUpperLimitRatio),
-          sharesIssued: Value(item.numberOfSharesIssued),
-        );
-      }).toList();
-
-      await _db.insertShareholdingData(entries);
-      return entries.length;
-    } on RateLimitException {
-      AppLogger.warning('ShareholdingRepo', '$symbol: 外資持股同步觸發 API 速率限制');
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      throw DatabaseException('Failed to sync shareholding for $symbol', e);
-    }
   }
 
   // ==================================================
   // 股權分散表
   // ==================================================
-
-  /// 批次取得多檔股票的最新持股資料
-  Future<Map<String, ShareholdingEntry>> getLatestShareholdingsBatch(
-    List<String> symbols,
-  ) {
-    return _db.getLatestShareholdingsBatch(symbols);
-  }
 
   /// 取得最新股權分散表
   Future<List<HoldingDistributionEntry>> getLatestHoldingDistribution(

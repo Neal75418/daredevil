@@ -12,7 +12,8 @@ abstract final class HeatmapParams {
 
   static const String _depositaryReceipt = '存託憑證';
 
-  /// 上櫃兩個股數來源最新一筆的差距上限（以較大的一方為分母），超過就不畫
+  /// 上櫃董監持股比外資持股新時，兩者股數的差距上限（以較大的一方為分母），
+  /// 超過就不畫
   static const double shareMismatchRatio = 0.10;
 
   /// 色階分界，比的是 [roundPercent] 後的漲跌幅絕對值（%）：第 1 階 (0, 0.5)、

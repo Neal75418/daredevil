@@ -100,14 +100,15 @@ class UpdateServiceFactory {
       tpexClient: tpexClient,
       clock: clock,
     );
+    final mopsClient = MopsClient();
     final shareholdingRepo = ShareholdingRepository(
       database: database,
-      finMindClient: finMindClient,
       twseClient: twseClient,
-      clock: clock,
+      tpexClient: tpexClient,
+      mopsClient: mopsClient,
     );
     final fundamentalRepo = FundamentalRepository(
-      mops: MopsClient(),
+      mops: mopsClient,
       db: database,
       finMind: finMindClient,
       twse: twseClient,

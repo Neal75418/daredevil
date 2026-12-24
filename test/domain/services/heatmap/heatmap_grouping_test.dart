@@ -69,7 +69,7 @@ void main() {
       );
     });
 
-    test('上櫃取較新的一筆', () {
+    test('上櫃董監較新、相差 10% 以內時用董監', () {
       expect(
         resolveHeatmapShares(
           market: MarketCode.tpex,
@@ -91,14 +91,14 @@ void main() {
       );
     });
 
-    test('上櫃相差恰 10% 仍可用、超過才不畫', () {
+    test('上櫃董監較新：相差恰 10% 仍可用、超過才不畫', () {
       expect(
         resolveHeatmapShares(
           market: MarketCode.tpex,
           foreign: (shares: 900, date: _d1001),
-          insider: (shares: 1000, date: _d1001),
+          insider: (shares: 1000, date: _d1015),
         ),
-        const SharesOk(900),
+        const SharesOk(1000),
       );
       expect(
         resolveHeatmapShares(
@@ -110,15 +110,18 @@ void main() {
       );
     });
 
-    test('上櫃外資較新時用外資', () {
-      expect(
-        resolveHeatmapShares(
-          market: MarketCode.tpex,
-          foreign: (shares: 1000, date: _d1015),
-          insider: (shares: 1050, date: _d1001),
-        ),
-        const SharesOk(1000),
-      );
+    test('上櫃外資較新或同日：不管董監差多少都用外資', () {
+      for (final insiderDate in [_d1001, _d1015]) {
+        expect(
+          resolveHeatmapShares(
+            market: MarketCode.tpex,
+            foreign: (shares: 1000, date: _d1015),
+            insider: (shares: 10000, date: insiderDate),
+          ),
+          const SharesOk(1000),
+          reason: '董監 $insiderDate',
+        );
+      }
     });
 
     test('上市股數 ≤ 0、負數、NaN、∞ 視同沒有', () {

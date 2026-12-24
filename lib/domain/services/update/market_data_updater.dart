@@ -1,5 +1,4 @@
 import 'package:daredevil/core/constants/api_config.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
@@ -14,46 +13,6 @@ import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
 import 'package:daredevil/data/repositories/trading_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
-
-/// 選出本輪要同步外資持股的上櫃候選 —— **最舊優先**。
-///
-/// 兩個規則：
-/// 1. 已新鮮者（持股日期 ≥ [freshnessDate]）一律排除，不佔配額
-/// 2. 其餘依持股日期由舊到新排序，**無資料者視為最舊**；同日期以代號排序
-///    保證決定性
-///
-/// ## 為什麼不能只做過濾
-///
-/// 新鮮度定義是「持股日期 ≥ 最新交易日」，每到新的一天全部股票同時變舊。
-/// 若仍按候選順序取前 N，跨天永遠是同一批（價格走快取路徑時候選順序退化
-/// 為代號升冪）。實測 2026-07-26 正式 DB：上櫃股「最新持股日 = 07-24」的
-/// **恰好 20 檔**，正是 `maxSyncCount`；263 檔候選中 177 檔完全無資料。
-///
-/// 舊實作把 `take(N)` 放在新鮮度檢查**之前**，配額先分配給前 N 名才發現
-/// 他們已新鮮 —— 同日重複跑時整個步驟空轉（日誌「跳過 20 檔」+「持股=0」）。
-///
-/// 最舊優先後模擬顯示 9 個交易日達 100% 涵蓋，現行邏輯恆為 88 檔。
-@visibleForTesting
-List<String> selectOtcShareholdingTargets({
-  required List<String> candidates,
-  required Map<String, DateTime?> latestDates,
-  required DateTime freshnessDate,
-  required int limit,
-}) {
-  // 無資料者用 epoch 當排序鍵 → 自然排在最前
-  final epoch = DateTime.fromMillisecondsSinceEpoch(0);
-  final stale =
-      <String>[
-        for (final s in candidates)
-          if (!(latestDates[s]?.isBefore(freshnessDate) == false)) s,
-      ]..sort((a, b) {
-        final cmp = (latestDates[a] ?? epoch).compareTo(
-          latestDates[b] ?? epoch,
-        );
-        return cmp != 0 ? cmp : a.compareTo(b);
-      });
-  return stale.length > limit ? stale.sublist(0, limit) : stale;
-}
 
 /// 市場籌碼資料更新器
 ///
@@ -152,21 +111,22 @@ class MarketDataUpdater {
       AppLogger.warning('MarketDataUpdater', '融資融券資料同步失敗', e);
     }
 
-    // 全市場外資持股(2026-08-16 接入 MI_QFIIS)
-    //
-    // 放在這一層而非 syncSymbolsMarketData:後者走 FinMind 逐檔、受配額
-    // 限制,且只餵「自選 + 熱門」約 48 檔——實測上市候選 344 檔僅 82 檔
-    // 有資料,而上櫃因有輪替機制是 100%,造成上櫃股拿到 FOREIGN_* 加分的
-    // 機會是上市股的 4 倍。MI_QFIIS 免費、一次全市場,與當沖/融資融券同性質。
+    // 上市外資持股(MI_QFIIS,免費、一次全市場);上櫃見
+    // [syncTpexForeignShareholding]
     try {
       foreignShareholdingCount = await _shareholdingRepo
-          .syncAllMarketShareholding(date: date, force: force, ledger: ledger);
+          .syncAllMarketShareholding(
+            market: MarketCode.twse,
+            date: date,
+            force: force,
+            ledger: ledger,
+          );
     } on RateLimitException {
       rethrow;
     } on NetworkException {
       rethrow;
     } catch (e) {
-      AppLogger.warning('MarketDataUpdater', '全市場外資持股同步失敗', e);
+      AppLogger.warning('MarketDataUpdater', '上市外資持股同步失敗', e);
     }
 
     // 外資持股歷史回補:變化量規則要比 foreignShareholdingLookbackDays 個
@@ -174,6 +134,7 @@ class MarketDataUpdater {
     // 只是換個原因。MI_QFIIS 支援 date 參數,補幾天就能讓規則立刻生效。
     try {
       await _shareholdingRepo.backfillForeignShareholding(
+        market: MarketCode.twse,
         asOf: date,
         days: InstitutionalParams.foreignShareholdingLookbackDays + 1,
         ledger: ledger,
@@ -482,228 +443,29 @@ class MarketDataUpdater {
     return backfilledDays;
   }
 
-  /// 同步特定股票清單的外資持股資料
+  /// 上櫃外資持股：抓當天，再補最近幾個不完整的交易日（變化量規則要跟
+  /// [InstitutionalParams.foreignShareholdingLookbackDays] 天前比）
   ///
-  /// 用於自選清單和熱門股的詳細籌碼追蹤。
-  ///
-  /// 當沖資料已由 syncMarketWideData 透過批次 TWSE/TPEX API 同步，
-  /// 不再需要逐檔呼叫 FinMind，節省 API 配額。
-  Future<int> syncSymbolsMarketData({
-    required List<String> symbols,
+  /// 跟 [syncMarketWideData] 分開呼叫：那裡任一個上市來源斷線就整段中止，
+  /// 不該連帶跳過上櫃。當天抓取失敗與任何限流往上拋，由呼叫端記錄；回補的
+  /// 單日失敗只記 warning（見 `backfillForeignShareholding`）。
+  Future<int> syncTpexForeignShareholding({
     required DateTime date,
+    MarketDayFetchLedger? ledger,
   }) async {
-    if (symbols.isEmpty) return 0;
-
-    final marketDataStartDate = date.subtract(
-      const Duration(
-        days:
-            InstitutionalParams.foreignShareholdingLookbackDays +
-            ApiConfig.foreignShareholdingBufferDays,
-      ),
+    final count = await _shareholdingRepo.syncAllMarketShareholding(
+      market: MarketCode.tpex,
+      date: date,
+      force: true,
+      ledger: ledger,
     );
-
-    const chunkSize = ApiConfig.marketDataBatchSize;
-    var syncedCount = 0;
-
-    for (var i = 0; i < symbols.length; i += chunkSize) {
-      final chunk = symbols.skip(i).take(chunkSize).toList();
-
-      final futures = chunk.map((symbol) async {
-        try {
-          // 只同步外資持股，當沖資料已由批次 API 處理
-          await _shareholdingRepo.syncShareholding(
-            symbol,
-            startDate: marketDataStartDate,
-            endDate: date,
-          );
-          return true;
-        } on RateLimitException {
-          rethrow;
-        } on NetworkException {
-          rethrow;
-        } catch (e) {
-          AppLogger.debug('MarketDataUpdater', '$symbol 市場資料同步失敗: $e');
-          return false;
-        }
-      });
-
-      final results = await Future.wait(futures);
-      syncedCount += results.where((r) => r).length;
-    }
-
-    return syncedCount;
-  }
-
-  /// 補充上櫃候選股票的外資持股資料
-  ///
-  /// 當沖資料由 `syncMarketWideData` 透過批次 TPEX API 同步（非此方法）。
-  /// 此方法只同步外資持股資料（仍需 FinMind 逐檔呼叫）。
-  ///
-  /// maxSyncCount 預設 20：外資持股規則（ForeignExodus, ForeignConcentration）
-  /// 為輔助訊號，20 檔足夠涵蓋主要候選股，避免 API 額度耗盡。
-  Future<OtcMarketDataResult> syncOtcCandidatesMarketData({
-    required List<String> candidates,
-    required DateTime date,
-    int maxSyncCount = 20,
-  }) async {
-    if (candidates.isEmpty) {
-      return const OtcMarketDataResult(
-        dayTradingCount: 0,
-        shareholdingCount: 0,
-      );
-    }
-
-    // 取得上櫃股票清單
-    final otcStocks = await _db.getStocksByMarket(MarketCode.tpex);
-    final otcSymbols = otcStocks.map((s) => s.symbol).toSet();
-
-    // 篩選出候選清單中的上櫃股票
-    final otcCandidates = candidates
-        .where((symbol) => otcSymbols.contains(symbol))
-        .toList();
-
-    if (otcCandidates.isEmpty) {
-      return const OtcMarketDataResult(
-        dayTradingCount: 0,
-        shareholdingCount: 0,
-      );
-    }
-
-    // 取得新鮮度檢查基準日期
-    final latestDayTradingDate = await _db.getLatestDayTradingDate();
-    final normalizedFreshnessDate = latestDayTradingDate != null
-        ? DateContext.normalize(latestDayTradingDate)
-        : DateContext.normalize(date);
-
-    // 批次預載**全部**候選的最新持股（單次查詢），供最舊優先排序用。
-    // 必須先於配額分配 —— 舊實作把 take(N) 放在新鮮度檢查之前，配額先給
-    // 前 N 名才發現他們已新鮮（見 selectOtcShareholdingTargets 的說明）。
-    final latestShareholdingMap = await _shareholdingRepo
-        .getLatestShareholdingsBatch(otcCandidates);
-
-    final limitedOtcCandidates = selectOtcShareholdingTargets(
-      candidates: otcCandidates,
-      latestDates: {
-        for (final e in latestShareholdingMap.entries) e.key: e.value.date,
-      },
-      freshnessDate: normalizedFreshnessDate,
-      limit: maxSyncCount,
+    await _shareholdingRepo.backfillForeignShareholding(
+      market: MarketCode.tpex,
+      asOf: date,
+      days: InstitutionalParams.foreignShareholdingLookbackDays + 1,
+      ledger: ledger,
     );
-
-    if (otcCandidates.length > maxSyncCount) {
-      AppLogger.info(
-        'MarketDataUpdater',
-        '上櫃候選 ${otcCandidates.length} 檔超過配額 $maxSyncCount，'
-            '本輪取最舊 ${limitedOtcCandidates.length} 檔',
-      );
-    }
-
-    final marketDataStartDate = date.subtract(
-      const Duration(
-        days:
-            InstitutionalParams.foreignShareholdingLookbackDays +
-            ApiConfig.foreignShareholdingBufferDays,
-      ),
-    );
-
-    var shareholdingCount = 0;
-    var skippedCount = 0;
-    var quotaExhausted = false;
-    var totalErrorCount = 0;
-    const maxTotalErrors = ApiConfig.marketDataMaxTotalErrors;
-
-    const chunkSize = ApiConfig.marketDataBatchSize;
-    outerLoop:
-    for (var i = 0; i < limitedOtcCandidates.length; i += chunkSize) {
-      final chunk = limitedOtcCandidates.skip(i).take(chunkSize).toList();
-
-      final futures = chunk.map((symbol) async {
-        try {
-          // 新鮮度檢查：若已有參考日期的外資持股資料，跳過
-          final latestShareholding = latestShareholdingMap[symbol];
-          // 冗餘防線：selectOtcShareholdingTargets 已排除新鮮者，正常路徑
-          // 不會走到這裡。保留是為了「選擇邏輯若有誤仍不會重打 API」；
-          // 下方 skippedCount 的日誌因此**應恆為靜默** —— 它一旦出現，
-          // 代表選擇階段與此處的新鮮度判斷不一致，是需要查的訊號。
-          final hasFreshShareholding =
-              latestShareholding != null &&
-              !latestShareholding.date.isBefore(normalizedFreshnessDate);
-
-          if (hasFreshShareholding) {
-            return (
-              true,
-              false,
-              false,
-              false,
-            ); // skipped, synced, error, quotaError
-          }
-
-          // 同步外資持股資料
-          try {
-            final shResult = await _shareholdingRepo.syncShareholding(
-              symbol,
-              startDate: marketDataStartDate,
-              endDate: date,
-            );
-            return (false, shResult > 0, false, false);
-          } on RateLimitException {
-            return (false, false, true, true); // quota error
-          }
-        } catch (e) {
-          AppLogger.debug('MarketDataUpdater', '$symbol 外資持股同步失敗: $e');
-          return (false, false, true, false);
-        }
-      });
-
-      final results = await Future.wait(futures);
-
-      for (final (skipped, synced, isError, isQuotaError) in results) {
-        if (skipped) skippedCount++;
-        if (synced) shareholdingCount++;
-        if (isError) {
-          totalErrorCount++;
-          if (isQuotaError) quotaExhausted = true;
-        }
-      }
-
-      // 若偵測到額度耗盡，提前終止
-      if (quotaExhausted &&
-          totalErrorCount >= ApiConfig.marketDataQuotaExhaustMinErrors) {
-        AppLogger.warning(
-          'MarketDataUpdater',
-          'FinMind API 額度耗盡，停止上櫃同步 (已處理 ${i + chunkSize}/${limitedOtcCandidates.length} 檔)',
-        );
-        break outerLoop;
-      }
-
-      // 偵測累積錯誤
-      if (totalErrorCount >= maxTotalErrors) {
-        AppLogger.warning(
-          'MarketDataUpdater',
-          'FinMind API 累積 $totalErrorCount 個錯誤，停止上櫃同步 (已處理 ${i + chunkSize}/${limitedOtcCandidates.length} 檔)',
-        );
-        break outerLoop;
-      }
-    }
-
-    if (skippedCount > 0) {
-      AppLogger.warning(
-        'MarketDataUpdater',
-        '上櫃外資持股：選擇階段與迴圈新鮮度判斷不一致，跳過 $skippedCount 檔'
-            '（正常路徑不應出現）',
-      );
-    }
-
-    // 此處的 dayTradingCount 恆為 0——**不代表沒有上櫃當沖資料**。
-    // 上櫃當沖走的是 `syncMarketWideData` 的全市場路徑
-    // （`syncAllDayTradingFromTpex`，2026-08-23 接上），不在這條「自選+熱門」
-    // 的逐檔路徑上。此欄位留 0 是路徑分工，不是資料缺失。
-    return OtcMarketDataResult(
-      dayTradingCount: 0,
-      shareholdingCount: shareholdingCount,
-      totalCandidates: otcCandidates.length,
-      syncedCandidates: limitedOtcCandidates.length,
-    );
+    return count;
   }
 
   // ==================================================
@@ -794,7 +556,7 @@ class MarketDataSyncResult {
   /// 融資融券同步筆數。null 表示已快取（跳過同步）。
   final int? marginCount;
 
-  /// 全市場外資持股同步筆數(MI_QFIIS,2026-08-16)
+  /// 上市外資持股同步筆數(MI_QFIIS)
   final int foreignShareholdingCount;
 
   /// 回補成功的缺漏交易日天數（當沖或融資任一**跨過缺漏偵測門檻**才計
@@ -802,23 +564,6 @@ class MarketDataSyncResult {
   final int backfilledDays;
 
   int get total => dayTradingCount + tpexDayTradingCount + (marginCount ?? 0);
-}
-
-/// 上櫃籌碼同步結果
-class OtcMarketDataResult {
-  const OtcMarketDataResult({
-    required this.dayTradingCount,
-    required this.shareholdingCount,
-    this.totalCandidates = 0,
-    this.syncedCandidates = 0,
-  });
-
-  final int dayTradingCount;
-  final int shareholdingCount;
-  final int totalCandidates;
-  final int syncedCandidates;
-
-  int get total => dayTradingCount + shareholdingCount;
 }
 
 /// Killer Features 同步結果

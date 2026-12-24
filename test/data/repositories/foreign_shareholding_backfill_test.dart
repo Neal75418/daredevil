@@ -15,18 +15,24 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/remote/mops_client.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
 
 class MockTwseClient extends Mock implements TwseClient {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
+class MockTpexClient extends Mock implements TpexClient {}
+
+class MockMopsClient extends Mock implements MopsClient {}
 
 void main() {
   late AppDatabase db;
   late MockTwseClient twse;
+  late MockTpexClient tpex;
+  late MockMopsClient mops;
   late ShareholdingRepository repo;
 
   // 2026-08-14 為週五;往前的交易日:8/13、8/12、8/11、8/08、8/07
@@ -35,10 +41,13 @@ void main() {
   setUp(() async {
     db = AppDatabase.forTesting();
     twse = MockTwseClient();
+    tpex = MockTpexClient();
+    mops = MockMopsClient();
     repo = ShareholdingRepository(
       database: db,
-      finMindClient: MockFinMindClient(),
       twseClient: twse,
+      tpexClient: tpex,
+      mopsClient: mops,
     );
     await db.upsertStocks([
       StockMasterCompanion.insert(symbol: '2330', name: '台積電', market: 'TWSE'),
@@ -70,26 +79,42 @@ void main() {
   }
 
   test('🚨 回補讓變化量規則不必等一週才生效', () async {
-    final filled = await repo.backfillForeignShareholding(asOf: asOf, days: 5);
+    final filled = await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 5,
+    );
 
     expect(filled, greaterThanOrEqualTo(5), reason: '5 個交易日都要補到');
     expect(await storedDays(), greaterThanOrEqualTo(5));
   });
 
   test('🚨 已有資料的日子不重打(回補要能重跑)', () async {
-    await repo.backfillForeignShareholding(asOf: asOf, days: 5);
+    await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 5,
+    );
     final callsAfterFirst = verify(
       () => twse.getAllForeignShareholding(date: any(named: 'date')),
     ).callCount;
 
-    final second = await repo.backfillForeignShareholding(asOf: asOf, days: 5);
+    final second = await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 5,
+    );
     expect(second, 0, reason: '第二次應該全部跳過');
     verifyNever(() => twse.getAllForeignShareholding(date: any(named: 'date')));
     expect(callsAfterFirst, greaterThan(0));
   });
 
   test('只補交易日,不打週末', () async {
-    await repo.backfillForeignShareholding(asOf: asOf, days: 5);
+    await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 5,
+    );
     final rows = await db
         .customSelect('SELECT DISTINCT date FROM shareholding')
         .get();
@@ -120,7 +145,11 @@ void main() {
       ];
     });
 
-    final filled = await repo.backfillForeignShareholding(asOf: asOf, days: 5);
+    final filled = await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 5,
+    );
     expect(filled, greaterThanOrEqualTo(4), reason: '只有一天該失敗');
   });
 
@@ -159,11 +188,44 @@ void main() {
       ];
     });
 
-    final filled = await repo.backfillForeignShareholding(asOf: asOf, days: 1);
+    final filled = await repo.backfillForeignShareholding(
+      market: MarketCode.twse,
+      asOf: asOf,
+      days: 1,
+    );
     expect(filled, 1, reason: '零星資料不算完整,該日必須重抓');
     final c = await db
         .customSelect('SELECT COUNT(*) c FROM shareholding')
         .getSingle();
     expect(c.read<int>('c'), greaterThan(1), reason: '全市場都要寫進去');
+  });
+
+  test('指定上櫃時只抓上櫃', () async {
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '9911', name: 'a', market: 'TPEx'),
+    ]);
+    when(
+      () => tpex.getAllForeignShareholding(date: any(named: 'date')),
+    ).thenAnswer(
+      (inv) async => [
+        TpexForeignShareholding(
+          symbol: '9911',
+          date: inv.namedArguments[#date] as DateTime,
+          foreignSharesRatio: 26,
+        ),
+      ],
+    );
+    when(
+      () => mops.getOtcEtfForeignShareholding(date: any(named: 'date')),
+    ).thenAnswer((_) async => []);
+    expect(
+      await repo.backfillForeignShareholding(
+        market: MarketCode.tpex,
+        asOf: asOf,
+        days: 3,
+      ),
+      3,
+    );
+    verifyNever(() => twse.getAllForeignShareholding(date: any(named: 'date')));
   });
 }

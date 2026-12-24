@@ -501,9 +501,8 @@ class TwseClient {
 
   /// 全市場外資及陸資持股(MI_QFIIS,免費、支援歷史日期)
   ///
-  /// 端點: /rwd/zh/fund/MI_QFIIS。2026-08-16 接入,補上市股外資持股覆蓋
-  /// ——原本只靠 FinMind 逐檔、且只同步自選+熱門約 48 檔,實測上市候選
-  /// 344 檔僅 82 檔有資料,而上櫃因有輪替機制是 100%。
+  /// 端點: /rwd/zh/fund/MI_QFIIS。上櫃見
+  /// `TpexClient.getAllForeignShareholding`。
   Future<List<TwseForeignShareholding>> getAllForeignShareholding({
     DateTime? date,
   }) {

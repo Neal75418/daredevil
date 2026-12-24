@@ -5,7 +5,10 @@ import 'package:meta/meta.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/tw_parse_utils.dart';
 import 'package:daredevil/data/models/shared/ytd_yoy_parser.dart';
+import 'package:daredevil/data/models/tpex/tpex_foreign_shareholding.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/remote/market_client_mixin.dart';
 
@@ -46,7 +49,7 @@ class MopsMonthlyRevenue {
   final double? ytdYoyGrowth;
 }
 
-/// 公開資訊觀測站(舊版 `mopsov.twse.com.tw`)月營收 client。
+/// 公開資訊觀測站(舊版 `mopsov.twse.com.tw`)client:月營收、上櫃 ETF 外資持股。
 ///
 /// **為什麼需要它**:TWSE openapi 彙總表(t187ap05_L)是月批式——申報期
 /// (每月 1~10 日)結束後才切換到新月份;而 MOPS 的 t21sc03 CSV 在申報期
@@ -54,8 +57,8 @@ class MopsMonthlyRevenue {
 /// 營收訊號在公布當晚觸發,不用等到 10 日後一次補考。
 ///
 /// **已知風險與對策**:mopsov 是官方舊版過渡站,可能隨時關站——呼叫端
-/// (FundamentalRepository)一律 fail-soft,掛了就退回等 openapi 的現狀,
-/// 零下行。新版 MOPS 的靜態頁已下架(404),故只有舊版這條路。
+/// 一律 fail-soft:月營收掛了就退回等 openapi 的現狀,ETF 外資持股掛了就
+/// 只缺 ETF。新版 MOPS 的靜態頁已下架(404),故只有舊版這條路。
 ///
 /// **解析策略**:CSV 是 big5 編碼,但所需欄位(代號/年月/營收/增減率)
 /// 全為 ASCII——以 latin-1 解碼(不會拋錯),中文欄(公司名稱/產業別)
@@ -193,6 +196,116 @@ class MopsClient {
     }
 
     return byCode.values.toList();
+  }
+
+  /// 上櫃 ETF 的外資及陸資持股（櫃買中心的全市場表不含 ETF，只有這裡有）
+  ///
+  /// 休市或還沒公布回空清單；頁面格式不符一律拋 [ApiException]，由呼叫端決定
+  /// 怎麼處理。
+  Future<List<TpexForeignShareholding>> getOtcEtfForeignShareholding({
+    required DateTime date,
+  }) {
+    return MarketClientMixin.executeRequest(_tag, '上櫃 ETF 外資持股', () async {
+      final response = await _dio.post<List<int>>(
+        '/server-java/t13sa150_otc',
+        data: {
+          'years': '${date.year}',
+          'months': '${date.month}'.padLeft(2, '0'),
+          'days': '${date.day}'.padLeft(2, '0'),
+          'bcode': 'ETF',
+          'step': '2',
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      if (response.statusCode != 200 || response.data == null) {
+        throw ApiException(
+          '$_tag 上櫃 ETF 外資持股 error: ${response.statusCode}',
+          response.statusCode,
+        );
+      }
+      final rows = parseOtcEtfForeignShareholding(response.data!, date: date);
+      AppLogger.info(
+        _tag,
+        '上櫃 ETF 外資持股 ${DateContext.formatYmd(date)}: ${rows.length} 筆',
+      );
+      return rows;
+    });
+  }
+
+  /// 「查無所需資料」開頭兩個字的 Big5 bytes
+  static final _noDataMark = String.fromCharCodes([0xAC, 0x64, 0xB5, 0x4C]);
+
+  static final _etfCell = RegExp('<td[^>]*>(.*?)</td>', dotAll: true);
+  static final _etfMarkup = RegExp(r'<[^>]*>|&nbsp;|\s');
+
+  /// 解析 t13sa150_otc 的 HTML 表格（純函式，供測試直接餵 bytes）
+  ///
+  /// 11 欄：[0] 代號 [1] 名稱 [2] 發行股數 [3] 尚可投資股數 [4] 持有股數
+  /// [5] 尚可投資比率 [6] 持股比率 [7] 投資上限比率 [8] 陸資上限比率
+  /// [9] 異動原因 [10] 最近申報日期。
+  ///
+  /// 表頭是中文、沒解碼，所以不靠欄名：逐列驗「持有股數 ÷ 發行股數 ＝ 持股
+  /// 比率」，有一列對不上就整批不收（實測 40 天、4 萬多列全部對得上，差距
+  /// 不超過 0.01 個百分點）。
+  @visibleForTesting
+  static List<TpexForeignShareholding> parseOtcEtfForeignShareholding(
+    List<int> bytes, {
+    required DateTime date,
+  }) {
+    final text = latin1.decode(bytes);
+    if (text.contains('SECURITY REASONS')) {
+      throw const ApiException('MOPS 回應是 WAF 安全頁', null);
+    }
+    if (text.contains(_noDataMark)) return const [];
+
+    // 頁面日期在表頭；資料列最後一欄也是民國日期，不能混進來比
+    final header = text.split('<td').first;
+    final pageDate = RegExp(r'\d{3}/\d{2}/\d{2}').firstMatch(header)?[0];
+    final dataDate = pageDate == null
+        ? null
+        : TwParseUtils.parseSlashRocDate(pageDate);
+    if (dataDate == null || !DateContext.isSameDay(dataDate, date)) {
+      throw ApiException(
+        'MOPS 上櫃 ETF 外資持股: 頁面日期 $pageDate ≠ 請求 '
+        '${DateContext.formatYmd(date)}',
+        null,
+      );
+    }
+
+    final result = <TpexForeignShareholding>[];
+    for (final row in text.split('<tr')) {
+      final cells = [
+        for (final m in _etfCell.allMatches(row))
+          m[1]!.replaceAll(_etfMarkup, ''),
+      ];
+      if (cells.length != 11) continue;
+      final issued = TwParseUtils.parseFormattedDouble(cells[2]);
+      final held = TwParseUtils.parseFormattedDouble(cells[4]);
+      final ratio = TwParseUtils.parseFormattedDouble(cells[6]);
+      if (issued == null || issued <= 0 || held == null || ratio == null) {
+        continue;
+      }
+      if ((held / issued * 100 - ratio).abs() > 0.02) {
+        throw ApiException(
+          'MOPS 上櫃 ETF 外資持股: ${cells[0]} 持股比率對不上，疑似欄位順序變了',
+          null,
+        );
+      }
+      result.add(
+        TpexForeignShareholding(
+          symbol: cells[0],
+          date: dataDate,
+          sharesIssued: issued,
+          foreignRemainingShares: TwParseUtils.parseFormattedDouble(cells[3]),
+          foreignSharesRatio: ratio,
+          foreignUpperLimitRatio: TwParseUtils.parseFormattedDouble(cells[7]),
+        ),
+      );
+    }
+    if (result.isEmpty) {
+      throw const ApiException('MOPS 上櫃 ETF 外資持股: 頁面沒有可用的資料列', null);
+    }
+    return result;
   }
 
   static const _mopsWafMessage = 'MOPS 回應非 CSV(WAF 安全頁/HTML)';

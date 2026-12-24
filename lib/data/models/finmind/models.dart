@@ -10,6 +10,5 @@ export 'financial_statement.dart';
 export 'institutional.dart';
 export 'per.dart';
 export 'revenue.dart';
-export 'shareholding.dart';
 export 'stock_info.dart';
 export 'total_return_index.dart';

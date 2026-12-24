@@ -37,7 +37,7 @@
 | 法人 | T86 `date=` ✅ | `3itrade_hedge_result.php` `d=`（民國）✅ |
 | 當沖 | TWTB4U `date=` ✅ | `/www/zh-tw/intraday/stat?type=Daily&date=YYYY/MM/DD` ✅（實測回到 2024-01） |
 | 融資券 | MI_MARGN `date=` ✅ | `margin_bal_result.php` `d=` ✅ |
-| 外資持股 | MI_QFIIS `date=` ✅ | FinMind 逐檔（不在本設計範圍） |
+| 外資持股 | MI_QFIIS `date=` ✅ | FinMind 逐檔（不在本設計範圍；2026-12-24 起改官方來源，見 §4.2 的附註） |
 
 上櫃當沖端點**其實吃日期**：現行程式沒帶 `date`，才一直拿到最新日。`tool/backfill_tpex_day_trading.dart` 檔頭與 `MarketDataUpdater` 的「端點不給歷史」說法已不成立。
 
@@ -107,6 +107,7 @@
 ### 4.2 追蹤的資料集
 
 `prices`、`institutional`、`dayTrading`、`margin`（兩市場）；`foreignShareholding`（僅上市）。共 9 組。
+（2026-12-24 附註：上櫃改用官方來源、也納入追蹤，見 `2026-12-24-tpex-foreign-shareholding-official-design.md`；共 10 組）
 
 當沖、融資券、外資持股沒有「初值會變」的直接證據，仍納入。這次的錯誤正是「以為第一次抓到的就是定案值」，而且錯了好幾週都沒發現。納入的成本是每天 5 次免費呼叫，每組各自例外反而更容易出錯。
 

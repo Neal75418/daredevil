@@ -572,22 +572,6 @@ class FinMindClient {
   // 延伸市場資料 API
   // ==================================================
 
-  /// 取得外資持股比例資料
-  ///
-  /// 資料集: TaiwanStockShareholding
-  /// 回傳: 外資持股比例歷史資料
-  Future<List<FinMindShareholding>> getShareholding({
-    required String stockId,
-    required String startDate,
-    String? endDate,
-  }) => _fetchDateRange(
-    dataset: 'TaiwanStockShareholding',
-    stockId: stockId,
-    startDate: startDate,
-    endDate: endDate,
-    fromJson: FinMindShareholding.tryFromJson,
-  );
-
   /// 取得綜合損益表資料
   ///
   /// 資料集: TaiwanStockFinancialStatements

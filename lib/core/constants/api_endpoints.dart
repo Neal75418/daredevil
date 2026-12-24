@@ -29,9 +29,7 @@ abstract final class ApiEndpoints {
 
   /// 外資及陸資投資持股統計(全市場,免費,支援歷史日期)
   ///
-  /// 2026-08-16 接入:補上市股外資持股的覆蓋缺口——原本只靠 FinMind
-  /// 逐檔且只同步自選+熱門約 48 檔,實測上市候選僅 24% 有資料,造成
-  /// 上櫃股拿到外資訊號的機會是上市股的 4 倍。
+  /// 上櫃見 [tpexForeignShareholding]。
   static const String twseForeignShareholding = '/rwd/zh/fund/MI_QFIIS';
 
   /// 當沖交易標的
@@ -162,6 +160,12 @@ abstract final class ApiEndpoints {
   /// 請求是否相符，見 `TpexClient.getAllDayTradingData`）。
   /// 回應含兩張表：第一張是全市場彙總，**逐檔資料在第二張**。
   static const String tpexDayTrading = '/www/zh-tw/intraday/stat';
+
+  /// 上櫃股票外資及陸資持股（全市場，不含 ETF）
+  ///
+  /// 帶 `date=YYYY/MM/DD` 可取歷史（實測回到 2024-01）；休市或還沒公布時回
+  /// 0 列。官方每天 18:00 與 22:00 更新。
+  static const String tpexForeignShareholding = '/www/zh-tw/insti/qfii';
 
   /// TPEX OpenAPI 基礎 URL（免費、無限制）
   static const String tpexOpenApiBaseUrl = 'https://www.tpex.org.tw/openapi';

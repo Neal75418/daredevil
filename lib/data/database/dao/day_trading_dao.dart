@@ -239,19 +239,6 @@ mixin DayTradingDaoMixin on $AppDatabase {
     );
   }
 
-  /// 取得資料庫中最新的當沖資料日期
-  ///
-  /// 用於上櫃股票的新鮮度檢查基準。
-  /// 回傳 TWSE 批次同步後的實際資料日期。
-  Future<DateTime?> getLatestDayTradingDate() async {
-    final result =
-        await (select(dayTrading)
-              ..orderBy([(t) => OrderingTerm.desc(t.date)])
-              ..limit(1))
-            .getSingleOrNull();
-    return result?.date;
-  }
-
   /// 批次取得最新當沖資料 Map
   ///
   /// 用於 Isolate 評分時傳遞當沖資料。

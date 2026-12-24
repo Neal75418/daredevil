@@ -17,8 +17,7 @@
 //     --from 2026-07-15 --to 2026-09-24
 //
 // --dataset  prices | institutional | dayTrading | margin | foreignShareholding | valuation
-// --market   TWSE | TPEx（institutional、valuation 不需要——多帶會被拒絕；
-//            foreignShareholding 只能 TWSE）
+// --market   TWSE | TPEx（institutional、valuation 不需要——多帶會被拒絕）
 //
 // 退出碼：0 成功／1 有失敗日或未預期例外／2 參數錯誤或 DB 不可用／4 限流中止
 
@@ -196,11 +195,6 @@ RefetchArgs? parseRefetchArgs(
   }
   if (needsMarket && market != MarketCode.twse && market != MarketCode.tpex) {
     err('--market 必須是 ${MarketCode.twse} 或 ${MarketCode.tpex}');
-    return null;
-  }
-  if (dataset == MarketDataset.foreignShareholding &&
-      market != MarketCode.twse) {
-    err('foreignShareholding 只有上市（上櫃走 FinMind，不在修復範圍）');
     return null;
   }
   return RefetchArgs(
@@ -435,8 +429,9 @@ Future<int> runRefetchCli(List<String> args) async {
       ),
       shareholdingRepository: ShareholdingRepository(
         database: db,
-        finMindClient: finMind,
         twseClient: twse,
+        tpexClient: tpex,
+        mopsClient: MopsClient(),
       ),
       callDelay: _callDelay,
     );

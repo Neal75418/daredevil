@@ -22,7 +22,8 @@ import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_tab
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/remote/mops_client.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
 import 'package:daredevil/domain/models/analysis_context.dart';
@@ -114,12 +115,13 @@ void main() {
       ),
     );
     // 集中度走真正的 repository(CONCENTRATION_HIGH 是最高頻規則,
-    // 3,166 次;略過它會讓快照嚴重失真)。FinMindClient 只在建構子被要求,
+    // 3,166 次;略過它會讓快照嚴重失真)。client 只在建構子被要求,
     // 這條路徑純查 DB、不打網路。
     final shareholdingRepo = ShareholdingRepository(
       database: db,
-      finMindClient: FinMindClient(),
       twseClient: TwseClient(),
+      tpexClient: TpexClient(),
+      mopsClient: MopsClient(),
     );
     final concentrationMap = await shareholdingRepo.getConcentrationRatioBatch(
       symbols,

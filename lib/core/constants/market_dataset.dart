@@ -25,7 +25,7 @@ enum MarketDataset {
 /// 一組追蹤對象（資料集 × 市場）
 typedef FinalityGroup = ({MarketDataset dataset, String market});
 
-/// 全部 9 組。外資持股只有上市（上櫃走 FinMind 逐檔，不在追蹤範圍）
+/// 全部 10 組（五個資料集 × 兩市場）
 const List<FinalityGroup> finalityGroups = [
   (dataset: MarketDataset.prices, market: MarketCode.twse),
   (dataset: MarketDataset.prices, market: MarketCode.tpex),
@@ -36,4 +36,5 @@ const List<FinalityGroup> finalityGroups = [
   (dataset: MarketDataset.margin, market: MarketCode.twse),
   (dataset: MarketDataset.margin, market: MarketCode.tpex),
   (dataset: MarketDataset.foreignShareholding, market: MarketCode.twse),
+  (dataset: MarketDataset.foreignShareholding, market: MarketCode.tpex),
 ];

@@ -122,9 +122,13 @@ TDCC holding、dividend、insider transfer、quarterly report。
   免額度即可補；2024-01 以前可先用同一支工具試，不行再走 FinMind
   `TaiwanStockDayTrading`（逐檔、吃額度，僅手動 CLI
   `tool/backfill_tpex_day_trading.dart`）
-- **全市場外資持股**（2026-08-16）：`syncAllMarketShareholding` / `backfillForeignShareholding`
-  走 MI_QFIIS——同樣是免費、全市場的那一類，加它是為了修 FOREIGN_* 規則在 TWSE/TPEx 之間
-  4 倍的觸發不對稱
+- **全市場外資持股**：`ShareholdingRepository.syncAllMarketShareholding`／
+  `backfillForeignShareholding` 指定市場、一次抓一整天，完整度也分市場算，不用 FinMind。
+  上市 MI_QFIIS；上櫃股票走櫃買 `/www/zh-tw/insti/qfii`（每天 18:00、22:00 更新），
+  ETF 不在那張表裡、另走觀測站 `t13sa150_otc`。觀測站失敗只記 warning、股票照寫——它是
+  舊版過渡站，關站後每輪都失敗，往上拋會讓每輪都顯示部分失敗。上櫃由
+  `syncTpexForeignShareholding` 獨立一段（`UpdateService._syncTpexForeignShareholding`），
+  上市來源斷線不會連帶跳過它
 - **per-source 斷路器 + 逐市場門檻 + 價格表當停市 ground truth**，設計取捨見
   `ApiConfig.tradingBackfill*` 註解
 
@@ -156,8 +160,8 @@ TDCC holding、dividend、insider transfer、quarterly report。
   （`ApiConfig.tradingBackfillLookbackDays`）內、沒有定案狀態列的交易日才
   是候選；每組（資料集×市場）每輪最多重抓 `ApiConfig.finalityRefetchMaxDaysPerRun`
   （10）天，剩下的留給下一輪
-- 追蹤 `prices`、`institutional`、`dayTrading`、`margin`（兩市場）、
-  `foreignShareholding`（僅上市）共 9 組
+- 追蹤 `prices`、`institutional`、`dayTrading`、`margin`、
+  `foreignShareholding`，各兩市場共 10 組
 - 滑出 40 天窗仍未定案的日子只記 warning（筆數與前 10 筆），不進
   errors——它們不會自己消失，進 errors 會讓之後每一輪 launchd 都 exit 1；
   需用修復工具 `tool/refetch_market_days.dart` 手動處理（重用同一套

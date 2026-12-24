@@ -961,7 +961,9 @@ class UpdateService {
     }
     final watchlistSymbols = watchlist.map((w) => w.symbol).toSet();
 
-    await _syncDayTradingAndMarginData(ctx, normalizedDate, watchlistSymbols);
+    await _syncDayTradingAndMarginData(ctx, normalizedDate);
+    if (ctx.rateLimitedAbort) return;
+    await _syncTpexForeignShareholding(ctx, normalizedDate);
     if (ctx.rateLimitedAbort) return;
     await _syncFundamentalValuationAndRevenue(ctx, normalizedDate);
     if (ctx.rateLimitedAbort) return;
@@ -974,7 +976,6 @@ class UpdateService {
   Future<void> _syncDayTradingAndMarginData(
     _UpdateContext ctx,
     DateTime normalizedDate,
-    Set<String> watchlistSymbols,
   ) async {
     if (ctx.rateLimitedAbort) return;
     final marketUpdater = _marketDataUpdater;
@@ -992,17 +993,6 @@ class UpdateService {
         ledger: ctx.ledger,
       );
 
-      // 同步自選清單和熱門股的詳細籌碼
-      final symbolsForMarketData = <String>{
-        ...watchlistSymbols,
-        ..._popularStocks,
-      }.toList();
-
-      final syncedCount = await marketUpdater.syncSymbolsMarketData(
-        symbols: symbolsForMarketData,
-        date: normalizedDate,
-      );
-
       final marginLabel = marketResult.marginCount == null
           ? '已快取'
           : '${marketResult.marginCount}';
@@ -1015,8 +1005,8 @@ class UpdateService {
             '上櫃=${marketResult.tpexDayTradingCount}'
             '${marketResult.tpexDayTradingGaps > 0 ? "(缺 ${marketResult.tpexDayTradingGaps} 日)" : ""}, '
             '融資=$marginLabel, '
-            '外資持股(全市場)=${marketResult.foreignShareholdingCount}, '
-            '持股(自選+熱門)=$syncedCount$backfillLabel',
+            '上市外資持股=${marketResult.foreignShareholdingCount}'
+            '$backfillLabel',
       );
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
@@ -1025,6 +1015,30 @@ class UpdateService {
     } catch (e) {
       AppLogger.warning('UpdateService', '籌碼資料更新失敗', e);
       ctx.result.recordError('籌碼資料更新失敗: $e', e);
+    }
+  }
+
+  /// 步驟 4.5：上櫃外資持股（來源與上市不同主機，獨立一段、各自記錯）
+  Future<void> _syncTpexForeignShareholding(
+    _UpdateContext ctx,
+    DateTime normalizedDate,
+  ) async {
+    final marketUpdater = _marketDataUpdater;
+    if (marketUpdater == null) return;
+
+    try {
+      final count = await marketUpdater.syncTpexForeignShareholding(
+        date: normalizedDate,
+        ledger: ctx.ledger,
+      );
+      AppLogger.info('UpdateService', '步驟 4.5: 上櫃外資持股=$count');
+    } on RateLimitException catch (e) {
+      ctx.rateLimitedAbort = true;
+      AppLogger.warning('UpdateService', '上櫃外資持股更新失敗 (rate limit)', e);
+      ctx.result.recordError('上櫃外資持股更新失敗 (rate limit): $e', e);
+    } catch (e) {
+      AppLogger.warning('UpdateService', '上櫃外資持股更新失敗', e);
+      ctx.result.recordError('上櫃外資持股更新失敗: $e', e);
     }
   }
 
@@ -1269,10 +1283,6 @@ class UpdateService {
         valuationCount: 0,
         revenueCount: 0,
       );
-      var marketResult = const OtcMarketDataResult(
-        dayTradingCount: 0,
-        shareholdingCount: 0,
-      );
 
       final fundamentalSyncer = _fundamentalSyncer;
       if (fundamentalSyncer != null) {
@@ -1285,35 +1295,15 @@ class UpdateService {
         }
       }
 
-      final marketUpdater = _marketDataUpdater;
-      if (marketUpdater != null) {
-        marketResult = await marketUpdater.syncOtcCandidatesMarketData(
-          candidates: candidates,
-          date: normalizedDate,
-        );
-      }
-
-      // 這裡加總的是**寫入筆數**，不是 API 呼叫數。上櫃估值與營收都走 TPEx
-      // OpenAPI 的單次批次端點（見 FundamentalRepository 的「API calls: 1」），
-      // 只有外資持股是 per-symbol。
-      //
-      // 曾標為「API ~N calls」：2026-07-26 實測一次更新報 94 calls，真實
-      // API 呼叫約 2 次，**高報 47 倍**。高報的方向特別有害——會讓人誤以為
-      // 配額已緊而不敢調高 `maxSyncCount`，而 FinMind 配額正是上櫃資料
-      // 涵蓋率上不去的瓶頸（估值 249/904、外資持股全市場僅 147 檔）。
-      //
-      // 真實用量在 `ApiBudgetTracker`（per-vendor、sliding 1hr、只掛
-      // FinMindClient）。**已於 2026-07-27 接出來**：FinMindClient.hourlyUsage
-      // → `_finishUpdate` 的「完成」行會印 `FinMind=used/budget (近 1hr)`。
-      // 下方這些 count 仍是寫入筆數（非 API 呼叫數），兩者不可混看。
-      final syncedRows = fundResult.total + marketResult.total;
-      if (syncedRows > 0) {
+      // 寫入筆數，不是 API 呼叫數：上櫃估值與營收都是一次抓全市場的批次端點。
+      // 真實 FinMind 用量看 `_finishUpdate` 的「完成」行
+      // （`FinMind=used/budget (近 1hr)`）。
+      if (fundResult.total > 0) {
         AppLogger.info(
           'UpdateService',
-          '步驟 6.5: 上櫃 (${marketResult.syncedCandidates}/${marketResult.totalCandidates} 檔): '
-              '估值=${fundResult.valuationCount}, 營收=${fundResult.revenueCount}, '
-              '當沖=${marketResult.dayTradingCount}, 持股=${marketResult.shareholdingCount} '
-              '(寫入 $syncedRows 筆)',
+          '步驟 6.5: 上櫃候選: '
+              '估值=${fundResult.valuationCount}, 營收=${fundResult.revenueCount} '
+              '(寫入 ${fundResult.total} 筆)',
         );
       }
     } on RateLimitException catch (e) {
@@ -1550,7 +1540,7 @@ class _UpdateContext {
   /// 任一 syncer 撞到 [RateLimitException] 時翻起，後續 API-heavy 步驟自我
   /// 跳過。Syncer 本身已守 `on RateLimitException rethrow` 契約，但 coordinator
   /// 過去用裸 `catch (e)` 把 rethrow 吞成 warning，導致下游 syncer 繼續打同
-  /// 一個被限流的 API（最壞情形 _syncOtcCandidatesData 222 檔×3 vendor）。
+  /// 一個被限流的 API。
   bool rateLimitedAbort = false;
 
   void reportProgress(int step, int total, String message) {

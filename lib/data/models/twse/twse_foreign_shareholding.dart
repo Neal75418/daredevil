@@ -2,11 +2,8 @@ import 'package:daredevil/core/utils/tw_parse_utils.dart';
 
 /// TWSE MI_QFIIS「外資及陸資投資持股統計」的一列
 ///
-/// 補上市股外資持股覆蓋的缺口:原本只靠 FinMind 逐檔呼叫、且只同步
-/// 「自選 + 熱門」約 48 檔。2026-08-14 實測上市候選 344 檔僅 82 檔有資料
-/// (24%),上櫃因有輪替機制是 116/116 —— 上櫃股拿到外資加分的機會因此
-/// 是上市股的 4 倍,那是資料缺口不是市場事實。本端點一次回全市場、免費、
-/// 支援歷史日期,欄位與 `shareholding` 表一一對應。
+/// 一次回全市場、免費、支援歷史日期,欄位與 `shareholding` 表一一對應。
+/// 上櫃見 `TpexForeignShareholding`。
 class TwseForeignShareholding {
   const TwseForeignShareholding({
     required this.symbol,

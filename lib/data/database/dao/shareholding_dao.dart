@@ -23,15 +23,6 @@ mixin ShareholdingDaoMixin on $AppDatabase {
     return query.get();
   }
 
-  /// 取得股票的最新持股資料
-  Future<ShareholdingEntry?> getLatestShareholding(String symbol) {
-    return (select(shareholding)
-          ..where((t) => t.symbol.equals(symbol))
-          ..orderBy([(t) => OrderingTerm.desc(t.date)])
-          ..limit(1))
-        .getSingleOrNull();
-  }
-
   /// 批次取得多檔股票的最新持股資料
   ///
   /// 用於 Isolate 評分時傳遞外資持股資料。
@@ -134,13 +125,22 @@ mixin ShareholdingDaoMixin on $AppDatabase {
     return map;
   }
 
-  /// 指定日期的外資持股列數(全市場同步的新鮮度檢查用)
-  Future<int> countShareholdingForDate(DateTime date) async {
-    final total = shareholding.symbol.count();
-    final query = selectOnly(shareholding)
-      ..addColumns([total])
-      ..where(shareholding.date.equals(date));
-    return (await query.getSingle()).read(total) ?? 0;
+  /// 某日某市場的外資持股列數（全市場同步判斷那天抓過了沒）
+  Future<int> countShareholdingByDateAndMarket(
+    DateTime date,
+    String market,
+  ) async {
+    final result = await customSelect(
+      '''
+    SELECT COUNT(*) AS cnt
+    FROM shareholding sh
+    INNER JOIN stock_master sm ON sh.symbol = sm.symbol
+    WHERE sh.date = ? AND sm.market = ?
+    ''',
+      variables: [Variable.withDateTime(date), Variable.withString(market)],
+      readsFrom: {shareholding, stockMaster},
+    ).getSingle();
+    return result.read<int>('cnt');
   }
 
   /// 批次新增持股資料

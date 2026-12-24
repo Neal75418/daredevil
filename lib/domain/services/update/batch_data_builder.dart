@@ -132,8 +132,7 @@ class BatchDataBuilder {
       InstitutionalParams.foreignShareholdingLevelMaxStaleTradingDays,
     );
     // 分市場統計：閘門會把「靜默的錯訊號」換成「靜默的無訊號」，若不揭露
-    // 覆蓋退化，使用者只會覺得「上櫃外資訊號怎麼變少了」而不知原因。
-    // 2026-07-25 實測：被擋的 64 檔中 53 檔是上櫃（未被 20/269 配額覆蓋）。
+    // 覆蓋退化，使用者只會覺得「外資訊號怎麼變少了」而不知原因。
     final fresh = <String, int>{};
     final stale = <String, int>{};
     var staleCount = 0;
@@ -181,7 +180,7 @@ class BatchDataBuilder {
         '外資持股新鮮度: $breakdown（新鮮/有資料；'
             '過期 $staleCount 檔早於 '
             '${changeCutoff.toIso8601String().substring(0, 10)}，'
-            '多為未被上櫃配額覆蓋者，其外資訊號本輪不計分）',
+            '其外資增減訊號本輪不計分）',
       );
     }
     return result;

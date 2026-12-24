@@ -358,20 +358,21 @@ void main() {
     expect(File(path).readAsStringSync(), content);
   });
 
-  test('外資持股只有上市', () {
-    expect(
-      parse([
+  test('外資持股兩個市場都能指定', () {
+    for (final market in [MarketCode.twse, MarketCode.tpex]) {
+      final parsed = parse([
         '--dataset',
         'foreignShareholding',
         '--market',
-        'TPEx',
+        market,
         '--from',
         '2026-07-16',
         '--to',
         '2026-09-24',
-      ]),
-      isNull,
-    );
+      ]);
+      expect(parsed?.dataset, MarketDataset.foreignShareholding);
+      expect(parsed?.market, market);
+    }
   });
 
   group('describeRemainingDays（純函式，組出續跑訊息）', () {

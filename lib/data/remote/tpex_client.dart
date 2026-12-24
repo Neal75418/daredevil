@@ -1500,4 +1500,98 @@ class TpexClient {
       return result;
     });
   }
+
+  /// 上櫃股票的外資及陸資持股（全市場，不含 ETF；ETF 見
+  /// `MopsClient.getOtcEtfForeignShareholding`）
+  ///
+  /// 休市或還沒公布回空清單；回應日期不等於 [date] 時整批丟棄。格式不符
+  /// （stat、欄位名稱）拋 [ApiException]，不當成沒資料。
+  Future<List<TpexForeignShareholding>> getAllForeignShareholding({
+    required DateTime date,
+  }) {
+    const operation = '上櫃外資持股';
+    return MarketClientMixin.executeRequest(_tag, operation, () async {
+      final response = await _dio.get<dynamic>(
+        ApiEndpoints.tpexForeignShareholding,
+        queryParameters: {
+          'date': TwParseUtils.formatDateSlash(date),
+          'response': 'json',
+        },
+        options: Options(headers: {'Accept': 'application/json'}),
+      );
+      final data = MarketClientMixin.decodeResponseData(
+        response.data,
+        _tag,
+        operation,
+      );
+      final tables = data?['tables'];
+      final table = tables is List && tables.isNotEmpty ? tables.first : null;
+      if (response.statusCode != 200 ||
+          data?['stat']?.toString().toLowerCase() != 'ok' ||
+          table is! Map ||
+          table['data'] is! List) {
+        throw ApiException(
+          '$_tag $operation: 回應格式不符 (stat=${data?['stat']})',
+          response.statusCode,
+        );
+      }
+
+      final rows = table['data'] as List;
+      if (rows.isEmpty) {
+        AppLogger.info(_tag, '$operation: 無資料（休市或還沒公布）');
+        return const <TpexForeignShareholding>[];
+      }
+
+      final dataDate = TwParseUtils.parseSlashRocDate('${table['date']}');
+      if (dataDate == null || !DateContext.isSameDay(dataDate, date)) {
+        AppLogger.warning(
+          _tag,
+          '$operation: 回應日期 ${table['date']} ≠ 請求 '
+          '${DateContext.formatYmd(date)}，整批丟棄',
+        );
+        return const <TpexForeignShareholding>[];
+      }
+
+      // 用欄位名稱找欄：「尚可投資比率」與「持股比率」相加約等於 100，欄位
+      // 換了位置時照位置取會整個相反，而且看不出來
+      final fields = [
+        for (final f in table['fields'] as List? ?? const []) '$f',
+      ];
+      int column(String prefix) {
+        final i = fields.indexWhere((f) => f.startsWith(prefix));
+        if (i < 0) {
+          throw ApiException('$_tag $operation: 找不到欄位「$prefix」', null);
+        }
+        return i;
+      }
+
+      final symbol = column('代號');
+      final issued = column('發行股數');
+      final remaining = column('僑外資及陸資尚可投資股數');
+      final ratio = column('僑外資及陸資持股比率');
+      final upperLimit = column('法令投資上限比率');
+
+      // 略過短列的話，整批都短時會變成 0 筆，看起來像還沒公布
+      if (rows.any((r) => r is! List || r.length < fields.length)) {
+        throw const ApiException('$_tag $operation: 有資料列的欄位比欄名少', null);
+      }
+
+      double? number(Object? v) =>
+          TwParseUtils.parseFormattedDouble('$v'.replaceAll('%', ''));
+      return MarketClientMixin.parseRows(
+        rows: rows,
+        parser: (row) => TpexForeignShareholding(
+          symbol: '${row[symbol]}'.trim(),
+          date: dataDate,
+          sharesIssued: number(row[issued]),
+          foreignRemainingShares: number(row[remaining]),
+          foreignSharesRatio: number(row[ratio]),
+          foreignUpperLimitRatio: number(row[upperLimit]),
+        ),
+        tag: _tag,
+        operation: operation,
+        date: dataDate,
+      );
+    });
+  }
 }

@@ -43,12 +43,10 @@ abstract final class ApiConfig {
   /// Syncer 批次操作間延遲（毫秒），避免觸發 API rate limit
   static const int syncerBatchDelayMs = 500;
 
-  /// 外資持股「當日資料算完整」的覆蓋率門檻(相對於上市股數)
+  /// 外資持股「那天算抓齊」的覆蓋率門檻(相對於該市場在市股數)
   ///
-  /// 2026-08-16 實機:正式 DB 的 8/13 只有 213 筆——FinMind 逐檔留下的
-  /// 零星結果,而 MI_QFIIS 全市場是 1,200+ 筆。新鮮度檢查若用「有沒有列」,
-  /// 這種半殘的日子會被永遠跳過、再也不會被重抓。0.5 遠高於零星資料的
-  /// 規模、遠低於全市場快照,兩者之間有數量級的差距,不需要精細校準。
+  /// 要遠高於零星幾筆、遠低於官方一天的檔數。上市官方約 1,248／1,266;上櫃
+  /// 在市 1,359 檔含約 440 檔沒有價格的興櫃類,官方約 918 檔(0.68)。
   static const double foreignShareholdingMinCoverageRatio = 0.5;
 
   /// 財報「歷史已完整」的最少季數(當期 + 前四季)
@@ -126,10 +124,10 @@ abstract final class ApiConfig {
   /// 上市佇列原無額度守衛——「重跑 needy 為空」的假設在**季報季**破產:
   /// Q2 一開始全市場同時變 needy,當時上限上市 150＋上櫃 100、實測單輪 488 次呼叫,單輪
   /// 吃掉 82% 小時額度(2026-08-05 實測 494/600),連點更新即 402、其他
-  /// FinMind 步驟(持股/營收歷史/月營收)全滅。
+  /// FinMind 步驟全滅。
   ///
-  /// 200 的量法:單輪非財報 FinMind 用量 ~50(自選持股+營收歷史+OTC
-  /// 配額步)×2 輪+緩衝——保證同一小時內「一輪重回填+一輪快速手動」
+  /// 200 的量法:單輪非財報 FinMind 用量以 ~50 計(外資持股不走 FinMind,
+  /// 實際更少)×2 輪+緩衝——保證同一小時內「一輪重回填+一輪快速手動」
   /// 都不會撞 402。
   static const int financialBackfillReserve = 200;
 
@@ -151,18 +149,6 @@ abstract final class ApiConfig {
 
   /// Syncer 批次大小（每批並行處理的股票數）
   static const int syncerBatchSize = 10;
-
-  /// 市場籌碼資料更新器批次大小（每批並行處理的股票數）
-  static const int marketDataBatchSize = 5;
-
-  /// 市場籌碼資料更新器最大總錯誤次數（斷路器閾值）
-  static const int marketDataMaxTotalErrors = 5;
-
-  /// 額度耗盡提前終止最低錯誤次數
-  static const int marketDataQuotaExhaustMinErrors = 2;
-
-  /// 外資持股查詢額外緩衝天數（確保不遺漏邊界資料）
-  static const int foreignShareholdingBufferDays = 5;
 
   /// 歷史價格同步連續失敗批次上限（斷路器閾值）
   ///

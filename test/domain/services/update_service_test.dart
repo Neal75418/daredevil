@@ -773,6 +773,122 @@ void main() {
       );
     });
 
+    /// 外資持股：兩市場都安靜通過；[tpex] 給了就換掉上櫃當天的結果
+    void stubShareholding(
+      MockShareholdingRepository shareholding, {
+      Future<int> Function()? tpex,
+    }) {
+      when(
+        () => shareholding.syncAllMarketShareholding(
+          market: any(named: 'market'),
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer(
+        (inv) => inv.namedArguments[#market] == MarketCode.tpex && tpex != null
+            ? tpex()
+            : Future.value(0),
+      );
+      when(
+        () => shareholding.backfillForeignShareholding(
+          market: any(named: 'market'),
+          asOf: any(named: 'asOf'),
+          days: any(named: 'days'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => 0);
+    }
+
+    group('上櫃外資持股', () {
+      late MockTradingRepository trading;
+      late MockShareholdingRepository shareholding;
+      late MockWarningRepository warning;
+      late UpdateService service;
+
+      /// 籌碼段第一個來源（上市當沖）的結果
+      void stubTwseDayTrading(Object error) => when(
+        () => trading.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw error);
+
+      setUp(() {
+        trading = MockTradingRepository();
+        shareholding = MockShareholdingRepository();
+        warning = MockWarningRepository();
+        stubTwseDayTrading(const NetworkException('斷線'));
+        service = buildService(
+          trading: trading,
+          shareholding: shareholding,
+          warning: warning,
+          insider: MockInsiderRepository(),
+        );
+      });
+
+      test('上市籌碼段限流：不再打上櫃外資持股', () async {
+        stubTwseDayTrading(const RateLimitException());
+        stubShareholding(shareholding);
+        final result = await service.runDailyUpdate(forDate: tradingDay);
+
+        expect(result.hasRateLimitError, isTrue);
+        verifyNever(
+          () => shareholding.syncAllMarketShareholding(
+            market: any(named: 'market'),
+            date: any(named: 'date'),
+            force: any(named: 'force'),
+            ledger: any(named: 'ledger'),
+          ),
+        );
+      });
+
+      test('上市籌碼段斷線：上櫃外資持股照抓', () async {
+        stubShareholding(shareholding);
+        final result = await service.runDailyUpdate(forDate: tradingDay);
+
+        expect(result.errors, anyElement(contains('籌碼資料更新失敗')));
+        verify(
+          () => shareholding.syncAllMarketShareholding(
+            market: MarketCode.tpex,
+            date: tradingDay,
+            force: true,
+            ledger: any(named: 'ledger', that: isNotNull),
+          ),
+        ).called(1);
+        expect(result.errors.where((e) => e.contains('上櫃外資持股')), isEmpty);
+      });
+
+      test('斷線要進 errors、不當成限流，後面的步驟照跑', () async {
+        stubShareholding(
+          shareholding,
+          tpex: () async => throw const NetworkException('斷線'),
+        );
+        final result = await service.runDailyUpdate(forDate: tradingDay);
+
+        expect(result.errors, anyElement(contains('上櫃外資持股更新失敗')));
+        expect(result.hasRateLimitError, isFalse);
+        verify(
+          () => warning.syncAllMarketWarnings(force: any(named: 'force')),
+        ).called(1);
+      });
+
+      test('限流要進 errors 並標記限流，後面的步驟不跑', () async {
+        stubShareholding(
+          shareholding,
+          tpex: () async => throw const RateLimitException(),
+        );
+        final result = await service.runDailyUpdate(forDate: tradingDay);
+
+        expect(result.errors, anyElement(contains('上櫃外資持股更新失敗 (rate limit)')));
+        expect(result.hasRateLimitError, isTrue);
+        verifyNever(
+          () => warning.syncAllMarketWarnings(force: any(named: 'force')),
+        );
+      });
+    });
+
     test('🚨 警示同步失敗必須轉發到 errors（處置股是硬排除、非額外功能）', () async {
       // KillerFeaturesSyncResult 的 warningError/insiderError 過去零消費點，
       // 且裸 catch 明寫「額外功能不影響主流程」。但處置股是三模式榜的硬性
@@ -790,16 +906,7 @@ void main() {
       when(
         () => trading.syncAllMarginTrading(date: any(named: 'date')),
       ).thenAnswer((_) async => 0);
-      when(
-        () => shareholding.syncShareholding(
-          any(),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mockDb.getLatestDayTradingDate(),
-      ).thenAnswer((_) async => null);
+      stubShareholding(shareholding);
       when(
         () => mockDb.getDayTradingCountForDate(any()),
       ).thenAnswer((_) async => 1);
