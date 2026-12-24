@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/app_routes.dart';
-import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
@@ -135,7 +135,7 @@ class _Header extends StatelessWidget {
                     ? 'closeSummary.institutionalReady'.tr()
                     : 'closeSummary.institutionalPending'.tr(
                         namedArgs: {
-                          'markets': _markets(
+                          'markets': S.marketNames(
                             summary.institutionalPendingMarkets,
                           ),
                         },
@@ -147,7 +147,9 @@ class _Header extends StatelessWidget {
           if (summary.pricePendingMarkets.isNotEmpty)
             Text(
               'closeSummary.pricePending'.tr(
-                namedArgs: {'markets': _markets(summary.pricePendingMarkets)},
+                namedArgs: {
+                  'markets': S.marketNames(summary.pricePendingMarkets),
+                },
               ),
               style: muted,
             ),
@@ -264,11 +266,3 @@ class _SectionTitle extends StatelessWidget {
 }
 
 String _monthDay(DateTime date) => '${date.month}/${date.day}';
-
-/// 市場代碼 → 畫面名稱，上市在前
-String _markets(Set<String> markets) => [
-  for (final m in const [MarketCode.twse, MarketCode.tpex])
-    if (markets.contains(m)) marketLabelKey(m).tr(),
-  for (final m in markets)
-    if (m != MarketCode.twse && m != MarketCode.tpex) m,
-].join('closeSummary.listSeparator'.tr());

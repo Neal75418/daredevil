@@ -183,6 +183,10 @@ void main() {
       ),
     );
 
+    // 法人都到了：這裡不關心那行提示
+    when(
+      () => mockDb.getInstitutionalPendingMarkets(any()),
+    ).thenAnswer((_) async => {});
     // DISP* = active DISPOSAL；ATT01 = active ATTENTION（較低風險、應保留候選資格）
     when(() => mockDb.getActiveWarningsMapBatch(any())).thenAnswer(
       (_) async => {

@@ -81,6 +81,9 @@ Future<CloseSummaryInput?> loadCloseSummaryInput(
   );
 
   const markets = [MarketCode.twse, MarketCode.tpex];
+  final institutionalPending = await db.getInstitutionalPendingMarkets(
+    dataDate,
+  );
   return CloseSummaryInput(
     dataDate: dataDate,
     now: now,
@@ -89,8 +92,7 @@ Future<CloseSummaryInput?> loadCloseSummaryInput(
         m: await db.countPricesInDayAndMarket(dataDate, m) > 0,
     },
     institutionalReadyByMarket: {
-      for (final m in markets)
-        m: await db.countInstitutionalInDayAndMarket(dataDate, m) > 0,
+      for (final m in markets) m: !institutionalPending.contains(m),
     },
     taiex: taiex[MarketIndexNames.taiex] ?? const [],
     watchlist: watchlist,

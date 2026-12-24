@@ -651,7 +651,8 @@
   "dataAsOf": {
     "daily": "{date} 資料",
     "weekly": "{date} 資料・每週",
-    "monthlyPublished": "{date} 公布・每月"
+    "monthlyPublished": "{date} 公布・每月",
+    "institutionalPending": "{markets}法人未到，{markets}股的法人買賣訊號還不完整"
   },
   "marketStatus": {
     "preOpen": "開盤前 · 距開盤 {left}",

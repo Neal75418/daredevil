@@ -175,6 +175,71 @@ void main() {
     expect(f6538.streakDays, 1, reason: 'streak 必須鎖在基準日(含)之前');
   });
 
+  test('🚨 上櫃轉上市當天:上櫃的表帶進一檔主檔已是上市的股票,基準日仍退回前一天', () async {
+    await seedStocks();
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '6488', name: '環球晶', market: 'TPEx'),
+    ]);
+    for (final s in ['2330', '3231', '6669', '6488']) {
+      await seedDay(s, d2, foreignNet: 1000e3, close: 100);
+    }
+    // d3:上櫃到了,同一張表裡還有剛轉上市的 2303;其他上市股只有價格
+    await seedDay('6488', d3, foreignNet: 1000e3, close: 100);
+    await seedDay('2303', d3, foreignNet: 1000e3, close: 100);
+    await db.insertPrices([
+      for (final s in ['2330', '3231', '6669'])
+        DailyPriceCompanion.insert(
+          symbol: s,
+          date: d3,
+          close: const Value(100),
+          volume: const Value(1000),
+        ),
+    ]);
+
+    final r = await db.getInstitutionalRanking();
+
+    expect(r!.foreignBuy.map((e) => e.symbol).toSet(), {
+      '2330',
+      '3231',
+      '6669',
+      '6488',
+    });
+  });
+
+  test('上市連續兩天未到(其中一列帶時間)→ 退到上市真的到了的那天', () async {
+    await seedStocks();
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '2317', name: '鴻海', market: 'TWSE'),
+    ]);
+    const twse = ['2330', '3231', '6669', '2303', '2317'];
+    for (final s in twse) {
+      await seedDay(s, d1, foreignNet: 1000e3, close: 100);
+    }
+    for (final day in [d2, d3]) {
+      await db.insertPrices([
+        for (final s in twse)
+          DailyPriceCompanion.insert(
+            symbol: s,
+            date: day,
+            close: const Value(100),
+            volume: const Value(1000),
+          ),
+      ]);
+    }
+    await db.insertInstitutionalData([
+      for (final date in [d2, d3, d3.add(const Duration(hours: 10))])
+        DailyInstitutionalCompanion.insert(
+          symbol: '2303',
+          date: date,
+          foreignNet: const Value(1000e3),
+        ),
+    ]);
+
+    final r = await db.getInstitutionalRanking();
+
+    expect(r!.foreignBuy.map((e) => e.symbol).toSet(), twse.toSet());
+  });
+
   test('🚨 ETF(00 開頭)不進榜——申購/造市的機制性買賣非選股訊號', () async {
     await seedStocks();
     await db.upsertStocks([

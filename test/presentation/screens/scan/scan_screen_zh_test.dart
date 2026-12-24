@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/presentation/providers/scan_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/screens/scan/scan_screen.dart';
@@ -44,9 +45,15 @@ void main() {
 
   late _FakeScanNotifier notifier;
 
-  Future<void> pumpWithMeta(WidgetTester tester, PhoneScenario s) async {
+  Future<void> pumpWithMeta(
+    WidgetTester tester,
+    PhoneScenario s, {
+    Set<String> institutionalPending = const {},
+  }) async {
     applyPhoneScenario(tester, s);
-    notifier = _FakeScanNotifier(withMeta);
+    notifier = _FakeScanNotifier(
+      withMeta.copyWith(institutionalPendingMarkets: institutionalPending),
+    );
     await tester.pumpWidget(
       buildProviderTestApp(
         inPhoneShell(const ScanScreen()),
@@ -66,6 +73,18 @@ void main() {
     testWidgets('$scenario 不溢位、清除篩選按鈕不被導覽列蓋住', (tester) async {
       await pumpWithMeta(tester, scenario);
 
+      expect(tester.takeException(), isNull);
+      await expectAboveNavBar(tester, find.byType(FilledButton).last);
+    });
+
+    testWidgets('$scenario 加上兩個市場法人未到的提示也不溢位', (tester) async {
+      await pumpWithMeta(
+        tester,
+        scenario,
+        institutionalPending: const {MarketCode.twse, MarketCode.tpex},
+      );
+
+      expect(find.textContaining('上市、上櫃法人未到'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await expectAboveNavBar(tester, find.byType(FilledButton).last);
     });

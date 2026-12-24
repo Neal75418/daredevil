@@ -195,6 +195,10 @@ void main() {
     when(
       () => mockDb.getActiveWarningsMapBatch(any()),
     ).thenAnswer((_) async => {});
+    // 法人都到了：這裡不關心那行提示
+    when(
+      () => mockDb.getInstitutionalPendingMarkets(any()),
+    ).thenAnswer((_) async => {});
 
     container = ProviderContainer(
       overrides: [

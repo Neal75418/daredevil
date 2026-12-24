@@ -48,6 +48,7 @@ class ScanState {
     this.tradeableUniverseCount = 0,
     this.observations = const [],
     this.observationCount = 0,
+    this.institutionalPendingMarkets = const {},
     this.error,
   });
 
@@ -93,6 +94,10 @@ class ScanState {
   /// 觀察區總檔數（未截斷），供 section 標題顯示「觀察區 (N)」。
   final int observationCount;
 
+  /// 清單的分析日裡，法人還沒到的市場（`MarketCode`）；那些市場的法人買賣
+  /// 訊號還不完整。沒有任何分析時為空集合
+  final Set<String> institutionalPendingMarkets;
+
   final String? error;
 
   ScanState copyWith({
@@ -112,6 +117,7 @@ class ScanState {
     int? tradeableUniverseCount,
     List<ScanStockItem>? observations,
     int? observationCount,
+    Set<String>? institutionalPendingMarkets,
     Object? error = sentinel,
   }) {
     return ScanState(
@@ -133,6 +139,8 @@ class ScanState {
           tradeableUniverseCount ?? this.tradeableUniverseCount,
       observations: observations ?? this.observations,
       observationCount: observationCount ?? this.observationCount,
+      institutionalPendingMarkets:
+          institutionalPendingMarkets ?? this.institutionalPendingMarkets,
       error: error == sentinel ? this.error : error as String?,
     );
   }
@@ -286,6 +294,12 @@ class ScanNotifier extends Notifier<ScanState> {
       // 覆蓋透明度 funnel 的分母：當日「可交易池」股數（過流動性門檻）
       final tradeableUniverse = await _db.getTradeableUniverseCount(targetDate);
 
+      // 看清單的分析日，不是上面的 dataDate（價格可能已經到隔天）。沒有任何
+      // 分析時不查：全新安裝的空狀態不該說法人未到
+      final institutionalPending = analyses.isEmpty
+          ? const <String>{}
+          : await _db.getInstitutionalPendingMarkets(targetDate);
+
       // 載入產業列表（使用 static 快取 + TTL）
       final now = DeviceTime.now();
       final cacheExpired =
@@ -356,6 +370,7 @@ class ScanNotifier extends Notifier<ScanState> {
           tradeableUniverseCount: tradeableUniverse,
           observations: observationItems,
           observationCount: _observationAnalyses.length,
+          institutionalPendingMarkets: institutionalPending,
         );
         return;
       }
@@ -377,6 +392,7 @@ class ScanNotifier extends Notifier<ScanState> {
         tradeableUniverseCount: tradeableUniverse,
         observations: observationItems,
         observationCount: _observationAnalyses.length,
+        institutionalPendingMarkets: institutionalPending,
       );
     } catch (e, s) {
       state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));

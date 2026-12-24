@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
@@ -174,6 +175,9 @@ void main() {
       () => mockDb.getTradeableUniverseCount(any()),
     ).thenAnswer((_) async => 850);
     when(
+      () => mockDb.getInstitutionalPendingMarkets(any()),
+    ).thenAnswer((_) async => {});
+    when(
       () => mockCachedDb.loadScanData(
         symbols: any(named: 'symbols'),
         analysisDate: any(named: 'analysisDate'),
@@ -329,6 +333,82 @@ void main() {
 
       final state = container.read(scanProvider);
       expect(state.totalAnalyzedCount, 2); // 2330(訊號)+2317(空方)
+    });
+
+    group('法人未到的市場', () {
+      // 價格已經到隔天、清單還停在 testDate：要看 testDate
+      setUp(() {
+        setupLoadDataDefaults(analyses: [createAnalysis(symbol: '2330')]);
+        when(
+          () => mockDataSyncService.getDisplayDataDate(any(), any()),
+        ).thenReturn(testDate.add(const Duration(days: 1)));
+        when(
+          () => mockDb.getInstitutionalPendingMarkets(any()),
+        ).thenAnswer((_) async => {MarketCode.tpex});
+        when(
+          () => mockDb.getInstitutionalPendingMarkets(testDate),
+        ).thenAnswer((_) async => {MarketCode.twse});
+      });
+
+      test('看清單的分析日，不是資料日期', () async {
+        await container.read(scanProvider.notifier).loadData();
+        final state = container.read(scanProvider);
+        expect(state.stocks, isNotEmpty, reason: '前提：走的是有清單的那條');
+        expect(state.institutionalPendingMarkets, {MarketCode.twse});
+      });
+
+      test('篩選後沒有結果也帶著', () async {
+        when(
+          () => mockCachedDb.getReasonsBatch(any(), any()),
+        ).thenAnswer((_) async => {});
+        final notifier = container.read(scanProvider.notifier);
+        await notifier.setFilter(ScanFilter.institutionalBuyStreak);
+        await notifier.loadData();
+        final state = container.read(scanProvider);
+        expect(state.stocks, isEmpty, reason: '前提：走的是沒有結果的那條');
+        expect(state.institutionalPendingMarkets, {MarketCode.twse});
+      });
+
+      test('載入後切換篩選（不重讀資料庫）仍帶著', () async {
+        when(
+          () => mockCachedDb.getReasonsBatch(any(), any()),
+        ).thenAnswer((_) async => {});
+        final notifier = container.read(scanProvider.notifier);
+        await notifier.loadData();
+        await notifier.setFilter(ScanFilter.institutionalBuyStreak);
+        await pumpEventQueue();
+        final state = container.read(scanProvider);
+        expect(state.filter, ScanFilter.institutionalBuyStreak);
+        expect(state.institutionalPendingMarkets, {MarketCode.twse});
+      });
+
+      test('重新載入後到了 → 清掉', () async {
+        final notifier = container.read(scanProvider.notifier);
+        await notifier.loadData();
+        when(
+          () => mockDb.getInstitutionalPendingMarkets(any()),
+        ).thenAnswer((_) async => {});
+        await notifier.loadData();
+        expect(
+          container.read(scanProvider).institutionalPendingMarkets,
+          isEmpty,
+        );
+      });
+
+      test('沒有任何分析（全新安裝）→ 空集合，不查', () async {
+        when(
+          () => mockAnalysisRepo.findLatestAnalyses(horizon: Horizon.long),
+        ).thenAnswer(
+          (_) async =>
+              (targetDate: testDate, analyses: const <DailyAnalysisEntry>[]),
+        );
+        await container.read(scanProvider.notifier).loadData();
+        expect(
+          container.read(scanProvider).institutionalPendingMarkets,
+          isEmpty,
+        );
+        verifyNever(() => mockDb.getInstitutionalPendingMarkets(any()));
+      });
     });
 
     test('loadData sets loading state', () async {

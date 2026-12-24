@@ -157,6 +157,12 @@ abstract final class DataFreshness {
   /// 實際資料達預期交易日的 50% 即視為足夠，不需重複同步。
   static const double minAcceptableDataRatio = 0.5;
 
+  /// 某市場某日的法人列數達到「同一天有價格的檔數 × 此比例」才算到了
+  ///
+  /// 2026-07-15～12-23 每個交易日的最低比例：上市 0.95、上櫃 0.79。還沒
+  /// 到的那天是 0，上櫃轉上市當天也只多一檔，離門檻都很遠。
+  static const double institutionalArrivedMinRatio = 0.5;
+
   // `historicalPartialSyncMonths`（早期固定 4）已於 2026-06 移除：partial 場景
   // 的 API 呼叫數實際取決於 cached 資料的月份分佈，由 estimator 動態計算，
   // 而非靠單一常數估算。詳見 `HistoricalPriceSyncer._estimateAvgMonthsNeeded`。

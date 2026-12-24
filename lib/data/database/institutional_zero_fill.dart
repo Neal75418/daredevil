@@ -10,8 +10,9 @@ import 'package:daredevil/data/database/tables/daily_price.drift.dart';
 ///
 /// 一天 d 補一列 0，條件全部成立：
 /// - d 在呼叫端給的交易日裡（畫面讀取端用 [tradedDates] 挑有成交的日子）
-/// - 這檔所屬市場 d 有法人列（[forSymbol] 的 `coveredDays`）——上市、上櫃的
-///   法人資料公布時間不同，只有一個市場到了的那段時間，另一個市場的股票不補
+/// - 這檔所屬市場 d 的法人已到（[forSymbol] 的 `coveredDays`；畫面讀取端用
+///   `getInstitutionalMarketDates`）——上市、上櫃的法人資料公布時間不同，
+///   只有一個市場到了的那段時間，另一個市場的股票不補
 /// - 這檔 d 沒有列
 /// - d 在 `from`～`to` 之間（有給的那端才限制，兩端都含）
 ///
@@ -31,7 +32,7 @@ abstract final class InstitutionalZeroFill {
 
   /// 補一檔的法人列。
   ///
-  /// [coveredDays] 是這檔所屬市場有法人列的日期。
+  /// [coveredDays] 是這檔所屬市場法人已到的日期。
   /// 日期一律只比年月日（等同 [DateContext.normalize] 後比較），呼叫端不必先
   /// 正規化；補出來的列用 [tradingDays] 的原值。沒補時回傳原本的 [rows]；
   /// 有補時依日期升冪。

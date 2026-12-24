@@ -115,6 +115,26 @@ void main() {
     });
   });
 
+  test('上市三檔有價格、只有一檔有法人列（轉上市當天由上櫃的表帶進來）→ 上市法人未到', () async {
+    await seedStocks();
+    await db.upsertStocks([
+      for (final s in ['1101', '1102'])
+        StockMasterCompanion.insert(symbol: s, name: s, market: 'TWSE'),
+    ]);
+    await db.addToWatchlist('2330');
+    for (final s in ['2330', '1101', '1102', '6488']) {
+      await seedPrices(s, _weekdays(_d, 5));
+    }
+    await seedInstitutional('2330', [_d]);
+    await seedInstitutional('6488', [_d]);
+
+    final input = (await loadCloseSummaryInput(db, now: _now))!;
+    expect(input.institutionalReadyByMarket, {
+      MarketCode.twse: false,
+      MarketCode.tpex: true,
+    });
+  });
+
   test('上櫃行情沒寫入 → 上櫃價格未到', () async {
     await seedStocks();
     await db.addToWatchlist('6488');

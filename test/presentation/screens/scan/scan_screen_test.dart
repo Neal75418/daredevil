@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/presentation/providers/scan_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/screens/scan/scan_screen.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
+import 'package:daredevil/presentation/widgets/institutional_pending_note.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 
 import '../../../helpers/phone_layout_helpers.dart';
@@ -116,6 +119,40 @@ void main() {
       brightness: brightness,
     );
   }
+
+  group('法人未到的提示', () {
+    Finder note() => find.byType(InstitutionalPendingNote);
+    Finder noteText() => find.text(S.institutionalPending({MarketCode.twse}));
+
+    testWidgets('用法人條件篩選而沒有結果時，清單上方說明原因', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          scanState: ScanState(
+            dataDate: DateTime(2026, 12, 24),
+            filter: ScanFilter.institutionalBuyStreak,
+            hasMore: false,
+            institutionalPendingMarkets: const {MarketCode.twse},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(noteText(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(note()).dy,
+        lessThan(tester.getTopLeft(find.byType(FilledButton).last).dy),
+      );
+    });
+
+    testWidgets('都到了 → 不標', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(scanState: ScanState(dataDate: DateTime(2026, 12, 24))),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(noteText(), findsNothing);
+    });
+  });
 
   group('ScanScreen', () {
     testWidgets('shows shimmer loading state', (tester) async {

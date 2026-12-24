@@ -462,7 +462,9 @@ class ChipAnomalyService {
     );
 
     // 法人資料「沒有列＝三方都是 0」：有成交（收盤價不是 null）、所屬市場當天
-    // 有法人列、這檔沒有列的日子補一列 0，與 InstitutionalZeroFill 同一條規則。
+    // 有法人列、這檔沒有列的日子補一列 0，與 InstitutionalZeroFill 同一條規則，
+    // 只差不另外排除今天法人還沒到的市場：候選一定要有今天的真實列，今天補不補
+    // 0 都不影響結果。
     // 在 SQL 裡補，不把整個窗搬回 Dart 算：這個偵測從主 isolate 呼叫，Dart 端
     // 的運算會讓畫面停住（SQL 在資料庫 isolate 跑）。
     //

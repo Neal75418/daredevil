@@ -1,5 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
 
@@ -264,6 +265,20 @@ class S {
   // ==================================================
   static String get marketTWSE => 'market.twse'.tr();
   static String get marketTPEx => 'market.tpex'.tr();
+
+  /// 市場名稱清單（固定先上市後上櫃）；上市、上櫃以外的代碼原樣接在後面
+  static String marketNames(Set<String> markets) => [
+    for (final m in const [MarketCode.twse, MarketCode.tpex])
+      if (markets.contains(m)) marketLabelKey(m).tr(),
+    for (final m in markets)
+      if (m != MarketCode.twse && m != MarketCode.tpex) m,
+  ].join('closeSummary.listSeparator'.tr());
+
+  /// [markets] 的法人還沒到，那些市場的法人買賣訊號還不完整
+  static String institutionalPending(Set<String> markets) =>
+      'dataAsOf.institutionalPending'.tr(
+        namedArgs: {'markets': marketNames(markets)},
+      );
 
   // ==================================================
   // 時間與日期

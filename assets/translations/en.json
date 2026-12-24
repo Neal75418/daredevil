@@ -651,7 +651,8 @@
   "dataAsOf": {
     "daily": "As of {date}",
     "weekly": "As of {date} · weekly",
-    "monthlyPublished": "Published {date} · monthly"
+    "monthlyPublished": "Published {date} · monthly",
+    "institutionalPending": "{markets} institutional data not in yet; institutional signals for {markets} stocks are incomplete"
   },
   "marketStatus": {
     "preOpen": "Pre-open · opens in {left}",

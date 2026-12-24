@@ -108,6 +108,10 @@ void main() {
     when(
       () => mockRepo.getModeStockScores(any(), any()),
     ).thenAnswer((_) async => const <ModeStockScore>[]);
+    // 法人都到了：這裡不關心那行提示
+    when(
+      () => mockDb.getInstitutionalPendingMarkets(any()),
+    ).thenAnswer((_) async => {});
     when(() => mockRepo.getMarketRegime(any())).thenAnswer((_) async => bear);
     container = ProviderContainer(
       overrides: [

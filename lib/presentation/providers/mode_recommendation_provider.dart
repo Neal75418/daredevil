@@ -365,7 +365,8 @@ bool isEligibleForMode({
 ///
 /// 內部 [_modeAssignmentsProvider] 一次拉完整
 /// `Map<ScoringMode, List<ModeRecommendation>>`（連同同一個分析日的大盤判定
-/// 讀數）、外部 [modeRecommendationsProvider] 與 [pullbackPauseProvider] 是薄
+/// 讀數與法人未到的市場）、外部 [modeRecommendationsProvider]、
+/// [pullbackPauseProvider] 與 [institutionalPendingMarketsProvider] 是薄
 /// slice — 既有 test override 模式不動。
 final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
   // Auto-reload trigger
@@ -390,10 +391,20 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
   // findLatestAnalysisDate 內含 3 天窗 + 前一交易日 fallback，
   // 讓這種降級乾淨地退回最後一份完整的榜。
   final analysisDate = await repo.findLatestAnalysisDate();
-  if (analysisDate == null) return (byMode: emptyResult, regime: null);
+  if (analysisDate == null) {
+    return (
+      byMode: emptyResult,
+      regime: null,
+      institutionalPending: const <String>{},
+    );
+  }
 
   // 大盤判定與推薦清單讀同一天：回檔分頁空白時，畫面據此說明原因
   final regime = await _readMarketRegime(repo, analysisDate);
+  // 法人未到的提示也讀同一天：提示講的是這份清單的訊號
+  final institutionalPending = await ref
+      .read(databaseProvider)
+      .getInstitutionalPendingMarkets(analysisDate);
 
   // STEP 2 — 平行查 3 個 mode 的 SUM aggregate
   final modeScoresEntries = await Future.wait(
@@ -416,7 +427,11 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
     }
   }
   if (stockModeScores.isEmpty) {
-    return (byMode: emptyResult, regime: regime);
+    return (
+      byMode: emptyResult,
+      regime: regime,
+      institutionalPending: institutionalPending,
+    );
   }
 
   // STEP 4 — 一次撈所有 candidate 的 stock data（priceHistory 給 MA20 乖離 /
@@ -716,14 +731,20 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
     result[mode] = list;
   }
 
-  return (byMode: result, regime: regime);
+  return (
+    byMode: result,
+    regime: regime,
+    institutionalPending: institutionalPending,
+  );
 });
 
 /// [_modeAssignmentsProvider] 的結果：各模式的推薦，以及同一個分析日的大盤
-/// 判定讀數（沒有分析日、沒有讀數、讀取失敗時為 null）
+/// 判定讀數（沒有分析日、沒有讀數、讀取失敗時為 null）與法人還沒到的市場
+/// （沒有分析日時為空集合）
 typedef _ModeAssignments = ({
   Map<ScoringMode, List<ModeRecommendation>> byMode,
   MarketRegimeReading? regime,
+  Set<String> institutionalPending,
 });
 
 /// 讀 [date] 的大盤判定讀數。只用來說明回檔分頁為何空白：讀取失敗時記警告、
@@ -768,3 +789,11 @@ final pullbackPauseProvider = Provider<MarketRegimeReading?>((ref) {
   final regime = ref.watch(_modeAssignmentsProvider).value?.regime;
   return regime != null && !regime.isUptrend ? regime : null;
 });
+
+/// 推薦清單那個分析日，法人還沒到的市場（`MarketCode`；都到了、沒有分析日、
+/// 還沒算完都是空集合）。那些市場的法人買賣訊號還不完整，畫面據此標示
+final institutionalPendingMarketsProvider = Provider<Set<String>>(
+  (ref) =>
+      ref.watch(_modeAssignmentsProvider).value?.institutionalPending ??
+      const {},
+);

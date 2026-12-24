@@ -1073,6 +1073,78 @@ void main() {
 
         expect(result['TWSE']!.length, 3);
       });
+
+      group('法人還沒到的市場', () {
+        final d1 = DateTime(2026, 8, 3);
+        final d2 = DateTime(2026, 8, 4);
+
+        Future<void> seed(
+          DateTime day, {
+          required List<String> priced,
+          required List<String> institutional,
+        }) async {
+          await db.insertPrices([
+            for (final s in priced)
+              DailyPriceCompanion.insert(
+                symbol: s,
+                date: day,
+                close: const Value(100),
+              ),
+          ]);
+          await db.insertInstitutionalData([
+            for (final s in institutional)
+              DailyInstitutionalCompanion.insert(
+                symbol: s,
+                date: day,
+                foreignNet: const Value(1000),
+              ),
+          ]);
+        }
+
+        const all = ['2330', '2317', '2303', '6488', '3293'];
+        setUp(
+          () => db.upsertStocks([
+            StockMasterCompanion.insert(
+              symbol: '2303',
+              name: '聯電',
+              market: 'TWSE',
+            ),
+          ]),
+        );
+
+        test('🚨 上櫃轉上市當天：上市只有那一檔時，最新那天不算上市的一天', () async {
+          await seed(d1, priced: all, institutional: all);
+          await seed(
+            d2,
+            priced: all,
+            institutional: const ['6488', '3293', '2303'],
+          );
+
+          final result = await db.getRecentInstitutionalDailyByMarket(d2);
+
+          expect(result['TWSE']!.map((e) => e.date), [d1]);
+          expect(result['TPEx']!.map((e) => e.date), [d2, d1]);
+        });
+
+        test('傳入的那天只有價格、兩邊法人都沒到 → 前一天照列', () async {
+          await seed(d1, priced: all, institutional: all);
+          await seed(d2, priced: all, institutional: const []);
+
+          final result = await db.getRecentInstitutionalDailyByMarket(d2);
+
+          expect(result['TWSE']!.map((e) => e.date), [d1]);
+          expect(result['TPEx']!.map((e) => e.date), [d1]);
+        });
+
+        test('更早的日子不檢查檔數，照列', () async {
+          await seed(d1, priced: all, institutional: const ['6488', '2303']);
+          await seed(d2, priced: all, institutional: all);
+
+          final result = await db.getRecentInstitutionalDailyByMarket(d2);
+
+          expect(result['TWSE']!.map((e) => e.date), [d2, d1]);
+        });
+      });
     });
 
     // ── getLatestMarginTradingTotalsByMarket ────────────────

@@ -38,6 +38,7 @@ import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 import 'package:daredevil/presentation/widgets/frosted_bar.dart';
 import 'package:daredevil/presentation/widgets/industry_ranking_section.dart';
+import 'package:daredevil/presentation/widgets/institutional_pending_note.dart';
 import 'package:daredevil/presentation/widgets/update_history_sheet.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
@@ -1002,6 +1003,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         textAlign: TextAlign.center,
                       ),
                     ],
+                    // 三個分頁都標：法人買超影響「強勢」的名單，法人賣超是
+                    // 每個分頁卡片上的風險徽章
+                    InstitutionalPendingNote(
+                      markets: ref.watch(institutionalPendingMarketsProvider),
+                    ),
                   ],
                 );
               },

@@ -4,6 +4,7 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
+import 'package:daredevil/data/database/dao/institutional_dao.dart';
 
 /// 大盤總覽彙總查詢操作
 
@@ -14,7 +15,7 @@ const _notExDividend =
     'NOT EXISTS (SELECT 1 FROM dividend_distribution dd '
     'WHERE dd.symbol = dp.symbol AND dd.ex_date = dp.date)';
 
-mixin MarketOverviewDaoMixin on $AppDatabase {
+mixin MarketOverviewDaoMixin on $AppDatabase, InstitutionalDaoMixin {
   /// 取得指定日期「可交易池」股數 —— 過流動性門檻的 daily_price 筆數。
   ///
   /// 與 scoring 的 `LiquidityChecker` 同口徑（turnover = close×volume ≥
@@ -387,7 +388,8 @@ mixin MarketOverviewDaoMixin on $AppDatabase {
   /// 取得近 N 日各市場法人每日淨額聚合（供連續買賣超天數計算）
   ///
   /// 回傳 `Map<String, List<({DateTime date, double foreignNet, double trustNet, double dealerNet, double? dealerSelfNet})>>`
-  /// 日期降序排列（最新在前）
+  /// 日期降序排列（最新在前）。最新那天排除法人還沒到的市場（見
+  /// [getInstitutionalPendingMarkets]），不把零星幾檔的淨額當成整個市場的一天。
   ///
   /// [dealerSelfNet]（自營自行買賣）刻意為 nullable 且**不** COALESCE：
   /// 重新同步前的歷史 row 此欄全 NULL，`SUM(NULL)` 回 NULL → 上層據此判斷
@@ -433,6 +435,10 @@ mixin MarketOverviewDaoMixin on $AppDatabase {
       ],
       readsFrom: {dailyInstitutional, stockMaster},
     ).get();
+    final latest = results.firstOrNull?.readNullable<DateTime>('date');
+    final pending = latest == null
+        ? const <String>{}
+        : await getInstitutionalPendingMarkets(latest);
 
     final byMarket =
         <
@@ -451,6 +457,9 @@ mixin MarketOverviewDaoMixin on $AppDatabase {
       final market = row.readNullable<String>('market');
       final rowDate = row.readNullable<DateTime>('date');
       if (market == null || rowDate == null) continue;
+      if (pending.contains(market) && DateContext.isSameDay(rowDate, latest!)) {
+        continue;
+      }
 
       byMarket.putIfAbsent(market, () => []).add((
         date: rowDate,

@@ -63,6 +63,49 @@ void main() {
     }
   });
 
+  group('上櫃轉上市當天：上櫃的表帶進一檔主檔已是上市的股票', () {
+    Future<void> seedPrices(DateTime date) => db.insertPrices([
+      for (final s in ['2330', '2331', '2333', '2334'])
+        DailyPriceCompanion.insert(
+          symbol: s,
+          date: date,
+          close: const Value(100),
+        ),
+    ]);
+
+    setUp(() async {
+      await seedStocks();
+      await db.upsertStocks([
+        for (final s in ['2333', '2334'])
+          StockMasterCompanion.insert(symbol: s, name: s, market: 'TWSE'),
+      ]);
+      await seedPrices(d1);
+      await seedInst('2331', d1);
+      await seedInst('2330', d1);
+    });
+
+    test('最新那天：上市還沒到，不算有資料', () async {
+      final dates = await db.getInstitutionalMarketDates(startDate: d1);
+
+      expect(dates['TPEx'], {d1});
+      expect(dates['TWSE'] ?? const <DateTime>{}, isEmpty);
+    });
+
+    test('更早的日子照舊只看有沒有列', () async {
+      await seedPrices(d2);
+      for (final s in ['2330', '2331', '2333', '2334']) {
+        await seedInst(s, d2);
+      }
+
+      final dates = await db.getInstitutionalMarketDates(startDate: d1);
+
+      expect(dates, {
+        'TWSE': {d1, d2},
+        'TPEx': {d1, d2},
+      });
+    });
+  });
+
   test('已下市股票的列算進它的市場', () async {
     await seedStocks();
     await seedInst('2332', d3);

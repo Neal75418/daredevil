@@ -433,7 +433,7 @@ final closeSummaryProvider = FutureProvider.autoDispose<CloseSummary?>(...);
 | 持股進場日 | 買進、賣出累計到 0 以下當 0 | 股票股利配來的股數可以一起賣掉，賣出可能超過買進合計 |
 | 溫度計 | 多 `thermometerStreakAtLeast`，畫面寫「至少 N 天」 | 連續天數數到讀到的頭時，實際可能更多 |
 | 組裝的日線前處理 | 先去掉資料日以後的日線，再切斷點 | 資料日之後的跳空不該切掉資料日以前的資料 |
-| 市場就緒 | 價格與法人都用整日範圍計數（新增 `countInstitutionalInDayAndMarket`） | 防禦帶時間分量的日期；本機實測三張表 0 筆變體 |
+| 市場就緒 | 價格與法人都用整日範圍計數（新增 `countInstitutionalInDayAndMarket`；2026-12-24 起法人改用 `getInstitutionalPendingMarkets`，跟當天有價格的檔數比） | 防禦帶時間分量的日期；本機實測三張表 0 筆變體 |
 | 讀取區間 | 只有進場早於 130 天回看起點的持股另外往前讀價格，法人一律 130 天 | 一筆舊持股原本會把全部自選一起拉長（審查實測 51 ms → 295 ms） |
 | provider 的重算 | 拿掉 `todayProvider.select` 觸發 | App 內更新、逾時遲到回傳、回前景資料變了都會 bump 更新世代；多出來的只有 App 外更新跑到一半時讀到半套資料 |
 | 頁首資料時間 | 抽成 `closeSummaryTimeFlags`，畫面每次 build 用當下時鐘重算 | 入口卡讓 provider 一直活著，摘要可能是早上算的；過了 16:00 沒更新時要改寫「資料落後」 |

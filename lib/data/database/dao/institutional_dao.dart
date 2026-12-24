@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/constants/data_freshness.dart';
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/institutional_zero_fill.dart';
@@ -165,6 +167,8 @@ mixin InstitutionalDaoMixin on $AppDatabase {
   }
 
   /// 各市場（`stock_master.market`，含已下市）有法人列的日期，值是本地午夜。
+  /// 最新那天另外用 [getInstitutionalPendingMarkets] 排除還沒到的市場；更早
+  /// 的日子只看有沒有列。
   ///
   /// 補零時判斷「這檔所屬市場當天有資料」用：上市、上櫃的法人資料公布時間
   /// 不同，只有一個市場到了的那段時間，另一個市場的股票不能補 0。
@@ -197,6 +201,14 @@ mixin InstitutionalDaoMixin on $AppDatabase {
       result
           .putIfAbsent(row.read<String>('market'), () => <DateTime>{})
           .add(DateTime.parse(row.read<String>('d')));
+    }
+
+    final days = {for (final d in result.values) ...d};
+    if (days.isNotEmpty) {
+      final latest = days.reduce((a, b) => a.isAfter(b) ? a : b);
+      for (final market in await getInstitutionalPendingMarkets(latest)) {
+        result[market]?.remove(latest);
+      }
     }
     return result;
   }
@@ -249,31 +261,61 @@ mixin InstitutionalDaoMixin on $AppDatabase {
     return result.read<int>('cnt');
   }
 
-  /// 某日某市場（以 stock_master.market 區分）的法人筆數，**整日範圍**
+  /// 某日法人還沒到的市場（[MarketCode]；都到了回空集合）
   ///
-  /// 收盤摘要判斷「哪個市場的法人到了沒」用：上市法人約 16:00 才公布，
-  /// 15:30 那輪更新常只寫入上櫃。日期比對用整日範圍，涵蓋帶時間分量的列
-  /// （與 [PriceDaoMixin.countPricesInDayAndMarket] 同一做法）。
-  Future<int> countInstitutionalInDayAndMarket(
-    DateTime date,
-    String market,
-  ) async {
+  /// 上市法人比上櫃晚公布，15:30 那輪更新常只寫入上櫃。今日訊號、掃描頁、
+  /// 收盤摘要用它標「哪個市場的法人未到」；法人排行的基準日、補零的
+  /// 「市場當天有資料」、大盤總覽的每日淨額也用它判斷最新那天。
+  ///
+  /// 跟同一天有價格的檔數比，不是「有任何一列就算到」：上櫃轉上市當天，
+  /// 上櫃的法人表仍有那檔，而 `stock_master` 已經記成上市，只看有沒有會把
+  /// 上市誤判成已到。某市場當天沒有價格列時沒得比，有任何一列就算到。
+  /// 日期用整日範圍，涵蓋帶時間分量的列（與
+  /// [PriceDaoMixin.countPricesInDayAndMarket] 同一做法）。
+  Future<Set<String>> getInstitutionalPendingMarkets(DateTime date) async {
     final start = DateTime(date.year, date.month, date.day);
     final end = start
         .add(const Duration(days: 1))
         .subtract(const Duration(milliseconds: 1));
-    final result = await customSelect(
-      'SELECT COUNT(*) as cnt FROM daily_institutional di '
-      'INNER JOIN stock_master sm ON di.symbol = sm.symbol '
-      'WHERE di.date >= ? AND di.date <= ? AND sm.market = ?',
-      variables: [
-        Variable.withDateTime(start),
-        Variable.withDateTime(end),
-        Variable.withString(market),
-      ],
+    final rows = await customSelect(
+      'SELECT sm.market AS market, SUM(t.inst) AS inst, '
+      'SUM(1 - t.inst) AS priced FROM ('
+      'SELECT symbol, 1 AS inst FROM daily_institutional '
+      'WHERE date >= ?1 AND date <= ?2 '
+      'UNION ALL SELECT symbol, 0 AS inst FROM daily_price '
+      'WHERE date >= ?1 AND date <= ?2'
+      ') t INNER JOIN stock_master sm ON sm.symbol = t.symbol '
+      'GROUP BY sm.market',
+      variables: [Variable.withDateTime(start), Variable.withDateTime(end)],
+      readsFrom: {dailyInstitutional, dailyPrice, stockMaster},
+    ).get();
+    final counts = {
+      for (final r in rows)
+        r.read<String>('market'): (
+          inst: r.read<int>('inst'),
+          priced: r.read<int>('priced'),
+        ),
+    };
+    return {
+      for (final market in const [MarketCode.twse, MarketCode.tpex])
+        if (counts[market] case final c
+            when c == null ||
+                c.inst < c.priced * DataFreshness.institutionalArrivedMinRatio)
+          market,
+    };
+  }
+
+  /// 上市股票有法人列的最新日期（資料庫存的原字串）；[before]（YYYY-MM-DD）
+  /// 給定時只看比那天早的
+  Future<String?> _latestTwseInstitutionalDate({String? before}) async {
+    final row = await customSelect(
+      'SELECT MAX(di.date) AS d FROM daily_institutional di '
+      'JOIN stock_master sm ON sm.symbol = di.symbol '
+      "WHERE sm.market = 'TWSE'${before == null ? '' : ' AND di.date < ?'}",
+      variables: [if (before != null) Variable.withString(before)],
       readsFrom: {dailyInstitutional, stockMaster},
     ).getSingle();
-    return result.read<int>('cnt');
+    return row.readNullable<String>('d');
   }
 
   /// 法人買賣超排行(2026-08-05,盤後籌碼排行頁)。
@@ -292,13 +334,13 @@ mixin InstitutionalDaoMixin on $AppDatabase {
     // ~15:00 先發布、TWSE ~16:00 後——15:30 輪之後、上市到之前的
     // 時段裸 MAX 會指向只有上櫃的半套日,外資榜整排只剩上櫃股。
     // 上市較晚發布,它到了=兩市場都齊(2026-08-05 實測過渡態後修正)。
-    final latest = await customSelect(
-      'SELECT MAX(di.date) AS d FROM daily_institutional di '
-      'JOIN stock_master sm ON sm.symbol = di.symbol '
-      "WHERE sm.market = 'TWSE'",
-      readsFrom: {dailyInstitutional, stockMaster},
-    ).getSingleOrNull();
-    final latestStr = latest?.readNullable<String>('d');
+    var latestStr = await _latestTwseInstitutionalDate();
+    while (latestStr != null) {
+      final day = latestStr.substring(0, 10);
+      final pending = await getInstitutionalPendingMarkets(DateTime.parse(day));
+      if (!pending.contains(MarketCode.twse)) break;
+      latestStr = await _latestTwseInstitutionalDate(before: day);
+    }
     if (latestStr == null) return null;
 
     final rows = await customSelect(

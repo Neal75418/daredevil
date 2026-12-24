@@ -23,6 +23,7 @@ import 'package:daredevil/presentation/screens/scan/widgets/industry_filter_chip
 import 'package:daredevil/presentation/screens/scan/widgets/scan_filter_bottom_sheet.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
+import 'package:daredevil/presentation/widgets/institutional_pending_note.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/widgets/stock_preview_sheet.dart';
@@ -340,7 +341,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           );
   }
 
-  /// 股票數量列（分頁時顯示已載入/總數）
+  /// 股票數量列（分頁時顯示已載入/總數）＋法人未到的提示
   Widget _buildStockCount(BuildContext context, ScanState state) {
     final theme = Theme.of(context);
 
@@ -351,16 +352,19 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           horizontal: context.responsiveHorizontalPadding,
           vertical: 4,
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Text(
-                _coverageLabel(state),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+            Text(
+              _coverageLabel(state),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
+            ),
+            // 放在清單外面：用法人條件篩選而沒有結果時也看得到原因
+            InstitutionalPendingNote(
+              markets: state.institutionalPendingMarkets,
             ),
           ],
         ),

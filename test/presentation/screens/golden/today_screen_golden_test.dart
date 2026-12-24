@@ -251,6 +251,8 @@ Widget buildTestWidget({
       modeRecommendationsProvider.overrideWith(
         (ref, mode) => SynchronousFuture(_testModeRecommendations),
       ),
+      // 法人都到了；不覆寫會去讀共用測試 DB
+      institutionalPendingMarketsProvider.overrideWithValue(const {}),
       // 收盤摘要沒有資料：入口卡不顯示，golden 圖不變
       closeSummaryProvider.overrideWith(
         (ref) => SynchronousFuture<CloseSummary?>(null),

@@ -213,6 +213,7 @@ void main() {
     _LiveCenter? liveCenter,
     CloseSummary? closeSummary,
     MarketRegimeReading? pullbackPause,
+    Set<String> institutionalPending = const {},
   }) {
     final today = todayState ?? const TodayState();
     final watchlist = watchlistState ?? WatchlistState();
@@ -259,6 +260,10 @@ void main() {
         ),
         // 預設沒有回檔暫停，不讓今日頁測試去讀共用的 in-memory DB
         pullbackPauseProvider.overrideWithValue(pullbackPause),
+        // 預設法人都到了，同樣不去讀共用的 in-memory DB
+        institutionalPendingMarketsProvider.overrideWithValue(
+          institutionalPending,
+        ),
         // 收盤摘要預設沒有資料（入口卡不顯示），不讓今日頁測試去讀共用的
         // in-memory DB
         closeSummaryProvider.overrideWith(
@@ -1206,6 +1211,64 @@ void main() {
         coverage: const HistoryCoverage(covered: 540, total: 540),
       );
       expect(find.text('empty.noRecommendations'), findsOneWidget);
+    });
+  });
+
+  group('法人未到的提示', () {
+    Future<void> pump(
+      WidgetTester tester, {
+      required Set<String> pending,
+      bool pullbackTab = false,
+      bool withStock = true,
+    }) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          todayState: TodayState(dataDate: DateTime(2026, 12, 24)),
+          institutionalPending: pending,
+          modeRecommendations: (ref, mode) =>
+              SynchronousFuture([if (withStock) rec('2330', trend: 'UP')]),
+          extraOverrides: [
+            if (pullbackTab)
+              selectedModeProvider.overrideWith(_PullbackModeNotifier.new),
+          ],
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Finder note() => find.text(S.institutionalPending({MarketCode.twse}));
+
+    testWidgets('上市未到 → 標在分頁說明與清單之間', (tester) async {
+      await pump(tester, pending: {MarketCode.twse});
+      expect(note(), findsOneWidget);
+      expect(
+        tester.getTopLeft(note()).dy,
+        greaterThan(
+          tester.getBottomLeft(find.text('scoringMode.momentumEntryDesc')).dy,
+        ),
+      );
+      expect(
+        tester.getBottomLeft(note()).dy,
+        lessThan(tester.getTopLeft(find.byType(StockCard).first).dy),
+      );
+    });
+
+    testWidgets('其他分頁、清單空白時也標', (tester) async {
+      await pump(
+        tester,
+        pending: {MarketCode.twse},
+        pullbackTab: true,
+        withStock: false,
+      );
+      expect(find.byType(StockCard), findsNothing, reason: '前提：清單是空的');
+      expect(note(), findsOneWidget);
+    });
+
+    testWidgets('都到了 → 不標', (tester) async {
+      await pump(tester, pending: const {});
+      expect(note(), findsNothing);
+      expect(find.byType(StockCard), findsOneWidget);
     });
   });
 
