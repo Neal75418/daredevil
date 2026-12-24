@@ -9,6 +9,7 @@
 //
 // 不測試真實 TWSE/FinMind API — 那些由 operational run 驗證。
 import 'dart:io';
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/repositories/fundamental_repository.dart';
@@ -148,7 +149,9 @@ void main() {
       () => db.countPricesByDateAndMarket(any(), any()),
     ).thenAnswer((_) async => 0);
     // Default: 該日尚無既有法人 rows → 不觸發 institutional per-day skip
-    when(() => db.countInstitutionalByDate(any())).thenAnswer((_) async => 0);
+    when(
+      () => db.countInstitutionalByDateAndMarket(any(), any()),
+    ).thenAnswer((_) async => 0);
     // Default: 當沖 batch 預設 no-op（每天 0 rows），與 price/institutional
     // batch 的 stub 慣例一致。連續 0 會觸發 day_trading 的端點失效斷路器，
     // 由專屬測試驗證。
@@ -172,6 +175,7 @@ void main() {
     bool skipDayTrading = false,
     bool onlyDayTrading = false,
     int dayTradingMaxDaysPerRun = 0,
+    bool skipStockListSync = true, // 避免 unit test 呼叫 stock master sync
   }) {
     return BackfillConfig(
       dbPath: ':memory:', // not actually opened in unit test
@@ -184,7 +188,7 @@ void main() {
       skipDayTrading: skipDayTrading,
       onlyDayTrading: onlyDayTrading,
       dayTradingMaxDaysPerRun: dayTradingMaxDaysPerRun,
-      skipStockListSync: true, // 避免 unit test 呼叫 stock master sync
+      skipStockListSync: skipStockListSync,
       // 跳過 inter-day delay：500 trading days × 預設 5s 會讓單測 timeout
       interDayDelayMs: 0,
     );
@@ -193,6 +197,110 @@ void main() {
   Backfiller makeBackfiller(BackfillConfig config) {
     return Backfiller(config: config, deps: deps, logger: logs.add);
   }
+
+  // 單一交易日，讓各 phase 只跑一天
+  final oneDay = DateTime(2024, 1, 3);
+
+  group('股票清單同步失敗', () {
+    Backfiller failingWith(Exception error) {
+      when(
+        () => stockRepo.syncStockList(),
+      ).thenAnswer((_) async => throw error);
+      return makeBackfiller(
+        makeConfig(
+          startDateOverride: oneDay,
+          endDateOverride: oneDay,
+          skipStockListSync: false,
+        ),
+      );
+    }
+
+    test('網路錯誤：立即中止，讓 calibrate-retry.sh 認得並重試', () async {
+      await expectLater(
+        failingWith(const NetworkException('上市公司名冊抓取失敗')).run(),
+        throwsA(isA<NetworkException>()),
+      );
+      verifyNever(
+        () => institutionalRepo.backfillInstitutionalByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+        ),
+      );
+    });
+
+    test('名冊不完整：沿用既有清單續跑，結果標為有失敗', () async {
+      final result = await failingWith(const ParseException('上櫃公司名冊不完整')).run();
+      expect(result.hasFailures, isTrue);
+      expect(result.phases.first.phase, 'stock_list');
+      expect(result.phases.map((p) => p.phase), contains('institutional'));
+    });
+  });
+
+  group('法人 resume：兩個市場各自達到既有列數的門檻才跳過', () {
+    final symbols = [
+      for (var i = 0; i < 10; i++) ...['${1100 + i}', '${5000 + i}'],
+    ];
+
+    Future<int> fetches({
+      required int twse,
+      required int tpex,
+      bool withTpex = true,
+    }) async {
+      when(() => db.getStocksBatch(any())).thenAnswer(
+        (_) async => {
+          for (final s in symbols)
+            s: StockMasterEntry(
+              symbol: s,
+              name: s,
+              market: withTpex && s.startsWith('5')
+                  ? MarketCode.tpex
+                  : MarketCode.twse,
+              isActive: true,
+              updatedAt: oneDay,
+            ),
+        },
+      );
+      when(
+        () => db.countInstitutionalByDateAndMarket(oneDay, MarketCode.twse),
+      ).thenAnswer((_) async => twse);
+      when(
+        () => db.countInstitutionalByDateAndMarket(oneDay, MarketCode.tpex),
+      ).thenAnswer((_) async => tpex);
+      var calls = 0;
+      when(
+        () => institutionalRepo.backfillInstitutionalByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+        ),
+      ).thenAnswer((_) async {
+        calls++;
+        return 0;
+      });
+      await makeBackfiller(
+        makeConfig(
+          symbols: symbols,
+          startDateOverride: oneDay,
+          endDateOverride: oneDay,
+        ),
+      ).run();
+      return calls;
+    }
+
+    test('上市齊、上櫃沒到：重抓（上市自己的列數不能替上櫃過關）', () async {
+      expect(await fetches(twse: 20, tpex: 0), 1);
+      expect(await fetches(twse: 0, tpex: 20), 1);
+    });
+
+    test('各達四成就跳過，差一筆就重抓', () async {
+      expect(await fetches(twse: 4, tpex: 4), 0);
+      expect(await fetches(twse: 4, tpex: 3), 1);
+      expect(await fetches(twse: 3, tpex: 4), 1);
+    });
+
+    test('名單裡沒有上櫃股時不等上櫃', () async {
+      expect(await fetches(twse: 8, tpex: 0, withTpex: false), 0);
+    });
+  });
 
   group('Backfiller happy path', () {
     test('executes 6 phases in order with correct symbol whitelist', () async {

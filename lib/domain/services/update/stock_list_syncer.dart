@@ -14,7 +14,7 @@ class StockListSyncer {
 
   /// 同步股票清單
   ///
-  /// 從 TWSE/TPEx 取得最新股票清單
+  /// 來源與失敗時的行為見 [StockRepository.syncStockList]
   Future<StockListSyncResult> syncStockList() async {
     try {
       final count = await _stockRepo.syncStockList();

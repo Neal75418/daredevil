@@ -15,6 +15,7 @@ import 'package:daredevil/data/models/twse/exright_result.dart';
 import 'package:daredevil/data/models/twse/market_wide_financial.dart';
 import 'package:daredevil/data/models/twse/quarterly_report_entry.dart';
 import 'package:daredevil/data/models/twse/twse_market_index.dart';
+import 'package:daredevil/data/remote/company_roster.dart';
 import 'package:daredevil/data/remote/insider_holding_aggregator.dart';
 import 'package:daredevil/data/remote/market_client_mixin.dart';
 
@@ -909,6 +910,16 @@ class TpexClient {
       return null;
     }
   }
+
+  /// 上櫃公司名冊（mopsfin_t187ap03_O）：代號、簡稱、產業別代碼
+  Future<List<CompanyListing>> getCompanyRoster() => CompanyRoster.fetch(
+    dio: _dio,
+    tag: _tag,
+    url: ApiEndpoints.tpexStockInfo,
+    codeKey: 'SecuritiesCompanyCode',
+    nameKey: 'CompanyAbbreviation',
+    industryKey: 'SecuritiesIndustryCode',
+  );
 
   /// 取得上櫃董監持股資料（彙總版）
   ///

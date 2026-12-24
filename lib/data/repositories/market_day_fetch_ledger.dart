@@ -57,8 +57,8 @@ class MarketDayFetchLedger {
     final need = (stocks * dataset.minCoverageRatio).ceil();
     if (stocks == 0 || rows < need) {
       if (stocks > 0 && isNearMiss(rows, need)) {
-        // 15:30 資料未發布時 0 列是常態；但接近門檻（例如 headroom 僅約
-        // 1.1× 的上櫃法人／當沖）值得被看見，門檻可能需要重新量測
+        // 15:30 資料未發布時 0 列是常態；但接近門檻值得被看見，門檻可能
+        // 需要重新量測
         AppLogger.warning(
           'FetchLedger',
           '$label 寫入 $rows 列 < 門檻 $need，接近門檻（≥ 門檻 '

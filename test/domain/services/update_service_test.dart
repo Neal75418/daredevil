@@ -1420,27 +1420,47 @@ void main() {
     });
   });
 
-  // 2026-08-01 實機(run #123 force):額度 600/600 時 getStockList 拋
-  // RateLimitException,syncer 按慣例 rethrow,但當時 _syncStockList 是唯一
-  // **完全沒有** try/catch 的 pipeline 步驟——整輪「未捕捉例外」硬摔,
-  // 而非優雅 rateLimitedAbort。週一首輪額度總是新鮮,此路徑潛伏至
-  // force+額度耗盡的組合才引爆。
-  group('步驟 2：股票清單限流分型', () {
-    test('🚨 股票清單撞限流:不得未捕捉炸整輪,須標 hasRateLimitError', () async {
+  group('步驟 2：股票清單抓不到', () {
+    // 每個步驟共同的契約（StockRepository 會把限流改拋 NetworkException，
+    // 所以實際上走下面那兩條）
+    test('🚨 收到限流：不得未捕捉炸整輪，須標 hasRateLimitError', () async {
       when(
         () => mockStockRepo.syncStockList(),
-      ).thenThrow(const RateLimitException('600/600'));
+      ).thenAnswer((_) async => throw const RateLimitException('600/600'));
 
       final service = buildService();
       final result = await service.runDailyUpdate(forDate: tradingDay);
 
       expect(result.hasRateLimitError, isTrue);
-      expect(
-        result.errors.any((e) => e.contains('股票清單')),
-        isTrue,
-        reason: '限流要以 recordError 分型入帳,不是未捕捉炸掉',
-      );
+      expect(result.errors, anyElement(contains('股票清單')));
     });
+
+    // 名冊一週才更新一次、既有的清單還能用：抓不到不能中止整輪，但要記錯
+    for (final error in const [
+      NetworkException('上市公司名冊抓取失敗'),
+      ParseException('上櫃公司名冊不完整'),
+    ]) {
+      test('${error.runtimeType}：記錯、每日價格照抓', () async {
+        when(
+          () => mockStockRepo.syncStockList(),
+        ).thenAnswer((_) async => throw error);
+
+        final service = buildService();
+        final result = await service.runDailyUpdate(forDate: tradingDay);
+
+        expect(result.errors.where((e) => e.contains(error.message)), [
+          contains('股票清單'),
+        ]);
+        expect(result.hasRateLimitError, isFalse);
+        verify(
+          () => mockPriceRepo.syncAllPricesForDate(
+            any(),
+            force: any(named: 'force'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).called(1);
+      });
+    }
   });
 
   // 當季資產負債表的來源是證交所 openapi，跟每日行情同一家：被限流要止血；

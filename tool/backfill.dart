@@ -290,7 +290,7 @@ class Backfiller {
     // Phase 0: 確保 stock_master 表有內容
     //
     // onlyDayTrading 不需要：TWTB4U 一次回全市場、TradingRepository 也不吃
-    // targetSymbols，跑 stock list sync 只會平白消耗 FinMind 配額。
+    // targetSymbols，跑 stock list sync 只是多打兩個用不到的請求。
     PhaseResult? stockListFailure;
     if (!config.skipStockListSync && !config.onlyDayTrading) {
       stockListFailure = await _syncStockList();
@@ -550,7 +550,7 @@ class Backfiller {
   /// 全部以 exit 0 收場,而宇宙悄悄退回**舊快照**:新上市股從此缺席每一
   /// 次校準,沒有任何訊號(2026-08-29 tool 稽核 #8)。
   Future<PhaseResult?> _syncStockList() async {
-    _log('▶️  Phase [stock_list] — 從 FinMind 同步股票清單');
+    _log('▶️  Phase [stock_list] — 從官方名冊同步股票清單');
     final start = DeviceTime.now();
     try {
       final count = await deps.stockRepo.syncStockList();
@@ -611,6 +611,21 @@ class Backfiller {
     return _MarketPartition(twse: twse, tpex: tpex);
   }
 
+  /// 法人「那天、那個市場抓齊」的比例（相對目標股數）
+  ///
+  /// 要分市場算：上市自己的列數就超過兩市場目標合計的一半，合併算會讓上櫃
+  /// 整天沒到的日子被當成抓齊、永遠不補。0.4 的依據是校準庫 2017–2026 的
+  /// 1,498 天：抓齊的日子上櫃最少 433 列（2020 年股票較少），缺的不到 20 列。
+  static const double _institutionalDoneRatio = 0.4;
+
+  Future<bool> _hasInstitutional(
+    DateTime day,
+    String market,
+    List<String> targets,
+  ) async =>
+      await deps.db.countInstitutionalByDateAndMarket(day, market) >=
+      targets.length * _institutionalDoneRatio;
+
   /// 法人資料 batch backfill（TWSE T86 + TPEx OpenAPI 一起）
   ///
   /// 對日期範圍內每個交易日呼叫
@@ -631,6 +646,7 @@ class Backfiller {
     );
     final phaseStart = DeviceTime.now();
     final targetSet = targetSymbols.toSet();
+    final targets = await _partitionSymbolsByMarket(targetSymbols);
     final failedDays = <String>[];
     var rowsInserted = 0;
     var daysProcessed = 0;
@@ -648,11 +664,11 @@ class Backfiller {
 
       final dayStr = _formatDate(current);
 
-      // Resume：該日已有足量法人 rows（≥50% target，同 price phase 門檻
-      // 語意）→ 跳過。法人 phase 無此 guard 時，每輪 retry 要重抓 ~2 小時
-      // 才能走到後面的 FinMind phase（2026-07-13 rate-limit 輪迴實測）。
-      final existingInst = await deps.db.countInstitutionalByDate(current);
-      if (existingInst >= targetSet.length * 0.5) {
+      // Resume：該日兩個市場都已有足量法人 rows → 跳過。法人 phase 無此
+      // guard 時，每輪 retry 要重抓 ~2 小時才能走到後面的 FinMind phase
+      // （2026-07-13 rate-limit 輪迴實測）。
+      if (await _hasInstitutional(current, MarketCode.twse, targets.twse) &&
+          await _hasInstitutional(current, MarketCode.tpex, targets.tpex)) {
         daysSucceeded++;
         daysProcessed++;
         current = current.add(const Duration(days: 1));
@@ -1431,8 +1447,8 @@ Future<int> runBackfillCli(List<String> args) async {
     // 初始化 repositories
     final stockRepo = StockRepository(
       database: db,
-      finMindClient: finMind,
       twseClient: twse,
+      tpexClient: tpex,
     );
     final priceRepo = PriceRepository(
       database: db,

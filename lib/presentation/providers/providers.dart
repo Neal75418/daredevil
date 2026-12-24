@@ -222,8 +222,8 @@ final calibrationUpdaterProvider = Provider<CalibrationUpdater>((ref) {
 final stockRepositoryProvider = Provider<StockRepository>((ref) {
   return StockRepository(
     database: ref.watch(databaseProvider),
-    finMindClient: ref.watch(finMindClientProvider),
     twseClient: ref.watch(twseClientProvider),
+    tpexClient: ref.watch(tpexClientProvider),
   );
 });
 

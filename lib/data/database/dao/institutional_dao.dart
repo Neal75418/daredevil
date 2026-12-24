@@ -250,13 +250,17 @@ mixin InstitutionalDaoMixin on $AppDatabase {
         .go();
   }
 
-  /// 計算某交易日已寫入的法人資料筆數（backfill per-day resume 判斷用，
-  /// 與 [PriceDaoMixin.countPricesByDateAndMarket] 同模式；法人 phase
-  /// 兩市場一起跑，故不分市場、比對全市場總數）。
-  Future<int> countInstitutionalByDate(DateTime date) async {
+  /// 計算某交易日、某市場已寫入的法人資料筆數（backfill per-day resume
+  /// 判斷用，與 [PriceDaoMixin.countPricesByDateAndMarket] 同模式）
+  Future<int> countInstitutionalByDateAndMarket(
+    DateTime date,
+    String market,
+  ) async {
     final result = await customSelect(
-      'SELECT COUNT(*) AS cnt FROM daily_institutional WHERE date = ?',
-      variables: [Variable.withDateTime(date)],
+      'SELECT COUNT(*) AS cnt FROM daily_institutional di '
+      'INNER JOIN stock_master sm ON di.symbol = sm.symbol '
+      'WHERE di.date = ? AND sm.market = ?',
+      variables: [Variable.withDateTime(date), Variable.withString(market)],
     ).getSingle();
     return result.read<int>('cnt');
   }

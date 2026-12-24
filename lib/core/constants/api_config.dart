@@ -45,33 +45,16 @@ abstract final class ApiConfig {
 
   /// 外資持股「那天算抓齊」的覆蓋率門檻(相對於該市場在市股數)
   ///
-  /// 要遠高於零星幾筆、遠低於官方一天的檔數。上市官方約 1,248／1,266;上櫃
-  /// 在市 1,359 檔含約 440 檔沒有價格的興櫃類,官方約 918 檔(0.68)。
+  /// 要遠高於零星幾筆、遠低於官方一天的檔數（跟在市股數幾乎一樣多）。
   static const double foreignShareholdingMinCoverageRatio = 0.5;
 
-  /// t187ap03_L 官方名單的完整性下限（實際 ~1093 家）。低於此值視為
-  /// 部分回應——殭屍清理（官方名單缺席→標下市）當輪跳過，避免 API
-  /// 截斷造成大規模誤殺；per-symbol 的產業別覆蓋不受此限（部分名單
-  /// 內的資料仍是對的）。
-  /// 2026-08-05 複審調升 800→1000:實際名冊 ~1,093 家,800 留下 293 檔
-  /// 的部分回應盲區(floor 過了但名單仍缺漏 → 缺席者被誤判下市)。1000
-  /// 縮盲區至 ~93 檔;誤殺者若有成交,同輪價格步(STOCK_DAY_ALL feed 的
-  /// isActive=true)分鐘級救回——此救援依賴為顯式設計,見
-  /// stock_repository 的三態註解。若未來上市家數縮水逼近 floor,
-  /// syncStockList 會記警報(見該處),屆時再行下調。
-  static const int twseOfficialListSanityFloor = 1000;
-
-  /// 名冊縮水警報門檻:本輪家數低於「DB 既有存活家數 × 此比例」即警告
+  /// 上市、上櫃公司名冊的家數下限（四碼、認得產業代碼的公司；2026-12 實際
+  /// 1,095、903 家）
   ///
-  /// 2026-08-15 改用相對比較,取代原本的 `floor × 1.1`。原因:floor 是**災難
-  /// 下限**不是正常值,拿它當參考點有兩個後果——(1) floor 調升到貼近實際
-  /// 家數後(1000 vs ~1,095),警告從那天起必然響,噪音化等同沒有警告;
-  /// (2) 真正該抓的是上面註解自承的「floor 過了但名單仍缺漏」盲區(~93 檔),
-  /// 而那種情況家數遠高於 floor,絕對門檻完全看不見。
-  ///
-  /// 0.98 ≈ 22 家:遠高於上市家數的週級自然波動(個位數),遠低於盲區上限。
-  /// 相對比較也讓「上市家數漂移就要重新校準 floor」這件人工待辦永遠不必發生。
-  static const double twseOfficialRosterShrinkWarnRatio = 0.98;
+  /// 低於下限視為來源壞了：那個市場的公司這一輪不寫也不停用，並標示部分失敗。
+  /// 只算認得產業的，來源改了產業欄位時才看得出來。
+  static const int twseCompanyRosterFloor = 1000;
+  static const int tpexCompanyRosterFloor = 800;
 
   /// MOPS(公開資訊觀測站,舊版)base URL——月營收公布期漸進 CSV 來源。
   /// 新版 MOPS 已下架靜態頁,只有舊版過渡站有;關站風險由呼叫端 fail-soft
@@ -129,8 +112,8 @@ abstract final class ApiConfig {
   /// 上櫃當沖歷史回補的流動性門檻（20 日中位成交值，NTD）
   ///
   /// 沿用 `RuleParams.liquidityMinMedianTurnoverNtd` 的 3,000 萬——回補只需要
-  /// 涵蓋「會進評分候選」的股票，而候選本來就套同一道門檻。全上櫃 1,320 檔
-  /// 裡約 248 檔達標；對照組是上市 1,249 檔裡實際觸發過當沖規則的只有 113 檔。
+  /// 涵蓋「會進評分候選」的股票，而候選本來就套同一道門檻。上櫃約 248 檔
+  /// 達標；對照組是上市 1,249 檔裡實際觸發過當沖規則的只有 113 檔。
   static const double dayTradingBackfillMinMedianTurnover = 30000000;
 
   /// Syncer 批次大小（每批並行處理的股票數）
@@ -253,7 +236,6 @@ abstract final class ApiConfig {
   static const double basePriceBackfillDoneRatio = 0.5;
 
   /// 列數未達門檻但達門檻此比例以上時，視為「near miss」升級為 warning
-  /// （例如上櫃法人／當沖 headroom 僅約 1.1×，738–748 列 vs 門檻 664）
   static const double finalityNearMissWarnRatio = 0.8;
 
   /// 法人全 0 刪列的安全閥：定案回應明確列出且三法人淨額全 0 的代號比例，
@@ -294,8 +276,8 @@ abstract final class ApiConfig {
   static const int dividendBackfillYears = 5;
 
   /// 某市場在市主檔少於此檔數時，該市場本輪不回補：主檔空或殘缺（新裝機、
-  /// 主檔同步失敗）會讓每個月都「完成並略過全部代號」，白打列表。2026-09
-  /// 在市：上市 1251、上櫃 1328 檔。
+  /// 主檔同步失敗）會讓每個月都「完成並略過全部代號」，白打列表。2026-12
+  /// 在市（含 ETF）：上市約 1,250、上櫃約 920 檔。
   static const int dividendBackfillMinActiveStocksPerMarket = 500;
 
   /// 同一（市場, 月）失敗達此次數後進入退避：前兩次失敗下一輪就重試，

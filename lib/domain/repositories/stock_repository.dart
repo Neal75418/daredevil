@@ -20,6 +20,6 @@ abstract class IStockRepository {
   /// 取得產業股票數量統計
   Future<Map<String, int>> getIndustryStockCounts();
 
-  /// 從遠端 API 同步股票清單
+  /// 用官方公司名冊同步股票清單，回傳寫入的公司家數
   Future<int> syncStockList();
 }

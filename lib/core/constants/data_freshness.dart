@@ -143,6 +143,17 @@ abstract final class DataFreshness {
   /// 低於此數量表示股票清單尚未完整初始化，需要從 TWSE/TPEx 同步。
   static const int minInitialStockCount = 500;
 
+  /// 不在官方名冊上的公司，超過這麼久沒有行情就停用
+  ///
+  /// 名冊會晚幾天才收錄新股，那段期間它每天都有行情。
+  static const Duration companyDelistedAfter = Duration(days: 7);
+
+  /// ETF 超過這麼久沒有行情就停用
+  ///
+  /// 官方公司名冊沒有 ETF，只能從行情判斷下市。2025-06～2026-12 仍在交易的
+  /// ETF 最長中斷 12 天（春節）。停用後只要再有行情，每日行情寫入時就會恢復。
+  static const Duration etfDelistedAfter = Duration(days: 30);
+
   // ==================================================
   // 歷史價格資料估算
   // ==================================================

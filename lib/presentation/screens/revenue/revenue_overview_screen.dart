@@ -166,9 +166,8 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
 
   /// 公布期進度。
   ///
-  /// 只顯示真實可知的「已公布家數」——**沒有分母**:stock_master 無
-  /// 主板/興櫃欄位(FinMind 把興櫃標成 TPEx),任何分母都是假分數
-  /// (實機曾顯示「上櫃 34/1320」,主板實際 ~800)。「公布中/完整」
+  /// 只顯示「已公布家數」，沒有分母（理由見
+  /// [RevenueOverview.filedByMarket]）。「公布中/完整」
   /// 以申報窗口(每月 1~14 日)判定,不猜覆蓋率。
   Widget _buildProgressHeader(RevenueOverview overview) {
     final theme = Theme.of(context);

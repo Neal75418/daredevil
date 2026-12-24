@@ -1042,14 +1042,10 @@ class ReplayCalibrator {
       }
     }
 
-    // Survivorship bias fix（audit finding #7a）：`getAllActiveStocks()`
-    // 的 is_active 過濾在實務上沒有真的排除下市股（deactivateStocksNotIn
-    // 沒有可靠觸發）；即使它觸發了，也會把該股「早期仍正常交易」的歷史
-    // 一併丟掉，讓 survivorship bias 更糟（見
-    // CalibrationThresholds.stalePriceThresholdDays docstring 的完整說明）。
-    // 改用「最新價格是否夠新」的獨立判準——symbol 最新價格早於 dataset
-    // 自身 max date 超過 stalePriceThresholdDays（下市 / 長停）即整股排除，
-    // 而非依賴 stock_master 的 is_active 旗標。
+    // Survivorship bias fix（audit finding #7a）：上面的宇宙已是在市股票，
+    // 但清單同步之後才下市的、長期停牌的還在裡面。symbol 最新價格早於
+    // dataset 自身 max date 超過 stalePriceThresholdDays 即整股排除（為什麼
+    // 是整股，見 CalibrationThresholds.stalePriceThresholdDays）。
     final datasetMaxDate = pricesBySymbol.values
         .map((prices) => prices.last.date)
         .fold<DateTime?>(

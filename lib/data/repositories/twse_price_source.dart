@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/industry_names.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/stock_patterns.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
@@ -160,6 +161,10 @@ class TwsePriceSource {
             symbol: price.code,
             name: price.name,
             market: MarketCode.twse,
+            // 公司的產業由官方名冊寫，這裡不帶；ETF 不在名冊上，只有這裡寫
+            industry: StockPatterns.isEtfCode(price.code)
+                ? const Value(IndustryNames.twseEtf)
+                : const Value.absent(),
             isActive: const Value(true),
           );
         })

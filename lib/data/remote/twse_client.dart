@@ -12,6 +12,7 @@ import 'package:daredevil/core/utils/lru_cache.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
 import 'package:daredevil/data/models/tpex/tpex_insider_transfer.dart';
 import 'package:daredevil/data/models/twse/models.dart';
+import 'package:daredevil/data/remote/company_roster.dart';
 import 'package:daredevil/data/remote/insider_holding_aggregator.dart';
 import 'package:daredevil/data/remote/market_client_mixin.dart';
 import 'package:daredevil/core/utils/device_time.dart';
@@ -2087,70 +2088,15 @@ class TwseClient {
     });
   }
 
-  /// 上市公司產業別代碼（t187ap03_L，免額度）
-  ///
-  /// 回傳 Map<公司代號, 產業別代碼>（如 2330→'24' 半導體業）。
-  /// FinMind TaiwanStockInfo 給上市電子股的分類多為泛用「電子工業」，
-  /// 細分要靠官方碼——見 IndustryNames.nameForTwseCode 的說明。
-  /// 僅涵蓋上市公司（無 ETF/DR），缺席者由呼叫端 fallback。
-  Future<Map<String, String>> fetchIndustryCodes() {
-    // executeRequest 包裹(2026-08-01 補):初版仿 _fetchIssuedShares 的裸
-    // _dio.get、零重試——force 更新對 TWSE openapi 連發十餘請求,此 fetch
-    // 夾在中間被暫時性限流即陣亡,fail-soft 讓整輪退回 FinMind 分類、
-    // 殭屍清理被 sanity floor 跳過(floor 防護正確,但根因是缺重試)。
-    // 與其餘 client 方法一致走 mixin(帶重試+統一錯誤處理)。
-    return MarketClientMixin.executeRequest(_tag, '官方產業別', () async {
-      // 快取(2026-08-05 複審補):t187ap03_L 同端點被本方法與
-      // _fetchIssuedShares 各下載一次/輪,零快取放大 openapi 連發壓力
-      // ——正是重試要防的限流成因。走與其他端點一致的 LruCache。
-      const cacheKey = 'industryCodes';
-      final cached = _cache.get(cacheKey) as Map<String, String>?;
-      if (cached != null) return cached;
-
-      final response = await _dio.get(
-        ApiEndpoints.twseStockInfo,
-        options: Options(headers: {'Accept': 'application/json'}),
-      );
-      if (response.statusCode != 200) {
-        throw ApiException(
-          '$_tag OpenData API error: ${response.statusCode}',
-          response.statusCode,
-        );
-      }
-      final data = response.data;
-      // HTML 型限流分型(2026-08-05 複審補):TWSE 家族以 200+HTML 實作
-      // 限流(mixin.decodeResponseData 明文記載),此時 data 是 String
-      // ——擲 ApiException 會被 executeRequest 直接 rethrow 零重試;
-      // 分型成 RateLimitException 讓上游熔斷鏈正確接手。
-      if (data is String &&
-          (data.trimLeft().startsWith('<!DOCTYPE') ||
-              data.trimLeft().startsWith('<html'))) {
-        AppLogger.warning(_tag, '官方產業別: 收到 HTML 回應（疑似 API 限流）');
-        throw const RateLimitException('API 回傳 HTML 而非 JSON，疑似限流');
-      }
-      if (data is! List) {
-        throw const ApiException('TWSE OpenData API error: 非預期資料型別', null);
-      }
-      final map = parseIndustryCodes(data);
-      _cache.put(cacheKey, map);
-      AppLogger.info(_tag, '官方產業別代碼: ${map.length} 家公司');
-      return map;
-    });
-  }
-
-  /// t187ap03_L 列 → (公司代號, 產業別) 對照；缺欄跳過。
-  @visibleForTesting
-  static Map<String, String> parseIndustryCodes(List<dynamic> data) {
-    final out = <String, String>{};
-    for (final row in data) {
-      if (row is! Map) continue;
-      final code = row['公司代號']?.toString() ?? '';
-      final industry = row['產業別']?.toString() ?? '';
-      if (code.isEmpty || industry.isEmpty) continue;
-      out[code] = industry;
-    }
-    return out;
-  }
+  /// 上市公司名冊（t187ap03_L）：代號、簡稱、產業別代碼
+  Future<List<CompanyListing>> getCompanyRoster() => CompanyRoster.fetch(
+    dio: _dio,
+    tag: _tag,
+    url: ApiEndpoints.twseStockInfo,
+    codeKey: '公司代號',
+    nameKey: '公司簡稱',
+    industryKey: '產業別',
+  );
 
   /// 從 TWSE OpenData 取得已發行股數
   ///

@@ -43,8 +43,20 @@ flowchart LR
 
 stock list、price、institutional、market data、fundamental、financial statement、news、
 market index、TDCC holding、dividend、insider transfer、quarterly report。
-以下六個有非顯而易見的行為，其餘照名稱理解即可（dividend 的除權除息部分見下方
+以下七個有非顯而易見的行為，其餘照名稱理解即可（dividend 的除權除息部分見下方
 「步驟 6.6」）。
+
+**`StockListSyncer`** — 步驟 2：每週一（或強制更新、主檔不到 500 檔）用兩份官方公司名冊
+（上市 t187ap03_L、上櫃 mopsfin_t187ap03_O）更新股票主檔，邏輯在 `StockRepository.syncStockList`
+
+- **公司**：在名冊上的寫入名稱、產業並標在市；不在名冊上、也沒有行情的停用（下市、下櫃、興櫃）。不能只看
+  名冊：剛上市的公司名冊會晚幾天才收，由每日行情先建檔，收錄後的下一次同步才有產業
+- **ETF 不在名冊上**：由每日行情建檔，產業標「ETF」「上櫃ETF」（`processDailyPrices`）——推薦、熱力圖、
+  產業排行靠這個字樣排除 ETF。沒有行情的停用
+- **「沒有行情」**：最後行情日比同市場最新的完整交易日（`kMinSymbolsForCompleteTradingDay`）舊超過
+  `DataFreshness.companyDelistedAfter`（7 天）／`etfDelistedAfter`（30 天），或從來沒有
+- 認得產業代碼的家數低於下限（`ApiConfig.twseCompanyRosterFloor`／`tpexCompanyRosterFloor`）視為不完整，那個市場的公司
+  不寫也不停用。一個市場失敗時另一個照寫，寫完才拋錯（本輪 PARTIAL）；限流也不中止整輪
 
 **`HistoricalPriceSyncer`** — 三道閘，缺一都會讓「該補的沒補」看起來像正常結束
 

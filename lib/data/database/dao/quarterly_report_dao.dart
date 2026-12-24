@@ -20,8 +20,7 @@ class QuarterlyReportOverview {
   final int quarter;
   final List<QuarterlyReportOverviewRow> rows;
 
-  /// 各市場已申報家數(刻意不提供分母,理由同 RevenueOverview:
-  /// 可得的分母混入興櫃/ETF,任何進度分數都是假的)。
+  /// 各市場已申報家數（刻意不提供分母，理由同 `RevenueOverview.filedByMarket`）
   final Map<String, int> filedByMarket;
 }
 

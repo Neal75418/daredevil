@@ -1583,7 +1583,7 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
     }
   }
 
-  /// 正規化產業名稱並合併重複項（FinMind API 命名不一致）
+  /// 正規化產業名稱並合併重複項
   ///
   /// 例如「其他電子業」與「其他電子類」會被合併為同一筆。
   /// 合併後重新排序（avgChangePct DESC）。

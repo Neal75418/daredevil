@@ -68,7 +68,7 @@ const _registry = <String, Map<String, _Kind>>{
     'getInstitutionalRanking': _Kind.zeroFill,
     'getInstitutionalMarketDates': _Kind.datesOnly,
     'getInstitutionalCountForDate': _Kind.count,
-    'countInstitutionalByDate': _Kind.count,
+    'countInstitutionalByDateAndMarket': _Kind.count,
     'getInstitutionalPendingMarkets': _Kind.count,
     '_latestTwseInstitutionalDate': _Kind.datesOnly,
     'getInstitutionalHistory': _Kind.rawSource,

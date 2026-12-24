@@ -52,6 +52,14 @@ void main() {
     await seedInstitutional([...twse, ...tpex], prevDay);
   });
 
+  test('countInstitutionalByDateAndMarket 只數指定那天、那個市場', () async {
+    await seedInstitutional(['1101', '6101', '6102'], day);
+    Future<int> count(String market) =>
+        db.countInstitutionalByDateAndMarket(day, market);
+    expect(await count(MarketCode.twse), 1);
+    expect(await count(MarketCode.tpex), 2);
+  });
+
   test('兩個市場都到了 → 空集合', () async {
     await seedInstitutional([...twse, ...tpex], day);
     expect(await db.getInstitutionalPendingMarkets(day), isEmpty);

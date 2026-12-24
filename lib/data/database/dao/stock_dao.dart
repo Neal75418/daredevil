@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/stock_master.drift.dart';
 
@@ -141,40 +142,83 @@ mixin StockDaoMixin on $AppDatabase {
     return {for (final stock in results) stock.symbol: stock};
   }
 
-  /// 官方權威範圍(上市四碼非 ETF)內仍存活的股票數
+  /// 停用 [market] 不在官方名冊 [listed] 上、也沒有行情的公司，回傳停用的檔數
   ///
-  /// 給 `syncStockList` 當「上一輪的既有規模」基準用:sanity floor 是絕對
-  /// 下限,擋災難性的部分回應;floor 通過之後仍可能缺漏(`api_config` 自承
-  /// 「1000 縮盲區至 ~93 檔」),那段盲區只能靠與既有規模比才看得出來。
-  /// DB 本身就是上一輪的結果,不必另外持久化 state。
+  /// 不能只看名冊：名冊會晚幾天才收錄新股。「沒有行情」見 [_deactivateStale]。
+  Future<int> deactivateCompaniesNotIn(
+    String market,
+    Set<String> listed, {
+    required Duration maxAge,
+  }) => _deactivateStale(
+    market,
+    _isEtf.not() & stockMaster.symbol.isNotIn(listed),
+    maxAge,
+  );
+
+  /// 停用 [market] 沒有行情的 ETF，回傳停用的檔數
+  Future<int> deactivateStaleEtfs(String market, {required Duration maxAge}) =>
+      _deactivateStale(market, _isEtf, maxAge);
+
+  Expression<bool> get _isEtf => stockMaster.symbol.like('00%');
+
+  /// 停用 [market] 的 [candidates] 裡沒有行情的股票
   ///
-  /// ⚠️ 範圍必須與 `stock_repository` 的 `inOfficialUniverse` 一致——
-  /// 兩邊算的若不是同一個母體,比例比較就沒有意義。
-  Future<int> countActiveOfficialUniverse() async {
-    final total = stockMaster.symbol.count();
-    final query = selectOnly(stockMaster)
-      ..addColumns([total])
-      ..where(
-        stockMaster.isActive.equals(true) &
-            stockMaster.market.equals('TWSE') &
-            stockMaster.symbol.length.equals(4) &
-            stockMaster.symbol.like('00%').not(),
-      );
-    return (await query.getSingle()).read(total) ?? 0;
-  }
+  /// 沒有行情＝最後行情日比 [market] 最新的完整交易日舊超過 [maxAge]，或從來
+  /// 沒有。不跟今天比：行情來源整個停擺時大家一起舊，不會被誤判。只看完整
+  /// 交易日：單獨補幾檔股票時，它們的日期會走在整個市場前面。還沒有完整交易日
+  /// （剛建好的資料庫）時不停用。
+  Future<int> _deactivateStale(
+    String market,
+    Expression<bool> candidates,
+    Duration maxAge,
+  ) async {
+    final newestQuery =
+        selectOnly(dailyPrice).join([
+            innerJoin(
+              stockMaster,
+              stockMaster.symbol.equalsExp(dailyPrice.symbol),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([dailyPrice.date])
+          ..where(stockMaster.market.equals(market))
+          ..groupBy(
+            [dailyPrice.date],
+            having: dailyPrice.symbol.count().isBiggerOrEqualValue(
+              kMinSymbolsForCompleteTradingDay,
+            ),
+          )
+          ..orderBy([OrderingTerm.desc(dailyPrice.date)])
+          ..limit(1);
+    final newest = (await newestQuery.getSingleOrNull())?.read(dailyPrice.date);
+    if (newest == null) return 0;
 
-  /// 將不在指定清單中的股票標記為下市（isActive = false）
-  ///
-  /// 回傳被標記為下市的股票數量
-  Future<int> deactivateStocksNotIn(Set<String> activeSymbols) async {
-    if (activeSymbols.isEmpty) return 0;
-
-    final result =
-        await (update(stockMaster)..where(
-              (t) => t.isActive.equals(true) & t.symbol.isNotIn(activeSymbols),
-            ))
-            .write(const StockMasterCompanion(isActive: Value(false)));
-
-    return result;
+    final lastDay = dailyPrice.date.max();
+    final query =
+        selectOnly(stockMaster).join([
+            leftOuterJoin(
+              dailyPrice,
+              dailyPrice.symbol.equalsExp(stockMaster.symbol),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([stockMaster.symbol, lastDay])
+          ..where(
+            stockMaster.isActive.equals(true) &
+                stockMaster.market.equals(market) &
+                candidates,
+          )
+          ..groupBy([stockMaster.symbol]);
+    final stale = <String>[];
+    for (final row in await query.get()) {
+      final day = row.read(lastDay);
+      if (day == null || newest.difference(day) > maxAge) {
+        stale.add(row.read(stockMaster.symbol)!);
+      }
+    }
+    if (stale.isEmpty) return 0;
+    return (update(stockMaster)..where((t) => t.symbol.isIn(stale))).write(
+      const StockMasterCompanion(isActive: Value(false)),
+    );
   }
 }

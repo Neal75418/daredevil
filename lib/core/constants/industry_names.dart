@@ -1,8 +1,14 @@
-/// FinMind API 產業名稱正規化對照表
+/// 產業名稱：官方代碼對照與異名收斂
 ///
-/// TPEx 同一產業可能以不同名稱出現（如「其他電子業」vs「其他電子類」）。
-/// 此表將不同變體統一為 canonical 名稱，供 sync 寫入 DB 和查詢時合併使用。
+/// 同一產業可能以不同名稱出現（如「其他電子業」與「其他電子類」），用
+/// [normalize] 收斂成同一個；寫入 DB 的已經是收斂後的名稱。
 abstract final class IndustryNames {
+  /// 上市、上櫃 ETF 的產業標記
+  ///
+  /// 推薦、產業排行、熱力圖靠「ETF」這個字樣把 ETF 排除在個股之外。
+  static const twseEtf = 'ETF';
+  static const tpexEtf = '上櫃ETF';
+
   static const _normalizationMap = <String, String>{
     '其他電子業': '其他電子類',
     '居家生活': '居家生活類',
@@ -20,14 +26,8 @@ abstract final class IndustryNames {
   /// 正規化產業名稱，若不在對照表中則原值回傳
   static String normalize(String raw) => _normalizationMap[raw] ?? raw;
 
-  /// TWSE 官方產業別代碼（t187ap03_L）→ 產業名稱。
-  ///
-  /// FinMind TaiwanStockInfo 給**上市電子股**的分類多為泛用「電子工業」
-  /// （2026-08-01 實測：305 檔 active 塌陷同一桶，台積電/聯發科/大立光
-  /// 在內；「半導體業」只剩 29 檔且混著華亞科等下市殭屍——產業排行的
-  /// 上市電子細分卡整組失真）。官方碼才有細分：24=半導體、26=光電。
-  /// 名稱用 FinMind 風格字串，經 [normalize] 收斂到 canonical。
-  static const _twseIndustryCodes = <String, String>{
+  /// 官方產業別代碼 → 產業名稱；上市、上櫃的公司名冊用同一張表
+  static const _industryCodes = <String, String>{
     '01': '水泥工業',
     '02': '食品工業',
     '03': '塑膠工業',
@@ -65,12 +65,13 @@ abstract final class IndustryNames {
     '36': '數位雲端',
     '37': '運動休閒',
     '38': '居家生活',
+    // 熱力圖以這個名稱排除存託憑證
+    '91': '存託憑證',
   };
 
-  /// 依 TWSE 產業別代碼取 canonical 名稱；未知代碼回 null（呼叫端 fallback
-  /// FinMind 分類）。
-  static String? nameForTwseCode(String code) {
-    final name = _twseIndustryCodes[code];
+  /// 依官方產業別代碼取收斂後的名稱；未知代碼回 null
+  static String? nameForCode(String code) {
+    final name = _industryCodes[code];
     return name == null ? null : normalize(name);
   }
 }
