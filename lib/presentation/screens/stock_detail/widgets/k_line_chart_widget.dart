@@ -12,6 +12,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/chart_indicators.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/chart_indicator_styles.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/chart_indicators_for_render.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/k_chart_detail_popup.dart';
 
 /// 使用 k_chart_plus 套件的 K 線圖 Widget，
@@ -156,18 +157,19 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
   ];
 
   /// 繪製用:依選取過濾+帶 app 樣式(集中於 [ChartIndicatorStyles],
-  /// 副圖色彩守門見 chart_secondary_styles_test)
+  /// 副圖色彩守門見 chart_secondary_styles_test)。一律用 `App` 開頭的
+  /// 指標:套件自己的會把數字寫錯(見 chart_indicators_for_render)
   List<SecondaryIndicator> _secondariesForRender(Brightness b) => [
     if (widget.secondaryIndicators.contains(ChartSecondaryIndicator.macd))
-      MACDIndicator(indicatorStyle: ChartIndicatorStyles.macdFor(b)),
+      AppMACDIndicator(indicatorStyle: ChartIndicatorStyles.macdFor(b)),
     if (widget.secondaryIndicators.contains(ChartSecondaryIndicator.kdj))
-      KDJIndicator(indicatorStyle: ChartIndicatorStyles.kdjFor(b)),
+      AppKDJIndicator(indicatorStyle: ChartIndicatorStyles.kdjFor(b)),
     if (widget.secondaryIndicators.contains(ChartSecondaryIndicator.rsi))
-      RSIIndicator(indicatorStyle: ChartIndicatorStyles.rsiFor(b)),
+      AppRSIIndicator(indicatorStyle: ChartIndicatorStyles.rsiFor(b)),
     if (widget.secondaryIndicators.contains(ChartSecondaryIndicator.wr))
-      WRIndicator(indicatorStyle: ChartIndicatorStyles.wrFor(b)),
+      AppWRIndicator(indicatorStyle: ChartIndicatorStyles.wrFor(b)),
     if (widget.secondaryIndicators.contains(ChartSecondaryIndicator.cci))
-      CCIIndicator(indicatorStyle: ChartIndicatorStyles.cciFor(b)),
+      AppCCIIndicator(indicatorStyle: ChartIndicatorStyles.cciFor(b)),
   ];
 
   @override
@@ -221,14 +223,14 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
     // 繪製用的指標實例：同一組 calcParams、換上主題色
     final mainForRender = <MainIndicator>[
       if (widget.mainIndicators.contains(ChartMainIndicator.ma))
-        MAIndicator(
+        AppMAIndicator(
           calcParams: widget.maDayList,
           indicatorStyle: ChartIndicatorStyles.maFor(theme.brightness),
         ),
       if (widget.mainIndicators.contains(ChartMainIndicator.boll))
-        BOLLIndicator(),
+        AppBOLLIndicator(),
       if (widget.mainIndicators.contains(ChartMainIndicator.sar))
-        SARIndicator(),
+        AppSARIndicator(),
     ];
 
     // 計算圖表摘要資訊供無障礙使用

@@ -24,6 +24,17 @@ class AppNumberFormat {
     return '$prefix${_intFormat.format(value)}';
   }
 
+  /// 千分位定點小數（如 1,080.00 / -0.52）：先依 [decimals] 捨入，
+  /// 捨入後是零的不帶負號。千分位與小數點不隨裝置語系換：跟它畫在同一張
+  /// K 線圖上的套件數字固定是這個寫法。
+  static String groupedFixed(double value, {int decimals = 2}) {
+    final rounded = roundForDisplay(value, decimals);
+    return NumberFormat.decimalPatternDigits(
+      locale: 'en_US',
+      decimalDigits: decimals,
+    ).format(rounded == 0 ? 0 : rounded);
+  }
+
   /// NT$ 貨幣格式（如 NT$1,234 / NT$123.45）
   static String currency(double value, {int decimals = 0}) {
     final formatted = switch (decimals) {
