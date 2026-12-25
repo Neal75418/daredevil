@@ -12,14 +12,12 @@ import 'package:daredevil/data/network/calibration_updater.dart';
 import 'package:daredevil/data/remote/api_budget_tracker.dart';
 import 'package:daredevil/data/remote/shared_prefs_api_budget_store.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
-import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/data/remote/rss_parser.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
-import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
 import 'package:daredevil/data/repositories/price_repository.dart';
@@ -145,11 +143,6 @@ final twseClientProvider = Provider<TwseClient>((ref) {
   return client;
 });
 
-/// MOPS(舊版)月營收公布期 client Provider
-final mopsClientProvider = Provider<MopsClient>((ref) {
-  return MopsClient();
-});
-
 /// TPEX 開放資料客戶端（用於取得每日全市場上櫃價格）
 final tpexClientProvider = Provider<TpexClient>((ref) {
   final client = TpexClient();
@@ -263,17 +256,6 @@ final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
 /// 市場資料儲存庫 Provider（第一階段：擴展市場資料）
 final marketDataRepositoryProvider = Provider<MarketDataRepository>((ref) {
   return MarketDataRepository(database: ref.watch(databaseProvider));
-});
-
-/// 基本面資料儲存庫 Provider（第六階段：營收、本益比、股價淨值比、殖利率）
-final fundamentalRepositoryProvider = Provider<FundamentalRepository>((ref) {
-  return FundamentalRepository(
-    mops: ref.watch(mopsClientProvider),
-    db: ref.watch(databaseProvider),
-    finMind: ref.watch(finMindClientProvider),
-    twse: ref.watch(twseClientProvider),
-    tpex: ref.watch(tpexClientProvider),
-  );
 });
 
 /// 警示資料儲存庫 Provider（Killer Features：注意股票/處置股票）

@@ -752,12 +752,13 @@ mixin UserDaoMixin on $AppDatabase {
               ]))
             .get();
 
-    // 每個 symbol 只取最新一筆
+    // 每個 symbol 只看最新一筆；那一筆沒有年增率時不往前找，前一個月的
+    // 不能代表最新月
     final seenRevenue = <String>{};
     for (final r in revenues) {
-      if (!seenRevenue.contains(r.symbol) && r.yoyGrowth != null) {
-        revenueYoyMap[r.symbol] = r.yoyGrowth!;
-        seenRevenue.add(r.symbol);
+      final yoy = r.yoyGrowth;
+      if (seenRevenue.add(r.symbol) && yoy != null) {
+        revenueYoyMap[r.symbol] = yoy;
       }
     }
 

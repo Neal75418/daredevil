@@ -1,23 +1,40 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 
-/// MOPS 公布期營收 CSV 解析與資料檢核(2026-08-03)。
+/// 一律回同一個狀態碼與內容，走真的 Dio
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.statusCode, this.body);
+  final int statusCode;
+  final List<int> body;
+  var calls = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    calls++;
+    return ResponseBody.fromBytes(body, statusCode);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// 觀測站月營收 CSV 的解析與資料檢核。
 ///
-/// 背景:TWSE openapi 彙總表(t187ap05_L)是月批式——8/3 晚間實測仍全為
-/// 6 月,7 月要等申報期(~8/10)結束後才切換。逐日更新的唯一來源是舊版
-/// MOPS(`mopsov.twse.com.tw`)的 t21sc03 CSV,公布期間逐日填充(8/3 實測
-/// 已 35 家上市)。
-///
-/// 檢核設計(使用者要求「新端點接回的資料要做驗證」):
-/// - **自洽檢核是主防線**:CSV 同列給「當月/上月/去年同月營收」與
-///   「MoM%/YoY%」,用前三者重算後兩者——欄序哪天漂移,重算立刻對不上,
-///   整批拒收(退回等 openapi 的現狀),絕不寫入錯位資料
-/// - fixture 是 2026-08-03 晚間的真實 bytes(big5 名稱欄在 latin-1 視角
-///   是亂碼——無妨,解析只取 ASCII 欄位,名稱 DB 主檔本來就有)
+/// - **自洽檢核是主防線**：CSV 同列給「當月／上月／去年同月營收」與
+///   「MoM%／YoY%」，用前三者重算後兩者——欄序哪天漂移，重算立刻對不上，
+///   整批拒收，不寫入錯位的資料
+/// - fixture 是 2026-08-03 晚間（申報期間、已申報 35 家）的真實 bytes
 void main() {
   final realBytes = File(
     'test/fixtures/mops_t21sc03_july_partial.csv',
@@ -47,6 +64,35 @@ void main() {
     test('南亞科 2408(2026-08-03 已申報)在解析結果中', () {
       final rows = MopsClient.parseRevenueCsv(realBytes, year: 2026, month: 7);
       expect(rows.any((r) => r.code == '2408'), isTrue);
+    });
+  });
+
+  group('getMonthlyRevenue', () {
+    Future<List<MopsMonthlyRevenue>> get(_FakeAdapter adapter) => MopsClient(
+      dio: Dio(BaseOptions(responseType: ResponseType.bytes))
+        ..httpClientAdapter = adapter,
+    ).getMonthlyRevenue(year: 2026, month: 7, market: MopsMarket.sii);
+
+    test('照回應解析', () async {
+      expect(await get(_FakeAdapter(200, realBytes)), hasLength(35));
+    });
+
+    test('只有標題列（還沒有人申報）：空的', () async {
+      final header = utf8.encode('\uFEFF"出表日期","資料年月","公司代號","公司名稱"\r\n');
+      expect(await get(_FakeAdapter(200, header)), isEmpty);
+    });
+
+    test('404（沒有這個檔案）：空的，不當成連不上', () async {
+      final adapter = _FakeAdapter(404, utf8.encode('<html>404</html>'));
+      expect(await get(adapter), isEmpty);
+      expect(adapter.calls, 1);
+    });
+
+    test('其他狀態碼：連不上', () {
+      expect(
+        get(_FakeAdapter(403, const [])),
+        throwsA(isA<NetworkException>()),
+      );
     });
   });
 
@@ -97,6 +143,32 @@ void main() {
       expect(rows.single.code, '1435');
       expect(rows.single.momGrowth, isNull);
       expect(rows.single.yoyGrowth, isNull);
+    });
+
+    test('負營收（證券、投資公司）照收；基期是負的也算得出增減率', () {
+      // 2026/11 的真實列：官方的增減率是除以基期的絕對值
+      const negative =
+          '"header"\n'
+          '"115/12/25","115/11","6020","X","Y","-49141","-50044","26828","1.8044121173367436","-283.1705680632175","1","1","1","-"\n'
+          '"115/12/25","115/11","6021","X","Y","-201316","-120093","-182562","-67.63341743482135","-10.27267448866687","1","1","1","-"\n';
+      final rows = MopsClient.parseRevenueCsv(
+        negative.codeUnits,
+        year: 2026,
+        month: 11,
+      );
+      expect(rows.map((r) => r.revenue), [-49141, -201316]);
+      expect(rows.first.momGrowth, closeTo(1.804, 0.001));
+      expect(rows.last.yoyGrowth, closeTo(-10.273, 0.001));
+    });
+
+    test('🚨 基期是負的列也要通過自洽檢核：增減率對不上就剔除', () {
+      const drifted =
+          '"header"\n'
+          '"115/12/25","115/11","6020","X","Y","-49141","-50044","-26828","90.0","90.0","1","1","1","-"\n';
+      expect(
+        MopsClient.parseRevenueCsv(drifted.codeUnits, year: 2026, month: 11),
+        isEmpty,
+      );
     });
 
     test('重複代號保留第一筆', () {

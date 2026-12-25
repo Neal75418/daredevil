@@ -49,7 +49,7 @@ double? _listedPrice(double? value) =>
 /// 2 只管本月；歷史月份由 `DividendBackfiller` 回補（同一步驟、本月同步之後）。
 ///
 /// 1 在 UpdateService._syncAuxiliaryData()（並行階段）呼叫，與
-/// MarketIndexSyncer、TdccHoldingSyncer 同級；2 在更新步驟 6.6（上櫃候選補充
+/// MarketIndexSyncer、TdccHoldingSyncer 同級；2 在更新步驟 6.6（單季財報
 /// 之後、評分之前）依序執行。
 class DividendSyncer {
   DividendSyncer({

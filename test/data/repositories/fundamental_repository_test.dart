@@ -208,12 +208,13 @@ void main() {
   // syncAllMarketValuation
   // ==========================================
   group('syncAllMarketValuation', () {
-    test('returns 0 when TWSE returns empty data', () async {
+    test('來源沒有資料：算失敗', () async {
       when(() => mockTwse.getAllStockValuation()).thenAnswer((_) async => []);
 
-      final result = await repo.syncAllMarketValuation(DateTime(2025, 1, 15));
-
-      expect(result, equals(0));
+      await expectLater(
+        repo.syncAllMarketValuation(),
+        throwsA(isA<ParseException>()),
+      );
     });
 
     test('rethrows NetworkException', () async {
@@ -222,7 +223,7 @@ void main() {
       ).thenThrow(const NetworkException('Timeout'));
 
       await expectLater(
-        () => repo.syncAllMarketValuation(DateTime(2025, 1, 15)),
+        () => repo.syncAllMarketValuation(),
         throwsA(isA<NetworkException>()),
       );
     });
@@ -234,7 +235,7 @@ void main() {
       ).thenThrow(Exception('unknown'));
 
       await expectLater(
-        repo.syncAllMarketValuation(DateTime(2025, 1, 15)),
+        repo.syncAllMarketValuation(),
         throwsA(isA<DatabaseException>()),
       );
     });
@@ -313,53 +314,6 @@ void main() {
 
       expect(result, 1, reason: '只有 1101 在 stock_master，9999 應被濾掉');
       expect(captured.single.map((c) => c.symbol.value), ['1101']);
-    });
-  });
-
-  // ==========================================
-  // syncOtcValuation
-  // ==========================================
-  group('syncOtcValuation', () {
-    test('returns 0 for empty symbols', () async {
-      final result = await repo.syncOtcValuation([]);
-
-      expect(result, equals(0));
-    });
-
-    test('rethrows NetworkException', () async {
-      // Skip freshness check by using force
-      when(
-        () => mockTpex.getAllValuation(date: any(named: 'date')),
-      ).thenThrow(const NetworkException('Timeout'));
-
-      await expectLater(
-        () => repo.syncOtcValuation(['6547'], force: true),
-        throwsA(isA<NetworkException>()),
-      );
-    });
-  });
-
-  // ==========================================
-  // syncAllMarketRevenue
-  // ==========================================
-  group('syncAllMarketRevenue', () {
-    test('returns 0 when API returns empty data', () async {
-      when(() => mockTwse.getAllMonthlyRevenue()).thenAnswer((_) async => []);
-
-      final result = await repo.syncAllMarketRevenue(DateTime(2025, 1, 15));
-
-      expect(result, equals(0));
-    });
-
-    test('rethrows NetworkException', () async {
-      when(
-        () => mockTwse.getAllMonthlyRevenue(),
-      ).thenThrow(const NetworkException('Timeout'));
-
-      await expectLater(
-        () => repo.syncAllMarketRevenue(DateTime(2025, 1, 15)),
-        throwsA(isA<NetworkException>()),
-      );
     });
   });
 }

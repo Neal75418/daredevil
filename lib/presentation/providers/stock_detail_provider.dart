@@ -108,11 +108,8 @@ class _Section {
     if (_requested) unawaited(_start(background: _settled));
   }
 
-  /// 頁面狀態釋放或重建：進行中的那一輪作廢
-  void cancel() {
-    _generation++;
-    _settled = false;
-  }
+  /// 頁面狀態釋放：進行中的那一輪作廢
+  void cancel() => _generation++;
 
   Future<void> _start({required bool background}) async {
     _requested = true;
@@ -136,15 +133,11 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   StockDetailNotifier(this._symbol);
 
   final String _symbol;
-  // late(非 final):build() 會因 finMindClientProvider 重建而重跑,
-  // late final 會在第二次 build 拋 LateInitializationError(測試實證)
-  late StockFundamentalsLoader _fundamentalsLoader;
-  late StockChipLoader _chipLoader;
+  late final StockFundamentalsLoader _fundamentalsLoader;
+  late final StockChipLoader _chipLoader;
   var _active = true;
 
-  /// 已經呼叫過 [loadData]（不論成敗）。build() 裡兩處據此排自動重載：
-  /// 資料更新完成時，以及 build() 因 finMindClientProvider 重建而重跑、
-  /// state 被清空時（同一個 instance 重跑，這個欄位保留）。
+  /// 已經呼叫過 [loadData]（不論成敗）：資料更新完成時據此決定要不要重載
   var _hasLoadedOnce = false;
 
   /// 最近一次 [loadData] 產生摘要用的輸入，重產摘要（[_regenerateAiSummary]）
@@ -155,13 +148,10 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   _SummaryInputs? _summaryInputs;
 
   /// [loadData] 的世代號：每輪載入遞增，await 之後比對，過期（已有較新的
-  /// 一輪）就放棄寫入——最新的請求勝出。build() 重跑時也遞增，讓重建前
-  /// 發起的載入作廢：`_active` 會在 build() 被設回 true 擋不住它們，而
-  /// build() 排的自動重載是 microtask，舊一輪已排入佇列的續行會先跑。
+  /// 一輪）就放棄寫入——最新的請求勝出
   var _loadGeneration = 0;
 
-  /// 最新一輪載入的 Future（[_load]，或 build() 排定的自動重載），被取代
-  /// 的 [loadData] 呼叫改等它
+  /// 最新一輪 [_load] 的 Future，被取代的 [loadData] 呼叫改等它
   Future<void>? _latestLoad;
 
   late final _fundamentals = _Section(_readFundamentals);
@@ -170,33 +160,18 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
 
   @override
   StockDetailState build() {
-    _active = true;
-    _loadGeneration++;
-    // state 會清空：重建前的個股資料不能再拿來產生摘要
-    _summaryInputs = null;
-    // 頁面狀態釋放與重建（build() 重跑之前）都會執行
     ref.onDispose(() {
       _active = false;
       for (final section in [_fundamentals, _insider, _chip]) {
         section.cancel();
       }
     });
-    // finMindClientProvider 用 watch 而非 read(2026-07-29 審查修正):
-    // 使用者更新 token 會讓該 provider 重建(watch finMindTokenProvider),舊 client 的 Dio 隨即被
-    // close;read 快照會讓存活頁面(含 3 分鐘 keepAlive 窗)的 API fallback
-    // 全打在死連線上、被 loader 的 catch 吞掉,症狀恰為「設了 token 還是
-    // 沒資料」。watch 讓 notifier 隨 client 重建,與 repository providers
-    // 的訂閱語意一致。databaseProvider/appClockProvider 從不 invalidate,
-    // 維持 read。
-    final finMind = ref.watch(finMindClientProvider);
     _fundamentalsLoader = StockFundamentalsLoader(
       db: ref.read(databaseProvider),
-      finMind: finMind,
       clock: ref.read(appClockProvider),
     );
     _chipLoader = StockChipLoader(
       db: ref.read(databaseProvider),
-      finMind: finMind,
       insiderRepo: ref.read(insiderRepositoryProvider),
       clock: ref.read(appClockProvider),
     );
@@ -220,15 +195,6 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       if (!_active || !_hasLoadedOnce) return;
       _reloadAll();
     });
-
-    // 非首次 build(token 更換觸發的重建):state 即將被下方回傳值清空,
-    // 排 microtask 自動重載——不排的話頁面空白到下一輪資料更新或重新進頁。
-    // 登記為最新一輪，重建前發起的 loadData() 呼叫端改等這次重載完成
-    if (_hasLoadedOnce) {
-      _latestLoad = Future.microtask(() async {
-        if (_active) await _reloadAll();
-      });
-    }
 
     return const StockDetailState();
   }
@@ -339,7 +305,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       // 沒有列＝那天三方都是 0：這檔有成交、所屬市場當天有法人資料卻沒列的
       // 日子補 0，對齊資料日期之前先補，否則沒進出那天整頁會退回前一個有法人
       // 列的日子
-      var instHistory = InstitutionalZeroFill.forSymbol(
+      final instHistory = InstitutionalZeroFill.forSymbol(
         dbInstHistory,
         tradingDays: InstitutionalZeroFill.tradedDates(priceHistory),
         coveredDays: stock == null
@@ -357,13 +323,6 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         'recentPrices count=${recentPrices.length}, '
             'latest=${latestPrice?.close} (${latestPrice?.date})',
       );
-
-      // DB 無法人資料時從 API 取得
-      if (instHistory.isEmpty) {
-        final apiResult = await _chipLoader.fetchInstitutionalFromApi(_symbol);
-        if (!isCurrent()) return;
-        instHistory = apiResult.data;
-      }
 
       // 同步資料日期 — 找到共同最新日期
       final syncResult = _dataSyncService.synchronizeDataDates(
@@ -494,20 +453,15 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       if (!isLatest()) return;
 
       // 檢查是否所有資料源都有拿到資料
-      // loadAll() 只有被限流會拋出，其餘失敗在內部接住，回傳讀得到的部分
-      // 或空資料
+      // loadAll() 不拋：讀取失敗在內部接住，回傳讀得到的部分
       // 若有缺漏項目則標記 fundamentalsError 讓下次允許重試
       // 股利資料不完整是摘要裡的「建置中」，不是缺漏：只有讀取失敗（null）
       // 才列入，避免頁首紅字與無效的重試
       //
       // 先前讀到過、這一輪沒讀到的留著先前的：資料更新完成會自動重讀，一時
-      // 連不上不能讓畫面上的內容自己消失。訊息寫明哪幾項是先前的
+      // 讀不到不能讓畫面上的內容自己消失。訊息寫明哪幾項是先前的
       final previous = state.fundamentals;
-      // 只讀到資料庫那幾個月、比先前的短，也算沒讀到
-      final revenueRead =
-          result.revenueData.isNotEmpty &&
-          !(result.revenueIncomplete &&
-              result.revenueData.length < previous.revenueHistory.length);
+      final revenueRead = result.revenueData.isNotEmpty;
       final quarterRead = result.quarterMetrics.isNotEmpty;
       // 沒讀到的項目 → 先前有沒有讀到過
       final missingParts = {

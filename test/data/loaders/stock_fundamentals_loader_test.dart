@@ -1,10 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/loaders/stock_fundamentals_loader.dart';
 
 // ==========================================
@@ -12,8 +11,6 @@ import 'package:daredevil/data/loaders/stock_fundamentals_loader.dart';
 // ==========================================
 
 class MockAppDatabase extends Mock implements AppDatabase {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 class _FakeClock implements AppClock {
   @override
@@ -81,17 +78,11 @@ FinancialDataEntry createEps({
 
 void main() {
   late MockAppDatabase mockDb;
-  late MockFinMindClient mockFinMind;
   late StockFundamentalsLoader loader;
 
   setUp(() {
     mockDb = MockAppDatabase();
-    mockFinMind = MockFinMindClient();
-    loader = StockFundamentalsLoader(
-      db: mockDb,
-      finMind: mockFinMind,
-      clock: _FakeClock(),
-    );
+    loader = StockFundamentalsLoader(db: mockDb, clock: _FakeClock());
   });
 
   // ==========================================
@@ -112,58 +103,45 @@ void main() {
       ).thenAnswer((_) async => <FinancialDataEntry>[]);
     });
 
-    test('uses DB valuation when available', () async {
+    test('估值用最新一筆，查近 valuationDbLookbackDays 天', () async {
       when(
         () => mockDb.getValuationHistory(
           any(),
           startDate: any(named: 'startDate'),
         ),
-      ).thenAnswer((_) async => [createValuation()]);
+      ).thenAnswer(
+        (_) async => [
+          createValuation(date: DateTime(2026, 2, 12), per: 24),
+          createValuation(),
+        ],
+      );
 
       final result = await loader.loadAll('2330');
 
-      expect(result.latestPER, isNotNull);
       expect(result.latestPER!.per, 25.0);
-      // Should NOT call API for valuation
-      verifyNever(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
+      expect(result.latestPER!.date, '2026-02-13');
+      verify(
+        () => mockDb.getValuationHistory(
+          '2330',
+          startDate: _FakeClock().now().subtract(
+            const Duration(days: DataFreshness.valuationDbLookbackDays),
+          ),
         ),
-      );
+      ).called(1);
     });
 
-    test('falls back to API when DB has no valuation', () async {
+    test('沒有估值列：null', () async {
       when(
         () => mockDb.getValuationHistory(
           any(),
           startDate: any(named: 'startDate'),
         ),
-      ).thenAnswer((_) async => <StockValuationEntry>[]);
+      ).thenAnswer((_) async => []);
 
-      const apiPer = FinMindPER(
-        stockId: '2330',
-        date: '2026-02-14',
-        per: 20.0,
-        pbr: 5.0,
-        dividendYield: 3.0,
-      );
-      when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => [apiPer]);
-
-      final result = await loader.loadAll('2330');
-
-      expect(result.latestPER, isNotNull);
-      expect(result.latestPER!.dividendYield, 3.0);
+      expect((await loader.loadAll('2330')).latestPER, isNull);
     });
 
-    test('returns null PER when both DB and API fail', () async {
+    test('估值讀取失敗：null，其他項目照常載入', () async {
       when(
         () => mockDb.getValuationHistory(
           any(),
@@ -171,16 +149,16 @@ void main() {
         ),
       ).thenThrow(Exception('DB error'));
       when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
+        () => mockDb.getMonthlyRevenueHistory(
+          any(),
           startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
         ),
-      ).thenThrow(Exception('API error'));
+      ).thenAnswer((_) async => [createRevenue()]);
 
       final result = await loader.loadAll('2330');
 
       expect(result.latestPER, isNull);
+      expect(result.revenueData, hasLength(1));
     });
   });
 
@@ -198,100 +176,33 @@ void main() {
         ),
       ).thenAnswer((_) async => <StockValuationEntry>[]);
       when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => <FinMindPER>[]);
-      when(
         () => mockDb.getEPSHistory(any()),
       ).thenAnswer((_) async => <FinancialDataEntry>[]);
     });
 
-    test('uses DB revenue when >= 6 months available', () async {
-      final dbRevenues = List.generate(
-        8,
-        (i) => createRevenue(revenueMonth: i + 1),
-      );
+    test('有幾個月就回幾個月，查近兩年', () async {
       when(
         () => mockDb.getMonthlyRevenueHistory(
           any(),
           startDate: any(named: 'startDate'),
         ),
-      ).thenAnswer((_) async => dbRevenues);
+      ).thenAnswer((_) async => [createRevenue(yoyGrowth: 12.5)]);
 
       final result = await loader.loadAll('2330');
 
-      expect(result.revenueData, hasLength(8));
-      verifyNever(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
-    });
-
-    test('uses API when DB has < 6 months', () async {
-      // DB has only 3 entries
-      final dbRevenues = List.generate(
-        3,
-        (i) => createRevenue(revenueMonth: i + 1),
-      );
-      when(
+      final row = result.revenueData.single;
+      expect((row.revenueYear, row.revenueMonth), (2025, 12));
+      expect(row.revenue, 200000000);
+      expect(row.yoyGrowth, 12.5);
+      verify(
         () => mockDb.getMonthlyRevenueHistory(
-          any(),
-          startDate: any(named: 'startDate'),
+          '2330',
+          startDate: DateTime(2024, 2),
         ),
-      ).thenAnswer((_) async => dbRevenues);
-
-      final apiRevenues = [
-        FinMindRevenue(
-          stockId: '2330',
-          date: '2025-12-10',
-          revenueYear: 2025,
-          revenueMonth: 12,
-          revenue: 200000000,
-        ),
-      ];
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => apiRevenues);
-
-      final result = await loader.loadAll('2330');
-
-      expect(result.revenueData, hasLength(1)); // API data used
-      expect(result.revenueIncomplete, isFalse);
+      ).called(1);
     });
 
-    test('falls back to DB when API fails and DB has partial data', () async {
-      final dbRevenues = [createRevenue()]; // Only 1 entry (< 6)
-      when(
-        () => mockDb.getMonthlyRevenueHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => dbRevenues);
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('API error'));
-
-      final result = await loader.loadAll('2330');
-
-      expect(result.revenueData, hasLength(1)); // DB fallback
-      expect(result.revenueIncomplete, isTrue);
-    });
-
-    test('returns empty when both DB and API fail', () async {
+    test('營收讀取失敗：空的，其他項目照常載入', () async {
       when(
         () => mockDb.getMonthlyRevenueHistory(
           any(),
@@ -299,16 +210,16 @@ void main() {
         ),
       ).thenThrow(Exception('DB error'));
       when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
+        () => mockDb.getValuationHistory(
+          any(),
           startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
         ),
-      ).thenThrow(Exception('API error'));
+      ).thenAnswer((_) async => [createValuation()]);
 
       final result = await loader.loadAll('2330');
 
       expect(result.revenueData, isEmpty);
+      expect(result.latestPER!.per, 25.0);
     });
   });
 
@@ -325,25 +236,11 @@ void main() {
         ),
       ).thenAnswer((_) async => <StockValuationEntry>[]);
       when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => <FinMindPER>[]);
-      when(
         () => mockDb.getMonthlyRevenueHistory(
           any(),
           startDate: any(named: 'startDate'),
         ),
       ).thenAnswer((_) async => <MonthlyRevenueEntry>[]);
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => <FinMindRevenue>[]);
     });
 
     test('🚨 ROE 走 DAO 的唯一口徑,不得自己用「單季×4÷期末權益」', () async {
@@ -492,69 +389,6 @@ void main() {
 
       expect(result.epsData, isEmpty);
       expect(result.quarterMetrics, isEmpty);
-    });
-  });
-
-  // ==========================================
-  // RateLimit rethrow 契約(2026-07-30 審查)
-  // ==========================================
-  //
-  // 編碼標準:RateLimitException 必須 rethrow。限流是全域狀態——營收限流
-  // 了,後面估值的 API call 也會限流,繼續 fallback 只是燒重試;吞掉
-  // 則 UI 顯示「部分基本面資料暫無法取得」的誤導文案。rethrow 後 caller
-  // (stock_detail_provider)既有 catch 會把真實限流文案寫進
-  // fundamentalsError,不影響整頁其他區塊。
-  group('RateLimit rethrow 契約', () {
-    setUp(() {
-      when(
-        () => mockDb.getValuationHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => [createValuation()]);
-      when(
-        () => mockDb.getEPSHistory(any()),
-      ).thenAnswer((_) async => <FinancialDataEntry>[]);
-    });
-
-    test('營收 API 限流:rethrow 而非 fallback 吞掉', () async {
-      when(
-        () => mockDb.getMonthlyRevenueHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => [createRevenue()]); // <6 筆 → 走 API
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException());
-
-      await expectLater(
-        loader.loadAll('2330'),
-        throwsA(isA<RateLimitException>()),
-      );
-    });
-
-    test('非限流的 API 錯誤:維持 fallback 行為(回部分資料,不 throw)', () async {
-      when(
-        () => mockDb.getMonthlyRevenueHistory(
-          any(),
-          startDate: any(named: 'startDate'),
-        ),
-      ).thenAnswer((_) async => [createRevenue()]);
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('server 500'));
-
-      final result = await loader.loadAll('2330');
-      expect(result.revenueData, hasLength(1), reason: 'fallback 用 DB 部分資料');
     });
   });
 }

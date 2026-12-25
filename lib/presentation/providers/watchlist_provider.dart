@@ -703,36 +703,11 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
         error: null,
       );
 
-      // 背景回填歷史月營收（不阻塞 UI）
-      unawaited(_backfillRevenueHistory(symbol));
-
       return true;
     } catch (e) {
       AppLogger.warning('WatchlistNotifier', '新增自選股失敗: $symbol', e);
       state = state.copyWith(error: ErrorDisplay.message(e));
       return false;
-    }
-  }
-
-  /// 背景回填歷史月營收（用於「營收創歷史新高」規則）
-  ///
-  /// 僅在 DB 資料不足時才呼叫 FinMind API 回填 5 年歷史。
-  Future<void> _backfillRevenueHistory(String symbol) async {
-    try {
-      final existing = await _db.getRecentMonthlyRevenue(symbol, months: 13);
-      if (existing.length >= 12) return;
-
-      final fundamentalRepo = ref.read(fundamentalRepositoryProvider);
-      // 使用 wall-clock time 計算回填範圍（非關鍵路徑，不影響測試正確性）
-      final now = DeviceTime.now();
-      await fundamentalRepo.syncMonthlyRevenue(
-        symbol: symbol,
-        startDate: DateTime(now.year - 5, now.month),
-        endDate: now,
-      );
-      AppLogger.info('WatchlistNotifier', '$symbol: 已回填歷史月營收');
-    } catch (e, stack) {
-      AppLogger.warning('WatchlistNotifier', '$symbol: 回填營收失敗 (非關鍵)', e, stack);
     }
   }
 

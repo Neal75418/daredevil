@@ -852,8 +852,8 @@ class AppDatabase extends $AppDatabase
   ///
   /// 沿用 [_ensureDealerSelfNetColumn] 前例:idempotent、缺才加、
   /// 不 bump fingerprint(bump 會 wipe 全部非白名單表,58.7 萬列價格
-  /// 重抓要燒數天 FinMind 配額)。舊列為 null——歷史月份的累計值
-  /// 本來就沒抓過,下次公布期起自然填充。
+  /// 重抓要燒數天 FinMind 配額)。舊列為 null,由每月營收檔案
+  /// (`FundamentalRepository.syncRevenueFiles`)重抓時填入。
   Future<void> _ensureMonthlyRevenueYtdColumn() async {
     final columns = await customSelect(
       "PRAGMA table_info('monthly_revenue')",

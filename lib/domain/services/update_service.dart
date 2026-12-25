@@ -109,7 +109,6 @@ class UpdateService {
            : null,
        _fundamentalSyncer = repositories.fundamental != null
            ? FundamentalSyncer(
-               database: database,
                fundamentalRepository: repositories.fundamental!,
                marketDataRepository: repositories.marketData,
              )
@@ -362,14 +361,13 @@ class UpdateService {
       // 步驟 5.6：單季財報、過去各季的權益總計
       await _syncFinancialStatements(ctx);
 
-      // 步驟 6：篩選候選股票 + 補充上櫃資料
+      // 步驟 6：篩選候選股票
       ctx.reportProgress(6, 10, '篩選候選股票');
       final candidates = await _candidateSelector.filterCandidates(
         date: ctx.normalizedDate,
         marketCandidates: ctx.marketCandidates,
       );
       result.candidatesFound = candidates.length;
-      await _syncOtcCandidatesData(ctx, candidates, ctx.normalizedDate);
 
       // 步驟 6.6：除權除息（股利配發表）
       await _syncDividendDistributions(ctx);
@@ -736,7 +734,7 @@ class UpdateService {
   /// 步驟 6.6：除權除息同步至股利配發表。
   ///
   /// 放在並行同步之後依序執行：TWT49UDetail 逐列查明細，並行階段還有其他
-  /// 同步器在打 TWSE，疊在一起更容易觸發限流、中止整輪。排在 5.5 與 6.5
+  /// 同步器在打 TWSE，疊在一起更容易觸發限流、中止整輪。排在 5.5 與 5.6
   /// 之後、評分之前：那兩步抓的是本輪評分要用的資料，不能被本步驟的限流
   /// 擋掉；前面撞到限流時本步驟跳過，除權除息每輪都重掃本月，下一輪補回。
   /// 每輪呼叫上限 [ApiConfig.dividendSyncMaxCallsPerRun]，沒查完的下一輪接續。
@@ -1060,7 +1058,7 @@ class UpdateService {
     }
   }
 
-  /// 步驟 4.6：基本面資料（估值 + 營收 + 上櫃自選補充）
+  /// 步驟 4.6：全市場估值與月營收
   Future<void> _syncFundamentalValuationAndRevenue(
     _UpdateContext ctx,
     DateTime normalizedDate,
@@ -1072,55 +1070,13 @@ class UpdateService {
     try {
       final fundResult = await fundamentalSyncer.syncMarketWideFundamentals(
         date: normalizedDate,
-        force: ctx.force,
       );
-      // FundamentalSyncer 內部以 per-call catch 收集 generic 失敗（不
-      // throw）— 必須讀取 errors 轉發，否則對使用者靜默
       for (final err in fundResult.errors) {
         ctx.result.errors.add('基本面同步失敗: $err');
       }
-
-      // 補充上櫃自選股
-      if (!ctx.rateLimitedAbort) {
-        try {
-          final otcResult = await fundamentalSyncer
-              .syncOtcWatchlistFundamentals(
-                date: normalizedDate,
-                force: ctx.force,
-              );
-          for (final err in otcResult.errors) {
-            ctx.result.errors.add('基本面同步失敗: $err');
-          }
-        } on RateLimitException catch (e) {
-          ctx.rateLimitedAbort = true;
-          AppLogger.warning('UpdateService', '上櫃自選基本面補充失敗 (rate limit)', e);
-          ctx.result.recordError('上櫃自選基本面補充失敗 (rate limit): $e', e);
-        } catch (e) {
-          AppLogger.warning('UpdateService', '上櫃自選基本面補充失敗', e);
-          ctx.result.recordError('上櫃自選基本面補充失敗: $e', e);
-        }
-      }
-
-      // 自選股營收歷史回補（「近 3 月均年增」所需；冪等，穩態零 API 呼叫）
-      if (!ctx.rateLimitedAbort) {
-        try {
-          await fundamentalSyncer.syncWatchlistRevenueHistory();
-        } on RateLimitException catch (e) {
-          ctx.rateLimitedAbort = true;
-          AppLogger.warning('UpdateService', '自選營收歷史回補失敗 (rate limit)', e);
-          ctx.result.recordError('自選營收歷史回補失敗 (rate limit): $e', e);
-        } catch (e) {
-          AppLogger.warning('UpdateService', '自選營收歷史回補失敗', e);
-          ctx.result.recordError('自選營收歷史回補失敗: $e', e);
-        }
-      }
-
-      final revenueLabel = fundResult.revenueCached
-          ? '已快取'
-          : '${fundResult.revenueCount}';
       AppLogger.info(
         'UpdateService',
-        '步驟 4.6: 估值=${fundResult.valuationCount}, 營收=$revenueLabel',
+        '步驟 4.6: 估值=${fundResult.valuationCount}, 營收=${fundResult.revenueCount}',
       );
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
@@ -1199,54 +1155,6 @@ class UpdateService {
       // 也就是**最常見的失敗會直接穿透到這裡**，過去一個字都不會留下。
       AppLogger.warning('UpdateService', 'Killer Features 資料更新失敗', e);
       ctx.result.recordError('Killer Features（警示/董監）資料更新失敗: $e', e);
-    }
-  }
-
-  Future<void> _syncOtcCandidatesData(
-    _UpdateContext ctx,
-    List<String> candidates,
-    DateTime normalizedDate,
-  ) async {
-    if (ctx.rateLimitedAbort) return;
-    if (candidates.isEmpty) return;
-
-    try {
-      ctx.reportProgress(6, 10, '補充上櫃資料');
-
-      var fundResult = const FundamentalSyncResult(
-        valuationCount: 0,
-        revenueCount: 0,
-      );
-
-      final fundamentalSyncer = _fundamentalSyncer;
-      if (fundamentalSyncer != null) {
-        fundResult = await fundamentalSyncer.syncOtcCandidatesFundamentals(
-          candidates: candidates,
-          date: normalizedDate,
-        );
-        for (final err in fundResult.errors) {
-          ctx.result.errors.add('上櫃候選基本面同步失敗: $err');
-        }
-      }
-
-      // 寫入筆數，不是 API 呼叫數：上櫃估值與營收都是一次抓全市場的批次端點。
-      // 真實 FinMind 用量看 `_finishUpdate` 的「完成」行
-      // （`FinMind=used/budget (近 1hr)`）。
-      if (fundResult.total > 0) {
-        AppLogger.info(
-          'UpdateService',
-          '步驟 6.5: 上櫃候選: '
-              '估值=${fundResult.valuationCount}, 營收=${fundResult.revenueCount} '
-              '(寫入 ${fundResult.total} 筆)',
-        );
-      }
-    } on RateLimitException catch (e) {
-      ctx.rateLimitedAbort = true;
-      AppLogger.warning('UpdateService', '上櫃資料補充失敗 (rate limit)', e);
-      ctx.result.recordError('上櫃資料補充失敗 (rate limit): $e', e);
-    } catch (e) {
-      AppLogger.warning('UpdateService', '上櫃資料補充失敗', e);
-      ctx.result.recordError('上櫃資料補充失敗: $e', e);
     }
   }
 

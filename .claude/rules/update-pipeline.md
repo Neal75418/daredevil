@@ -85,8 +85,24 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - 限流中止把原始例外放進 `HistoricalPriceSyncResult.rateLimitError`（**不 rethrow**，
   已抓到的資料要保留），caller 據此設 `rateLimitedAbort`
 
-**`FundamentalSyncer`** — 估值、營收，加上步驟 4.7 的最新一季全市場資產負債表
+**`FundamentalSyncer`** — 步驟 4.6 的全市場估值與月營收，加上步驟 4.7 的最新一季全市場資產負債表
 
+- `syncMarketWideFundamentals`：上市估值、上櫃估值、月營收檔案、上市營收、上櫃營收五個來源，兩市場都寫
+  整個市場、每輪都跑。**各自隔離**：一個失敗只記自己的錯（本輪 PARTIAL），其餘照抓；只有限流往上拋、
+  中止整輪。來源回空清單也算失敗：端點平常一律有最新的資料，這一步之後也沒有第二次補抓
+- **月營收以公開資訊觀測站的每月檔案為主**（`FundamentalRepository.syncRevenueFiles`，一個市場一個月
+  一個，2013/1 起）。**抓過的也要重抓**：官方會把補申報、更正、新掛牌公司掛牌之前的月份補進舊檔案。
+  一輪抓最新月＋由近到遠最多 `ApiConfig.mopsRevenueMissingPerRun` 個沒抓過的檔案＋最久沒抓的
+  `mopsRevenueRefreshPerRun` 個。抓取時間記在 `market_day_fetch`（`monthlyRevenueDataset`，日期＝月初）。
+  ⚠️ 別改成「看筆數判斷抓過沒有」：分不出補申報與新掛牌；也別改成「補完才重抓」：有一個檔案一直
+  抓不到，重抓就永遠停住
+- **歷史要齊才能標「營收創歷史新高」**：只有幾個月資料時，多數公司的最新月都會是「歷史」最高
+- openapi 的兩個營收端點只補「那個月還沒有資料」的公司，不覆蓋檔案的值（更正過的比較新）
+- 檔案連不上就停下來、改拋不帶原因的 `NetworkException`（限流也是：觀測站不是每日行情的主機）；內容
+  不對、沒有任何在市公司或 404 的檔案跳過、不算抓過，其餘照抓，最後拋錯。只有最新月在申報期限（每月
+  10 日）以前是空的不算失敗：還沒有人申報的月份，觀測站回的是只有標題列的檔案
+- 負營收是真的（證券、投資公司），官方的增減率是除以基期的**絕對值**，所以營收 -1000 變 -100 是 +90%。
+  規則、提醒、摘要都把正值當成長，這種增減率寫入時存成空的
 - `syncMarketWideBalanceSheets`：六業別 × 兩市場共 12 個免額度 t187ap07 端點，每輪都寫。端點只有
   最新一季。一個市場失敗時另一個照寫（被限流就不再打下一個，已抓到的照寫），寫完才
   拋錯（本輪 PARTIAL）——當季權益沒有別的來源
@@ -176,8 +192,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - **每輪步驟 5.5**（`UpdateService._refetchNonFinalDays`）發生在步驟
   3.8–5 的並行同步（`_syncAuxiliaryData`／`_syncInstitutionalData`／
   `_syncMarketAndFundamentalData`／`_syncNews` 的 `.wait`）之後，**步驟 6
-  篩選候選（含 6.5 上櫃候選補充同步 `_syncOtcCandidatesData`）與評分之前**
-  ——5.5 之後仍有 6.5 這段額外的上櫃同步，以及 6.6 除權除息（見下）。
+  篩選候選與評分之前**——5.5 之後仍有 5.6 單季財報與 6.6 除權除息（見下）。
   追蹤起始日（`finality_tracking_since`，第一次執行更新時寫入
   `app_settings`，之後不覆寫）以後、40 個日曆天回補窗
   （`ApiConfig.tradingBackfillLookbackDays`）內、沒有定案狀態列的交易日才
@@ -253,7 +268,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   52 週還原用 `getDividendEventsBatch`，刻意含 0/0 列（現金增資也要還原）。直接
   select 這張表會讀到這些 0 列
 - 依序執行、不放進並行階段：並行階段還有其他同步器在打 TWSE，疊在一起更
-  容易觸發限流、中止整輪。排在 5.5 與 6.5 之後、評分之前：那兩步抓的是本輪
+  容易觸發限流、中止整輪。排在 5.5 與 5.6 之後、評分之前：那兩步抓的是本輪
   評分要用的資料，不能被本步驟的限流擋掉；前面撞到限流時本步驟跳過，每輪都
   重掃本月，下一輪補回
 - 權／權息明細推算的參考價與列表不符時不寫入、進 errors（與明細抓取失敗
@@ -329,8 +344,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - 儲存失敗一律 fail-open 回「無歷史」
 
 > 步驟 5.5 未定案重抓（`MarketDayRefetcher`，見上）發生在步驟 3.8–5 並行同步
-> 之後、步驟 6／6.5 篩選候選與上櫃補充同步之前，更在 Post-Update 之前——讓
-> 回補到的歷史進得了本輪評分。6.6 除權除息排在 6.5 之後，是為了不擋前兩步。
+> 之後、步驟 6 篩選候選之前，更在 Post-Update 之前——讓回補到的歷史進得了
+> 本輪評分。6.6 除權除息排在 5.5 與 5.6 之後，是為了不擋前兩步。
 
 ### Post-Update（5 個 fail-safe service）
 

@@ -98,6 +98,12 @@ void main() {
     expect(formatRevenueThousands(9999, zh), '9999千');
   });
 
+  test('負營收照同一把尺分級', () {
+    expect(formatRevenueThousands(-467580, zh), '-4.7億');
+    expect(formatRevenueThousands(-99976, zh), '-9997.6萬');
+    expect(formatRevenueThousands(-9999, zh), '-9999千');
+  });
+
   test('英文走 K/M/B:4,675.8 億 = 467.6 billion,不是 4,675.8 billion', () {
     expect(formatRevenueThousands(467580548, en), '467.6B');
     expect(formatRevenueThousands(99976, en), '100.0M');

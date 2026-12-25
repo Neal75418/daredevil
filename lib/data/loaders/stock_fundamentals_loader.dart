@@ -1,7 +1,5 @@
 import 'package:daredevil/core/constants/data_freshness.dart';
-import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
-import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/finmind_client.dart';
@@ -12,9 +10,6 @@ import 'package:daredevil/domain/services/dividend_summary.dart';
 /// 基本面資料的載入結果
 typedef FundamentalsResult = ({
   List<FinMindRevenue> revenueData,
-
-  /// DB 只有 1～5 個月、改抓 FinMind 又失敗：[revenueData] 只有 DB 那幾個月
-  bool revenueIncomplete,
 
   /// 股利摘要；null＝讀取失敗（資料不完整是摘要裡的建置中，不是 null）
   DividendSummary? dividendSummary,
@@ -33,58 +28,33 @@ typedef FundamentalsResult = ({
 
 /// 基本面資料載入器
 ///
-/// 負責載入營收、股利、估值、EPS 等基本面資料：營收與估值在 DB 不足時改打
-/// FinMind；股利只讀 DB（除權除息配發表與完整度事實）。純資料取得邏輯，不
-/// 管理 UI 狀態。
+/// 從資料庫載入營收、股利、估值、EPS 等基本面資料，不連網、不管理 UI 狀態。
 ///
-/// **錯誤契約**:[RateLimitException] 一律 rethrow(限流是全域狀態,
-/// fallback 只會燒重試、吞掉會讓 UI 顯示誤導文案);其餘 API 錯誤走
-/// per-source fallback(DB 部分資料或空集合)。DB 讀取錯誤同樣吞掉——
-/// 單一資料源壞不應讓整個基本面區塊消失。
+/// 各項互相獨立：一項讀取失敗只記 warning、那一項是空的，不讓整個基本面
+/// 區塊消失。
 class StockFundamentalsLoader {
   StockFundamentalsLoader({
     required AppDatabase db,
-    required FinMindClient finMind,
     AppClock clock = const SystemClock(),
   }) : _db = db,
-       _finMind = finMind,
        _clock = clock;
 
   final AppDatabase _db;
-  final FinMindClient _finMind;
   final AppClock _clock;
 
   /// 載入全部基本面資料
-  ///
-  /// 依序載入估值、營收、股利、EPS 與季度指標。
-  /// 估值資料優先從 DB（TWSE 來源）取得，確保與規則評估一致。
   Future<FundamentalsResult> loadAll(String symbol) async {
     final today = _clock.now();
-    final revenueStartDate = DateTime(today.year - 2, today.month, 1);
 
-    // 1. 優先從資料庫取得估值資料（TWSE 來源，與規則評估一致）
-    var latestPER = await _loadValuationData(symbol, today);
-
-    // 2. 營收資料：優先從 DB，不足則 fallback FinMind API
-    final revenue = await _loadMonthlyRevenue(
-      symbol,
-      today: today,
-      revenueStartDate: revenueStartDate,
-    );
-
-    // 3. 股利摘要：只讀配發表與完整度事實
+    final latestPER = await _loadValuation(symbol, today);
+    final revenueData = await _loadMonthlyRevenue(symbol, today);
     final dividendSummary = await _loadDividendSummary(symbol, today);
-
-    // 4. EPS 歷史與季度財務指標（含 ROE 計算）
+    // EPS 歷史與季度財務指標（含 ROE）
     final (:epsData, :quarterMetrics, :quarterDate, :roeQuarterDate) =
         await _loadFinancialStatements(symbol);
 
-    // 5. 若資料庫無估值資料，才用 FinMind API
-    latestPER ??= await _loadValuationFromApi(symbol, today);
-
     return (
-      revenueData: revenue.data,
-      revenueIncomplete: revenue.incomplete,
+      revenueData: revenueData,
       dividendSummary: dividendSummary,
       latestPER: latestPER,
       epsData: epsData,
@@ -94,102 +64,37 @@ class StockFundamentalsLoader {
     );
   }
 
-  /// 從資料庫取得估值資料（PER/PBR/殖利率）
-  ///
-  /// 優先使用 TWSE 來源的資料，確保與規則評估一致。
-  /// 若資料庫無資料則回傳 null，後續由 [_loadValuationFromApi] 補充。
-  Future<FinMindPER?> _loadValuationData(String symbol, DateTime today) async {
+  /// 最新一筆估值（PER/PBR/殖利率）；沒有列或讀取失敗時為 null
+  Future<FinMindPER?> _loadValuation(String symbol, DateTime today) async {
     try {
-      final perStartDate = today.subtract(
-        const Duration(days: DataFreshness.valuationDbLookbackDays),
-      );
-      final dbValuations = await _db.getValuationHistory(
+      final rows = await _db.getValuationHistory(
         symbol,
-        startDate: perStartDate,
+        startDate: today.subtract(
+          const Duration(days: DataFreshness.valuationDbLookbackDays),
+        ),
       );
-
-      if (dbValuations.isNotEmpty) {
-        final per = FinMindModelMapper.toFinMindPER(dbValuations.last)!;
-        AppLogger.debug(
-          'StockFundamentalsLoader',
-          '$symbol: 使用 DB 估值 (殖利率=${per.dividendYield.toStringAsFixed(2)}%)',
-        );
-        return per;
-      }
+      return FinMindModelMapper.toFinMindPER(rows.lastOrNull);
     } catch (e) {
-      AppLogger.warning('StockFundamentalsLoader', '$symbol: 取得 DB 估值失敗', e);
+      AppLogger.warning('StockFundamentalsLoader', '$symbol: 讀取估值失敗', e);
+      return null;
     }
-    return null;
   }
 
-  /// 載入月營收資料
-  ///
-  /// 優先從資料庫取得（已由 TWSE 同步）。
-  /// 若 DB 資料少於 6 個月，改用 FinMind API 取得完整歷史。
-  /// API 失敗時 fallback 至 DB 部分資料（incomplete）。
-  Future<({List<FinMindRevenue> data, bool incomplete})> _loadMonthlyRevenue(
-    String symbol, {
-    required DateTime today,
-    required DateTime revenueStartDate,
-  }) async {
+  /// 近兩年的月營收
+  Future<List<FinMindRevenue>> _loadMonthlyRevenue(
+    String symbol,
+    DateTime today,
+  ) async {
     try {
-      final dbRevenues = await _db.getMonthlyRevenueHistory(
+      final rows = await _db.getMonthlyRevenueHistory(
         symbol,
-        startDate: revenueStartDate,
+        startDate: DateTime(today.year - 2, today.month),
       );
-
-      // 若 DB 有足夠資料（>=6 個月），使用 DB；否則用 FinMind API
-      const minMonthsForDbUsage = 6;
-      if (dbRevenues.length >= minMonthsForDbUsage) {
-        final data = FinMindModelMapper.toFinMindRevenues(dbRevenues);
-        AppLogger.debug(
-          'StockFundamentalsLoader',
-          '$symbol: 使用 DB 營收 (${data.length} 筆)',
-        );
-        return (data: data, incomplete: false);
-      }
-
-      // DB 資料不足時用 FinMind API（可取得歷史資料）
-      try {
-        var revenueData = await _finMind.getMonthlyRevenue(
-          stockId: symbol,
-          startDate: DateContext.formatYmd(revenueStartDate),
-          endDate: DateContext.formatYmd(today),
-        );
-        if (revenueData.isNotEmpty) {
-          revenueData = FinMindRevenue.calculateGrowthRates(revenueData);
-        }
-        AppLogger.debug(
-          'StockFundamentalsLoader',
-          '$symbol: 使用 FinMind 營收 (${revenueData.length} 筆，DB 僅 ${dbRevenues.length} 筆)',
-        );
-        return (data: revenueData, incomplete: false);
-      } on RateLimitException {
-        // 限流是全域狀態:後續估值的 API call 也會限流,fallback 只是
-        // 燒重試、吞掉則 UI 顯誤導文案。rethrow 讓 caller 顯示真實原因。
-        rethrow;
-      } catch (apiError) {
-        // API 失敗時，若 DB 有部分資料則使用之
-        if (dbRevenues.isNotEmpty) {
-          final data = FinMindModelMapper.toFinMindRevenues(dbRevenues);
-          AppLogger.debug(
-            'StockFundamentalsLoader',
-            '$symbol: FinMind 失敗，fallback 使用 DB 營收 (${data.length} 筆)',
-          );
-          return (data: data, incomplete: true);
-        }
-        AppLogger.warning(
-          'StockFundamentalsLoader',
-          '$symbol: 取得營收資料失敗',
-          apiError,
-        );
-      }
-    } on RateLimitException {
-      rethrow;
+      return FinMindModelMapper.toFinMindRevenues(rows);
     } catch (e) {
-      AppLogger.warning('StockFundamentalsLoader', '$symbol: 載入營收資料失敗', e);
+      AppLogger.warning('StockFundamentalsLoader', '$symbol: 讀取營收失敗', e);
+      return const [];
     }
-    return (data: const <FinMindRevenue>[], incomplete: false);
   }
 
   /// 載入股利摘要：只讀 DB（完整度事實、股票名稱、配發表）。資料不完整的
@@ -275,39 +180,5 @@ class StockFundamentalsLoader {
       quarterDate: quarterDate,
       roeQuarterDate: roeQuarterDate,
     );
-  }
-
-  /// 從 FinMind API 取得估值資料（PER/PBR/殖利率）
-  ///
-  /// 僅在 DB 無估值資料時呼叫，作為 fallback。
-  Future<FinMindPER?> _loadValuationFromApi(
-    String symbol,
-    DateTime today,
-  ) async {
-    try {
-      final perApiStart = today.subtract(
-        const Duration(days: DataFreshness.valuationApiLookbackDays),
-      );
-      final perData = await _finMind.getPERData(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(perApiStart),
-        endDate: DateContext.formatYmd(today),
-      );
-
-      if (perData.isNotEmpty) {
-        perData.sort((a, b) => b.date.compareTo(a.date));
-        final per = perData.first;
-        AppLogger.debug(
-          'StockFundamentalsLoader',
-          '$symbol: 使用 FinMind 估值 (殖利率=${per.dividendYield.toStringAsFixed(2)}%)',
-        );
-        return per;
-      }
-    } on RateLimitException {
-      rethrow;
-    } catch (e) {
-      AppLogger.warning('StockFundamentalsLoader', '$symbol: 取得估值資料失敗', e);
-    }
-    return null;
   }
 }

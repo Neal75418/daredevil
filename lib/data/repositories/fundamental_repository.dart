@@ -1,8 +1,8 @@
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
-import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
@@ -14,6 +14,9 @@ import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/repositories/fundamental_repository.dart';
 
+/// 一個月營收檔案：某市場的某個月
+typedef _RevenueFile = ({DateTime month, MopsMarket market});
+
 /// 基本面資料 Repository（營收、本益比、股價淨值比、殖利率）
 class FundamentalRepository implements IFundamentalRepository {
   FundamentalRepository({
@@ -23,23 +26,25 @@ class FundamentalRepository implements IFundamentalRepository {
     required TpexClient tpex,
     required MopsClient mops,
     AppClock clock = const SystemClock(),
+    Duration mopsRequestDelay = const Duration(
+      milliseconds: ApiConfig.mopsRequestDelayMs,
+    ),
   }) : _db = db,
        _finMind = finMind,
        _twse = twse,
        _tpex = tpex,
        _mops = mops,
-       _clock = clock;
+       _clock = clock,
+       _mopsRequestDelay = mopsRequestDelay;
 
   final AppDatabase _db;
   final FinMindClient _finMind;
   final TwseClient _twse;
   final TpexClient _tpex;
 
-  /// 月營收公布期漸進來源(舊版 MOPS)。required:update_service_factory
-  /// 漏接 optional client 導致功能靜默不執行的前科(見 stock_repository
-  /// 的 _twseClient 註解),新 client 一律編譯期強制。
   final MopsClient _mops;
   final AppClock _clock;
+  final Duration _mopsRequestDelay;
 
   /// 同步 API 資料的通用模板方法
   ///
@@ -160,23 +165,14 @@ class FundamentalRepository implements IFundamentalRepository {
     );
   }
 
-  /// 使用 TWSE OpenAPI BWIBBU_ALL 同步全市場估值資料（最新一個交易日，日期
-  /// 取自回應；免費、無限制）
-  ///
-  /// 取代個別 FinMind 呼叫以進行每日更新。
-  /// 注意：此方法僅同步上市股票，上櫃股票需使用 [syncOtcValuation]。
-  ///
-  /// 資料日一律取自回應（BWIBBU_ALL 每列的 `Date`）；[date] 參數目前被忽略，
-  /// 只為了介面（[IFundamentalRepository]）相容而保留。
-  @override
-  Future<int> syncAllMarketValuation(
-    DateTime date, {
-    bool force = false,
-  }) async {
+  /// 上市全市場估值（TWSE OpenAPI BWIBBU_ALL）：最新一個交易日，日期取自
+  /// 回應每列的 `Date`。沒有資料時拋 [ParseException]：端點平常一律有最新
+  /// 一天，估值也沒有別的來源。上櫃見 [syncOtcValuation]。
+  Future<int> syncAllMarketValuation() async {
     try {
       final data = await _twse.getAllStockValuation();
 
-      if (data.isEmpty) return 0;
+      if (data.isEmpty) throw const ParseException('上市估值沒有資料');
 
       // 轉換為 Database 資料（缺值已由 client 解析為 null，這裡不再過濾）
       final entries = data.map(_toValuationCompanion).toList();
@@ -189,6 +185,8 @@ class FundamentalRepository implements IFundamentalRepository {
     } on RateLimitException {
       rethrow;
     } on NetworkException {
+      rethrow;
+    } on ParseException {
       rethrow;
     } catch (e) {
       throw DatabaseException('Failed to sync TWSE all-market valuation', e);
@@ -203,9 +201,7 @@ class FundamentalRepository implements IFundamentalRepository {
       // FK 過濾：BWIBBU_d 可能含 stock_master 尚未同步到的代碼，直接寫入
       // 會因外鍵約束整批失敗（一檔未知代碼拖垮整天，同 shareholding_repository
       // 的作法）
-      final known = (await _db.getAllActiveStocks())
-          .map((s) => s.symbol)
-          .toSet();
+      final known = await _activeSymbols();
       final filtered = data.where((r) => known.contains(r.code)).toList();
       if (filtered.isEmpty) return 0;
       await _db.insertValuationData(
@@ -236,370 +232,281 @@ class FundamentalRepository implements IFundamentalRepository {
     );
   }
 
-  /// 補充上櫃股票的估值資料（使用 TPEX OpenAPI 批次取得）
-  ///
-  /// [symbols] 為要同步的上櫃股票代碼清單。
-  /// 使用 TPEX 免費 OpenAPI 一次取得所有上櫃股票估值資料。
-  /// 設定 [force] 為 true 可略過新鮮度檢查。
-  ///
-  /// 回傳成功同步的股票數量。
-  @override
-  Future<int> syncOtcValuation(
-    List<String> symbols, {
-    DateTime? date,
-    bool force = false,
-  }) async {
-    if (symbols.isEmpty) return 0;
-
-    final targetDate = date ?? _clock.now();
-
-    // 新鮮度檢查：過濾掉已有近期估值資料的股票（3 天內視為新鮮）
-    List<String> symbolsToSync = symbols;
-    if (!force) {
-      final freshThreshold = targetDate.subtract(
-        const Duration(days: DataFreshness.otcValuationFreshDays),
-      );
-      final needSync = <String>[];
-
-      final latestMap = await _db.getLatestValuationsBatch(symbols);
-      for (final symbol in symbols) {
-        final latest = latestMap[symbol];
-        // 若無資料或資料過舊則需要同步
-        if (latest == null || latest.date.isBefore(freshThreshold)) {
-          needSync.add(symbol);
-        }
-      }
-      symbolsToSync = needSync;
-
-      if (symbolsToSync.isEmpty) {
-        AppLogger.info('FundamentalRepo', '上櫃估值: 所有股票已有最新資料，跳過同步');
-        return 0;
-      }
-
-      AppLogger.info(
-        'FundamentalRepo',
-        '上櫃估值新鮮度檢查: ${symbols.length} 檔中 ${symbolsToSync.length} 檔需同步',
-      );
-    }
-
-    // 使用 TPEX OpenAPI 批次取得全市場估值（1 次 API 呼叫）
-    final symbolSet = symbolsToSync.toSet();
-
+  /// 上櫃全市場估值（TPEX OpenAPI）：最新一個交易日，日期取自回應；回應沒有
+  /// 日期時才用 [date]。沒有資料時拋 [ParseException]，同上市。
+  Future<int> syncOtcValuation(DateTime date) async {
     try {
-      final allData = await _tpex.getAllValuation(date: targetDate);
-
-      if (allData.isEmpty) {
-        AppLogger.warning('FundamentalRepo', 'TPEX 估值 API 回傳空資料');
-        return 0;
-      }
-
-      // 篩選出需要的股票
-      final entries = <StockValuationCompanion>[];
-      for (final item in allData) {
-        if (!symbolSet.contains(item.code)) continue;
-
-        entries.add(
-          StockValuationCompanion.insert(
-            symbol: item.code,
-            date: item.date,
-            per: Value(item.per),
-            pbr: Value(item.pbr),
-            dividendYield: Value(item.dividendYield),
-          ),
-        );
-      }
-
-      // 批次寫入資料庫
-      if (entries.isNotEmpty) {
-        await _db.insertValuationData(entries);
-      }
-
-      final skippedCount = symbols.length - symbolsToSync.length;
-      AppLogger.info(
-        'FundamentalRepo',
-        '上櫃估值同步完成: ${entries.length}/${symbolsToSync.length} 檔 '
-            '(API calls: 1, 跳過: $skippedCount)',
-      );
-
+      final data = await _tpex.getAllValuation(date: date);
+      final active = await _activeSymbols();
+      final entries = [
+        for (final r in data)
+          if (active.contains(r.code))
+            StockValuationCompanion.insert(
+              symbol: r.code,
+              date: r.date,
+              per: Value(r.per),
+              pbr: Value(r.pbr),
+              dividendYield: Value(r.dividendYield),
+            ),
+      ];
+      if (entries.isEmpty) throw const ParseException('上櫃估值沒有資料');
+      await _db.insertValuationData(entries);
+      AppLogger.info('FundamentalRepo', '估值同步: ${entries.length} 筆 (上櫃, TPEX)');
       return entries.length;
     } on RateLimitException {
       rethrow;
     } on NetworkException {
       rethrow;
+    } on ParseException {
+      rethrow;
     } catch (e) {
-      throw DatabaseException('Failed to sync TPEX OTC valuation batch', e);
+      throw DatabaseException('Failed to sync TPEX all-market valuation', e);
     }
   }
 
-  /// 使用 TWSE Open Data 同步全市場月營收（免費、無限制）
-  ///
-  /// 取代個別 FinMind 呼叫以進行最新月份更新。
-  /// API 端點：https://openapi.twse.com.tw/v1/opendata/t187ap05_L
-  /// 注意：此方法僅同步上市股票，上櫃股票需使用 [syncOtcRevenue]。
-  ///
-  /// 回傳：同步筆數，或 null 表示跳過（已有資料）
-  @override
-  Future<int?> syncAllMarketRevenue(DateTime date, {bool force = false}) async {
-    try {
-      // 註：OpenData 僅回傳「最新」月份
-      // 無法指定日期。我們只抓取可用的資料
-
-      final data = await _twse.getAllMonthlyRevenue();
-
-      if (data.isEmpty) return 0;
-
-      // 版本檢查：檢查是否已有該月資料
-      // 避免重複 API 呼叫和 Database 寫入
-      final sample = data.first;
-      final dataYear = sample.year;
-      final dataMonth = sample.month;
-
-      if (!force) {
-        // 只數上市：本方法抓的是 `getAllMonthlyRevenue()`（上市），上櫃
-        // 由 syncOtcCandidatesFundamentals 另外寫入。用不分市場的總數
-        // 判斷，等於讓上櫃的筆數替上市背書 —— 實測 2026/06 全市場 1,316
-        // 筆裡有 249 筆是上櫃，而上市自身 1,067 對門檻只有 6.7% 餘裕。
-        final existingCount = await _db.getRevenueCountForYearMonth(
-          dataYear,
-          dataMonth,
-          market: MarketCode.twse,
-        );
-        // 門檻 1000：上市非 ETF 約 1,080 檔，實測涵蓋率 98%
-        if (existingCount > DataFreshness.revenueRecordThreshold) {
-          AppLogger.debug(
-            'FundamentalRepo',
-            '$dataYear/$dataMonth 上市營收已快取 ($existingCount 筆)，跳過同步',
-          );
-          return null;
-        }
-      }
-
-      // 過濾有效資料
-      final stockList = await _db.getAllActiveStocks();
-      final validSymbols = stockList.map((s) => s.symbol).toSet();
-      final validData = data
-          .where((r) => validSymbols.contains(r.code))
-          .toList();
-
-      AppLogger.info(
-        'FundamentalRepo',
-        '營收同步 $dataYear/$dataMonth: ${validData.length}/${data.length} 檔 (上市, TWSE)',
-      );
-
-      final entries = validData.map((r) {
-        final recordDate = DateTime(r.year, r.month);
-        return MonthlyRevenueCompanion.insert(
-          symbol: r.code,
-          date: recordDate,
-          revenueYear: r.year,
-          revenueMonth: r.month,
+  /// 上市最新一個月的營收（TWSE OpenAPI t187ap05_L），只補缺，見
+  /// [_fillMissingRevenue]
+  Future<int> syncAllMarketRevenue() => _fillMissingRevenue('上市', () async {
+    return [
+      for (final r in await _twse.getAllMonthlyRevenue())
+        _toRevenueCompanion(
+          code: r.code,
+          year: r.year,
+          month: r.month,
           revenue: r.revenue,
-          momGrowth: Value(r.momGrowth),
-          yoyGrowth: Value(r.yoyGrowth),
-          ytdYoyGrowth: Value(r.ytdYoyGrowth),
-        );
-      }).toList();
+          momGrowth: r.momGrowth,
+          yoyGrowth: r.yoyGrowth,
+          ytdYoyGrowth: r.ytdYoyGrowth,
+        ),
+    ];
+  });
 
-      await _db.insertMonthlyRevenue(entries);
-      return entries.length;
-    } on RateLimitException {
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      throw DatabaseException('Failed to sync TWSE all-market revenue', e);
-    }
-  }
+  /// 上櫃最新一個月的營收（TPEX OpenAPI mopsfin_t187ap05_O），只補缺，見
+  /// [_fillMissingRevenue]
+  Future<int> syncOtcRevenue() => _fillMissingRevenue('上櫃', () async {
+    return [
+      for (final r in await _tpex.getAllMonthlyRevenue())
+        _toRevenueCompanion(
+          code: r.code,
+          year: r.revenueYear,
+          month: r.revenueMonth,
+          revenue: r.revenue,
+          momGrowth: r.momGrowth,
+          yoyGrowth: r.yoyGrowth,
+          ytdYoyGrowth: r.ytdYoyGrowth,
+        ),
+    ];
+  });
 
-  /// 補充上櫃股票的營收資料（使用 TPEX OpenAPI）
-  ///
-  /// [symbols] 為要同步的上櫃股票代碼清單。
-  /// 使用 TPEX OpenAPI 一次取得所有股票營收，免費無限制。
-  /// 設定 [force] 為 true 可略過新鮮度檢查。
-  ///
-  /// 回傳成功同步的股票數量。
-  @override
-  Future<int> syncOtcRevenue(List<String> symbols, {bool force = false}) async {
-    if (symbols.isEmpty) return 0;
-
-    // 新鮮度檢查：過濾掉已追上「上一個月」的股票
-    //
-    // **不能拿當下年月比對**：台股月營收於次月 10 日前公布，DB 裡能有的最新月
-    // **永遠不會是當月**。原本比對「當下年月」，條件恆為 false → 每次
-    // 更新都判定全部需要同步、白打 TPEX。
-    //
-    // **刻意用「上一個月」而非 [TaiwanCalendar.expectedLatestRevenueMonth]**：
-    // 那個函式在 1–10 日會保守退兩個月，因為它服務的是 FinMind 回補（誤判
-    // 「缺月」要付額度）。這裡的來源是 TPEX 全市場端點——免費、已 memoize，
-    // 誤抓的代價是一次快取內呼叫；退兩個月的代價卻是每月 1–10 日這十天
-    // 整批上櫃股跳過同步，比上市路徑（`syncAllMarketRevenue` 走筆數門檻，
-    // 會跟著公布進度走）落後一個月。用 M-1 則在公布期逐輪重試、自動收斂。
-    //
-    // 時鐘用 `_clock.now()`：原本收的 `date` 參數在 coordinator 會被校正成
-    // 實際價格資料日（見 `UpdateService._syncPricesAndHistory`），那是「資料
-    // 屬於哪天」，不是「現在幾號」；拿它判公布進度會在假日或補跑時算錯，
-    // 故該參數已移除。
-    List<String> symbolsToSync = symbols;
-    if (!force) {
-      final now = _clock.now();
-      final expected = DateTime(now.year, now.month - 1, 1);
-      final expectedKey = expected.year * 100 + expected.month;
-      final needSync = <String>[];
-
-      final latestMap = await _db.getLatestMonthlyRevenuesBatch(symbols);
-      for (final symbol in symbols) {
-        final latest = latestMap[symbol];
-        // 已追上（或超前）應公布月即算新鮮
-        final isFresh =
-            latest != null &&
-            (latest.revenueYear * 100 + latest.revenueMonth) >= expectedKey;
-        if (!isFresh) {
-          needSync.add(symbol);
+  /// 只寫那個月還沒有資料的在市公司，已有的不覆蓋：主要來源是觀測站的檔案
+  /// （[syncRevenueFiles]），更正過的值比 openapi 新。這裡補的是觀測站抓不到
+  /// 或沒列的公司。來源沒有資料時拋 [ParseException]：端點平常
+  /// 一律有最新一個月的清單。
+  Future<int> _fillMissingRevenue(
+    String market,
+    Future<List<MonthlyRevenueCompanion>> Function() fetch,
+  ) async {
+    try {
+      final rows = await fetch();
+      if (rows.isEmpty) throw ParseException('$market月營收沒有資料');
+      final active = await _activeSymbols();
+      final existing = <(int, int), Set<String>>{};
+      final missing = <MonthlyRevenueCompanion>[];
+      for (final row in rows) {
+        final (year, month) = (row.revenueYear.value, row.revenueMonth.value);
+        final have = existing[(year, month)] ??= await _db
+            .getSymbolsWithRevenue(year, month);
+        if (active.contains(row.symbol.value) &&
+            !have.contains(row.symbol.value)) {
+          missing.add(row);
         }
       }
-      symbolsToSync = needSync;
-
-      if (symbolsToSync.isEmpty) {
-        AppLogger.info('FundamentalRepo', '上櫃營收: 所有股票已有應公布的最新月，跳過同步');
-        return 0;
-      }
-
-      AppLogger.info(
-        'FundamentalRepo',
-        '上櫃營收新鮮度檢查: ${symbols.length} 檔中 ${symbolsToSync.length} 檔需同步',
-      );
-    }
-
-    // 使用 TPEX OpenAPI 一次取得所有股票營收（免費無限制）
-    final symbolSet = symbolsToSync.toSet();
-
-    try {
-      final allData = await _tpex.getAllMonthlyRevenue();
-
-      if (allData.isEmpty) {
-        AppLogger.warning('FundamentalRepo', 'TPEX 營收 API 回傳空資料');
-        return 0;
-      }
-
-      var successCount = 0;
-      final entries = <MonthlyRevenueCompanion>[];
-
-      for (final item in allData) {
-        if (!symbolSet.contains(item.code)) continue;
-
-        entries.add(
-          MonthlyRevenueCompanion.insert(
-            symbol: item.code,
-            date: item.date,
-            revenueYear: item.revenueYear,
-            revenueMonth: item.revenueMonth,
-            revenue: item.revenue,
-            momGrowth: Value(item.momGrowth),
-            yoyGrowth: Value(item.yoyGrowth),
-            ytdYoyGrowth: Value(item.ytdYoyGrowth),
-          ),
-        );
-        successCount++;
-      }
-
-      // 批次寫入資料庫
-      if (entries.isNotEmpty) {
-        await _db.insertMonthlyRevenue(entries);
-      }
-
-      final skippedCount = symbols.length - symbolsToSync.length;
-      AppLogger.info(
-        'FundamentalRepo',
-        '上櫃營收同步完成: $successCount/${symbolsToSync.length} 檔 '
-            '(TPEX OpenAPI, 跳過: $skippedCount)',
-      );
-
-      return successCount;
+      await _db.insertMonthlyRevenue(missing);
+      AppLogger.info('FundamentalRepo', '$market月營收補缺: ${missing.length} 筆');
+      return missing.length;
     } on RateLimitException {
       rethrow;
     } on NetworkException {
       rethrow;
+    } on ParseException {
+      rethrow;
     } catch (e) {
-      throw DatabaseException('Failed to sync TPEX OTC revenue batch', e);
+      throw DatabaseException('Failed to fill $market monthly revenue', e);
     }
   }
 
-  /// 公布期漸進營收同步(舊版 MOPS,每月 1~14 日)。
+  /// 全市場月營收：觀測站的每月檔案，一個市場一個月一個，寫入全部在市公司，
+  /// 回傳寫入筆數。
   ///
-  /// TWSE openapi 彙總表是月批式(申報期結束才切月),這裡在申報期間
-  /// 逐日吃 MOPS 的漸進 CSV——營收訊號公布當晚即觸發,不等 10 日後
-  /// 補考。與 openapi 同單位(千元,2026-08-03 台泥 6 月值逐位元對帳),
-  /// 走同一個 upsert,兩源天然可互換。
+  /// 官方會一直更新舊月份的檔案（補申報、更正、新掛牌公司掛牌之前的月份），
+  /// 所以抓過的也要重抓。一輪抓：
+  /// - 最新月（上個月）：每輪都抓，申報期間逐日增加、截止後仍有補申報
+  /// - 還沒抓過的月份：由近到遠，最多 [ApiConfig.mopsRevenueMissingPerRun] 個
+  /// - 抓過的：最久沒抓的 [ApiConfig.mopsRevenueRefreshPerRun] 個。每輪都
+  ///   抓，不等前一項補完：有一個檔案一直抓不到時，更新才不會停住
   ///
-  /// 回傳:寫入筆數;窗口外/全部跳過/來源掛掉 → null。
-  /// **fail-soft**:mopsov 是官方舊版過渡站,可能隨時關站——任何錯誤
-  /// 只記 warning,不得中斷更新管線(退回等 openapi 的現狀,零下行)。
-  Future<int?> syncInProgressRevenue(DateTime date) async {
-    // 窗口與目標月用**真實今天**而非傳入的校正交易日(2026-08-05 複審
-    // Low #5):月初逢非交易日時校正日是上月末(8/1 週六→7/31、元旦→
-    // 12/31),day>14 導致公布首日整段跳過——「公布當晚觸發」的承諾
-    // 在每月 1~2 日打折,元旦年年必發生。申報窗口是日曆概念,跟交易日
-    // 校正無關。
+  /// 抓取時間記在 `market_day_fetch`（[monthlyRevenueDataset]）。
+  ///
+  /// 連不上時停下來、拋不帶原因的 [NetworkException]：觀測站不是每日行情的
+  /// 主機，被擋不該中止整輪更新，訊息帶著 429 會被設定頁當成行情來源限流。
+  /// 內容不對或沒有任何在市公司的檔案跳過、不算抓過，其餘照抓，最後拋第一個
+  /// [ParseException]。只有最新月在申報期限（[ApiConfig.mopsRevenueDeadlineDay]）
+  /// 以前例外：可能還沒有人申報，空的不算失敗。
+  Future<int> syncRevenueFiles() async {
     final now = _clock.now();
-    if (now.day > ApiConfig.mopsRevenueWindowLastDay) return null;
-
-    // 目標月 = 上個月(Dart DateTime 月 0 自動正規化為去年 12 月)
-    final target = DateTime(now.year, now.month - 1);
-
-    var total = 0;
-    var wrote = false;
-    // 窗口內一律抓、不設覆蓋門檻跳過(2026-08-05 修):上櫃沒有月批全量源
-    // 接手(openapi 只涵蓋上市),若以覆蓋數提前跳過,8/10 壓線申報的上櫃
-    // 公司會永遠缺漏。省下的只是一次免費請求,代價卻是清單不完整——
-    // upsert 冪等且兩源數值逐位元一致,重複寫零風險。
-    for (final mopsMarket in MopsMarket.values) {
-      try {
-        final rows = await _mops.getInProgressRevenue(
-          year: target.year,
-          month: target.month,
-          market: mopsMarket,
-        );
-        if (rows.isEmpty) continue;
-
-        final stockList = await _db.getAllActiveStocks();
-        final validSymbols = stockList.map((st) => st.symbol).toSet();
-        final entries = rows
-            .where((r) => validSymbols.contains(r.code))
-            .map(
-              (r) => MonthlyRevenueCompanion.insert(
-                symbol: r.code,
-                date: DateTime(r.year, r.month),
-                revenueYear: r.year,
-                revenueMonth: r.month,
-                revenue: r.revenue,
-                momGrowth: Value(r.momGrowth),
-                yoyGrowth: Value(r.yoyGrowth),
-                ytdYoyGrowth: Value(r.ytdYoyGrowth),
-              ),
-            )
-            .toList();
-        if (entries.isEmpty) continue;
-
-        await _db.insertMonthlyRevenue(entries);
-        total += entries.length;
-        wrote = true;
-      } catch (e) {
-        // 含 RateLimit/Network:MOPS 無額度概念,且為選配增強源,
-        // 一律 fail-soft——這是與其他 syncer 慣例的刻意偏離
-        AppLogger.warning(
-          'FundamentalRepo',
-          'MOPS 公布期營收同步失敗(${mopsMarket.name}),退回等 openapi',
-          e,
-        );
-      }
+    final latest = DateTime(now.year, now.month - 1);
+    final latestIsDue = now.day > ApiConfig.mopsRevenueDeadlineDay;
+    final List<_RevenueFile> plan;
+    final Set<String> active;
+    try {
+      plan = await _planRevenueFiles(latest);
+      active = await _activeSymbols();
+    } catch (e) {
+      throw DatabaseException('Failed to plan monthly revenue files', e);
     }
 
-    if (wrote) {
-      AppLogger.info(
-        'FundamentalRepo',
-        'MOPS 公布期營收: ${target.year}/${target.month} 寫入 $total 筆',
+    var written = 0;
+    ParseException? firstError;
+    for (final (index, (:month, :market)) in plan.indexed) {
+      if (index > 0) await Future<void>.delayed(_mopsRequestDelay);
+      final label = '${month.year}/${month.month}(${market.name})';
+      final List<MopsMonthlyRevenue> rows;
+      try {
+        final file = await _mops.getMonthlyRevenue(
+          year: month.year,
+          month: month.month,
+          market: market,
+        );
+        rows = file.where((r) => active.contains(r.code)).toList();
+      } on FormatException catch (e) {
+        AppLogger.warning('FundamentalRepo', '月營收檔案 $label 不收', e);
+        firstError ??= ParseException('月營收檔案 $label 內容不對', e);
+        continue;
+      } catch (e) {
+        AppLogger.warning('FundamentalRepo', '月營收檔案 $label 連不上', e);
+        throw NetworkException('月營收檔案 $label 連不上');
+      }
+      if (rows.isEmpty) {
+        if (month != latest || latestIsDue) {
+          AppLogger.warning('FundamentalRepo', '月營收檔案 $label 沒有資料');
+          firstError ??= ParseException('月營收檔案 $label 沒有資料');
+        }
+        continue;
+      }
+      written += await _writeRevenueFile(
+        month: month,
+        market: market,
+        rows: rows,
       );
     }
-    return wrote ? total : null;
+    AppLogger.info(
+      'FundamentalRepo',
+      '月營收檔案: 抓 ${plan.length} 個，寫入 $written 筆',
+    );
+    if (firstError != null) throw firstError;
+    return written;
+  }
+
+  /// 這一輪要抓哪些檔案，見 [syncRevenueFiles]
+  Future<List<_RevenueFile>> _planRevenueFiles(DateTime latest) async {
+    final first = DateTime(ApiConfig.mopsRevenueFirstYear);
+    final fetchedAt = {
+      for (final f in await _db.getMarketDayFetchesSince(first))
+        if (f.dataset == monthlyRevenueDataset) (f.date, f.market): f.fetchedAt,
+    };
+    DateTime? at(_RevenueFile file) =>
+        fetchedAt[(file.month, _marketCode(file.market))];
+
+    List<_RevenueFile> bothMarkets(DateTime month) => [
+      for (final market in MopsMarket.values) (month: month, market: market),
+    ];
+    final older = [
+      for (
+        var month = DateTime(latest.year, latest.month - 1);
+        !month.isBefore(first);
+        month = DateTime(month.year, month.month - 1)
+      )
+        ...bothMarkets(month),
+    ];
+    final missing = older.where((f) => at(f) == null);
+    final fetched = older.where((f) => at(f) != null).toList()
+      ..sort((a, b) => at(a)!.compareTo(at(b)!));
+    return [
+      ...bothMarkets(latest),
+      ...missing.take(ApiConfig.mopsRevenueMissingPerRun),
+      ...fetched.take(ApiConfig.mopsRevenueRefreshPerRun),
+    ];
+  }
+
+  Future<int> _writeRevenueFile({
+    required DateTime month,
+    required MopsMarket market,
+    required List<MopsMonthlyRevenue> rows,
+  }) async {
+    try {
+      await _db.transaction(() async {
+        await _db.insertMonthlyRevenue([
+          for (final r in rows)
+            _toRevenueCompanion(
+              code: r.code,
+              year: r.year,
+              month: r.month,
+              revenue: r.revenue,
+              momGrowth: r.momGrowth,
+              yoyGrowth: r.yoyGrowth,
+              ytdYoyGrowth: r.ytdYoyGrowth,
+            ),
+        ]);
+        await _db.upsertMarketDayFetch(
+          dataset: monthlyRevenueDataset,
+          market: _marketCode(market),
+          date: month,
+          fetchedAt: _clock.now(),
+          rowCount: rows.length,
+        );
+      });
+      return rows.length;
+    } catch (e) {
+      throw DatabaseException(
+        'Failed to write monthly revenue ${month.year}/${month.month}',
+        e,
+      );
+    }
+  }
+
+  static String _marketCode(MopsMarket market) => switch (market) {
+    MopsMarket.sii => MarketCode.twse,
+    MopsMarket.otc => MarketCode.tpex,
+  };
+
+  Future<Set<String>> _activeSymbols() async => {
+    for (final stock in await _db.getAllActiveStocks()) stock.symbol,
+  };
+
+  /// `date` 統一用當月 1 日。
+  ///
+  /// 營收是零或負的（證券、投資公司）時，正的增減率存成空的：官方除以基期的
+  /// 絕對值，這時正值只代表虧得比基期少，讀的地方卻都把正值當成長。
+  static MonthlyRevenueCompanion _toRevenueCompanion({
+    required String code,
+    required int year,
+    required int month,
+    required double revenue,
+    required double? momGrowth,
+    required double? yoyGrowth,
+    required double? ytdYoyGrowth,
+  }) {
+    double? growth(double? rate) =>
+        revenue <= 0 && rate != null && rate > 0 ? null : rate;
+    return MonthlyRevenueCompanion.insert(
+      symbol: code,
+      date: DateTime(year, month),
+      revenueYear: year,
+      revenueMonth: month,
+      revenue: revenue,
+      momGrowth: Value(growth(momGrowth)),
+      yoyGrowth: Value(growth(yoyGrowth)),
+      ytdYoyGrowth: Value(ytdYoyGrowth),
+    );
   }
 }

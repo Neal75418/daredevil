@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/constants/revenue_overview_params.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/theme/breakpoints.dart';
@@ -180,7 +180,7 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
     final now = TaiwanTime.now();
     final expected = DateTime(now.year, now.month - 1);
     final inProgress =
-        now.day <= ApiConfig.mopsRevenueWindowLastDay &&
+        now.day <= RevenueOverviewParams.filingWindowLastDay &&
         overview.year == expected.year &&
         overview.month == expected.month;
 

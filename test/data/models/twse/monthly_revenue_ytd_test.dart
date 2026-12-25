@@ -46,6 +46,16 @@ void main() {
       expect(m.ytdYoyGrowth, isNull);
     });
 
+    test('單月增減率空白（上月或去年同月是 0）→ null，不是 0', () {
+      final m = TwseMonthlyRevenue.fromJson({
+        ...twseJson(),
+        '營業收入-上月比較增減(%)': '',
+        '營業收入-去年同月增減(%)': '',
+      });
+      expect(m.momGrowth, isNull);
+      expect(m.yoyGrowth, isNull);
+    });
+
     test('缺累計欄(舊回應)→ null,單月欄不受影響', () {
       final m = TwseMonthlyRevenue.fromJson(twseJson());
       expect(m.ytdYoyGrowth, isNull);

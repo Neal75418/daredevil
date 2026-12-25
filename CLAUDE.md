@@ -99,6 +99,7 @@ Data 層提供實作；`domain/repositories/` 介面**只保留有真消費者�
 例外：上櫃 ETF 外資持股（`ShareholdingRepository._fetchTpex` 呼叫的公開資訊觀測站）任何失敗（含限流）只記 warning、上櫃股票照寫——那是可能關站的舊版過渡站，往上拋會讓關站後每一輪都是 PARTIAL、蓋掉真的問題
 例外：單季財報與過去各季的權益總計（`FinancialStatementSyncer`）的限流一律改拋 `NetworkException`——兩個網站都不是每日行情的主機，被擋不該中止整輪更新；這輪仍記錯（PARTIAL）
 例外：股票清單（`StockRepository.syncStockList`）的限流改拋 `NetworkException`、名冊不完整拋 `ParseException`——名冊一週才更新一次、既有的清單還能用，不該中止整輪；一個市場失敗時另一個照寫，寫完才拋（PARTIAL）
+例外：全市場估值與月營收（`FundamentalSyncer.syncMarketWideFundamentals`）五個來源各自隔離，`NetworkException` 不往上拋、留在 `FundamentalSyncResult.errors`（本輪 PARTIAL），只有限流往上拋；來源沒有資料或檔案內容不對拋 `ParseException`；其中月營收檔案（`FundamentalRepository.syncRevenueFiles`，公開資訊觀測站）的限流改拋 `NetworkException`——觀測站不是每日行情的主機
 例外：含息報酬指數（`MarketIndexSyncer.sync`）抓不到時一律改拋 `NetworkException`，限流也是——它只供一個徽章用，限流會中止整輪更新，而證交所的端點改名或下架時回的是 HTML 頁、會被當成限流；這輪仍記錯（PARTIAL）
 
 ### Isolate 通訊

@@ -45,19 +45,9 @@ abstract final class DataFreshness {
   /// 上市 + 上櫃約 1800+ 家，用 1500 作為快取判斷門檻。
   static const int fullMarketThreshold = 1500;
 
-  /// 營收資料快取門檻
-  ///
-  /// 全市場通常有 ~1800+ 檔股票，超過此數量視為該月已有資料。
-  static const int revenueRecordThreshold = 1000;
-
   // ==================================================
   // 時效性判斷
   // ==================================================
-
-  /// 上櫃估值資料新鮮天數
-  ///
-  /// 3 天內視為新鮮，不需重複同步。
-  static const int otcValuationFreshDays = 3;
 
   /// 每月最少交易日數
   ///
@@ -204,9 +194,6 @@ abstract final class DataFreshness {
   // 籌碼資料載入回溯天數
   // ==================================================
 
-  /// 籌碼 API 查詢回溯天數（融資融券、法人）
-  static const int chipDataLookbackDays = 20;
-
   /// 籌碼短期資料回溯天數（當沖 DB 查詢）
   static const int chipTradingLookbackDays = 15;
 
@@ -230,9 +217,6 @@ abstract final class DataFreshness {
 
   /// 個股詳細頁估值 DB 查詢回溯天數
   static const int valuationDbLookbackDays = 30;
-
-  /// 個股詳細頁估值 API fallback 查詢回溯天數
-  static const int valuationApiLookbackDays = 5;
 
   // ==================================================
   // 新聞資料保留天數

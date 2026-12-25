@@ -148,9 +148,10 @@ String formatRevenueThousands(double revenue, Locale locale) {
   if (!LocalizedNumberFormat.usesChineseUnits(locale)) {
     return LocalizedNumberFormat.compactFromThousands(revenue, locale);
   }
-  if (revenue >= 100000) {
+  // 證券、投資公司的月營收可能是負的，分級看絕對值
+  if (revenue.abs() >= 100000) {
     return '${(revenue / 100000).toStringAsFixed(1)}億';
-  } else if (revenue >= 10000) {
+  } else if (revenue.abs() >= 10000) {
     return '${(revenue / 10).toStringAsFixed(1)}萬';
   }
   return '${revenue.toStringAsFixed(0)}千';

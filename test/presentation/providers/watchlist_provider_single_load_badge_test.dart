@@ -99,22 +99,6 @@ void main() {
         '2330',
       ], threshold: any(named: 'threshold')),
     ).thenAnswer((_) async => {});
-    // 背景營收回填：已有 12 個月 → 早退，不打 API
-    when(
-      () =>
-          mockDb.getRecentMonthlyRevenue('2330', months: any(named: 'months')),
-    ).thenAnswer(
-      (_) async => List.generate(
-        13,
-        (i) => MonthlyRevenueEntry(
-          symbol: '2330',
-          date: DateTime(2025, i + 1),
-          revenueYear: 2025,
-          revenueMonth: i + 1,
-          revenue: 1,
-        ),
-      ),
-    );
   });
 
   group('單筆載入的警示徽章 gate（與批次 loadData 對齊）', () {

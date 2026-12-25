@@ -3,7 +3,6 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/data/loaders/stock_chip_loader.dart';
@@ -13,8 +12,6 @@ import 'package:daredevil/data/loaders/stock_chip_loader.dart';
 // ==========================================
 
 class MockAppDatabase extends Mock implements AppDatabase {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 class MockInsiderRepository extends Mock implements InsiderRepository {}
 
@@ -29,17 +26,14 @@ class _FakeClock implements AppClock {
 
 void main() {
   late MockAppDatabase mockDb;
-  late MockFinMindClient mockFinMind;
   late MockInsiderRepository mockInsiderRepo;
   late StockChipLoader loader;
 
   setUp(() {
     mockDb = MockAppDatabase();
-    mockFinMind = MockFinMindClient();
     mockInsiderRepo = MockInsiderRepository();
     loader = StockChipLoader(
       db: mockDb,
-      finMind: mockFinMind,
       insiderRepo: mockInsiderRepo,
       clock: _FakeClock(),
     );
@@ -100,56 +94,6 @@ void main() {
         loader.loadInsiderFromDb('2330'),
         throwsA(isA<Exception>()),
       );
-    });
-  });
-
-  // ==========================================
-  // fetchInstitutionalFromApi
-  // ==========================================
-
-  group('fetchInstitutionalFromApi', () {
-    test('returns data with hasError=false on success', () async {
-      final apiData = [
-        const FinMindInstitutional(
-          stockId: '2330',
-          date: '2026-02-14',
-          foreignBuy: 5000,
-          foreignSell: 3000,
-          investmentTrustBuy: 1000,
-          investmentTrustSell: 500,
-          dealerBuy: 200,
-          dealerSell: 100,
-        ),
-      ];
-
-      when(
-        () => mockFinMind.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => apiData);
-
-      final result = await loader.fetchInstitutionalFromApi('2330');
-
-      expect(result.hasError, isFalse);
-      expect(result.data, hasLength(1));
-      expect(result.data.first.symbol, '2330');
-    });
-
-    test('returns empty data with hasError=true on failure', () async {
-      when(
-        () => mockFinMind.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('API error'));
-
-      final result = await loader.fetchInstitutionalFromApi('2330');
-
-      expect(result.hasError, isTrue);
-      expect(result.data, isEmpty);
     });
   });
 

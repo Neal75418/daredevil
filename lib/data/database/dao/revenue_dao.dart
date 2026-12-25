@@ -144,18 +144,6 @@ mixin RevenueDaoMixin on $AppDatabase {
     return result;
   }
 
-  /// 取得股票近 N 個月的營收資料
-  Future<List<MonthlyRevenueEntry>> getRecentMonthlyRevenue(
-    String symbol, {
-    int months = 13, // 13 個月以計算 12 個月的年增率
-  }) {
-    return (select(monthlyRevenue)
-          ..where((t) => t.symbol.equals(symbol))
-          ..orderBy([(t) => OrderingTerm.desc(t.date)])
-          ..limit(months))
-        .get();
-  }
-
   /// 批次取得多檔股票近 N 個月的營收資料（批次查詢）
   ///
   /// 回傳 symbol -> 營收資料列表 的 Map（依日期降冪排序）
@@ -212,7 +200,7 @@ mixin RevenueDaoMixin on $AppDatabase {
   }
 
   /// 批次新增月營收資料
-  /// growth 欄位 coalesce(新值, 舊值)：per-symbol 回補抓固定窗口時，窗口
+  /// growth 欄位 coalesce(新值, 舊值)：逐檔回補（`tool/backfill`）抓固定窗口，窗口
   /// 舊端月份在批次內沒有前一年基期 → 成長率算出 null；整列 REPLACE 會把
   /// 先前寬窗口算好的非空 YoY/MoM 靜默降級成 null（表格已顯示的年增率變
   /// 回「-」）。營收本身一律取新值（官方數字，重抓即修正）。
@@ -233,8 +221,7 @@ mixin RevenueDaoMixin on $AppDatabase {
                   // coalesce 而非直接覆蓋(2026-08-13 審查 Critical 1):
                   // FinMind 歷史路徑的 companion 不帶本欄,excluded 為 NULL
                   // ——直接覆蓋會把 openapi/MOPS 已寫入的好值洗掉;漏列則
-                  // FinMind 先到的列**永遠 NULL**(實測:自選股最容易先被
-                  // FinMind 觸到,正是使用者最在乎的列)
+                  // FinMind 先到的列**永遠 NULL**
                   ytdYoyGrowth: coalesce([
                     excluded.ytdYoyGrowth,
                     old.ytdYoyGrowth,
@@ -350,37 +337,15 @@ mixin RevenueDaoMixin on $AppDatabase {
     return map;
   }
 
-  /// 取得指定年/月的月營收資料筆數
-  ///
-  /// 用於檢查是否已有該月的全市場營收資料，以避免重複的 API 呼叫。
-  /// [market] 給定時只數該市場的筆數
-  ///
-  /// 「該月抓齊了沒」的判斷必須與**實際抓取的範圍**同市場。全市場營收
-  /// 同步只抓上市（`getAllMonthlyRevenue`），上櫃由另一條流程寫入；用
-  /// 不分市場的總數判斷，等於讓上櫃的筆數替上市背書。
-  ///
-  /// 實測 2026/06：全市場 1,316 = 上市 1,067 + 上櫃 249，門檻 1,000。
-  /// 四分之一的判斷依據不是它要判斷的市場，而上市自身只有 6.7% 餘裕。
-  Future<int> getRevenueCountForYearMonth(
-    int year,
-    int month, {
-    String? market,
-  }) async {
-    final countExpr = monthlyRevenue.symbol.count();
+  /// 某個月已經有營收的股票代號
+  Future<Set<String>> getSymbolsWithRevenue(int year, int month) async {
+    final symbol = monthlyRevenue.symbol;
     final query = selectOnly(monthlyRevenue)
-      ..addColumns([countExpr])
-      ..where(monthlyRevenue.revenueYear.equals(year))
-      ..where(monthlyRevenue.revenueMonth.equals(month));
-    if (market != null) {
-      query.join([
-        innerJoin(
-          stockMaster,
-          stockMaster.symbol.equalsExp(monthlyRevenue.symbol),
-        ),
-      ]);
-      query.where(stockMaster.market.equals(market));
-    }
-    final result = await query.getSingle();
-    return result.read(countExpr) ?? 0;
+      ..addColumns([symbol])
+      ..where(
+        monthlyRevenue.revenueYear.equals(year) &
+            monthlyRevenue.revenueMonth.equals(month),
+      );
+    return {for (final row in await query.get()) row.read(symbol)!};
   }
 }

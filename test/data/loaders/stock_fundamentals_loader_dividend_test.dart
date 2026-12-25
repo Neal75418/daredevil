@@ -9,10 +9,7 @@ import 'package:daredevil/core/utils/calendar_month.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/loaders/stock_fundamentals_loader.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
-
-class _MockFinMind extends Mock implements FinMindClient {}
 
 class _MockDb extends Mock implements AppDatabase {}
 
@@ -23,27 +20,11 @@ class _Clock implements AppClock {
 
 void main() {
   late AppDatabase db;
-  late _MockFinMind finMind;
   late StockFundamentalsLoader loader;
 
   setUp(() async {
     db = AppDatabase.forTesting();
-    finMind = _MockFinMind();
-    when(
-      () => finMind.getMonthlyRevenue(
-        stockId: any(named: 'stockId'),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
-      ),
-    ).thenAnswer((_) async => []);
-    when(
-      () => finMind.getPERData(
-        stockId: any(named: 'stockId'),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
-      ),
-    ).thenAnswer((_) async => []);
-    loader = StockFundamentalsLoader(db: db, finMind: finMind, clock: _Clock());
+    loader = StockFundamentalsLoader(db: db, clock: _Clock());
     await db.upsertStocks([
       StockMasterCompanion.insert(symbol: '2330', name: '台積電', market: 'TWSE'),
       StockMasterCompanion.insert(symbol: '5314', name: '世紀*', market: 'TPEx'),
@@ -132,11 +113,7 @@ void main() {
       () => brokenDb.getDividendMissingPriceKeys(),
     ).thenAnswer((_) async => <(String, DateTime)>{});
     when(() => brokenDb.getStock(any())).thenThrow(Exception('db locked'));
-    final brokenLoader = StockFundamentalsLoader(
-      db: brokenDb,
-      finMind: finMind,
-      clock: _Clock(),
-    );
+    final brokenLoader = StockFundamentalsLoader(db: brokenDb, clock: _Clock());
 
     final result = await brokenLoader.loadAll('2330');
 
@@ -161,11 +138,7 @@ void main() {
       () => mockDb.getDividendDistributions(any()),
     ).thenAnswer((_) async => []);
 
-    await StockFundamentalsLoader(
-      db: mockDb,
-      finMind: finMind,
-      clock: _Clock(),
-    ).loadAll('2330');
+    await StockFundamentalsLoader(db: mockDb, clock: _Clock()).loadAll('2330');
 
     verifyInOrder([
       () => mockDb.getDividendListings(),

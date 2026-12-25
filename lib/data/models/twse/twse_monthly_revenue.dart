@@ -47,8 +47,8 @@ class TwseMonthlyRevenue {
       code: json['公司代號']?.toString() ?? '',
       name: json['公司名稱']?.toString() ?? '',
       revenue: parseVal('營業收入-當月營收'),
-      momGrowth: parseVal('營業收入-上月比較增減(%)'),
-      yoyGrowth: parseVal('營業收入-去年同月增減(%)'),
+      momGrowth: parseNullable('營業收入-上月比較增減(%)'),
+      yoyGrowth: parseNullable('營業收入-去年同月增減(%)'),
       ytdYoyGrowth: parseSelfCheckedYtdYoy(
         ytdCurrent: parseNullable('累計營業收入-當月累計營收'),
         ytdPrior: parseNullable('累計營業收入-去年累計營收'),
@@ -62,8 +62,10 @@ class TwseMonthlyRevenue {
   final String code;
   final String name;
   final double revenue; // 千元（通常）
-  final double momGrowth; // 月增率 %
-  final double yoyGrowth; // 年增率 %
+
+  /// 月增率 %、年增率 %；上月或去年同月是 0 時官方留白，為 null
+  final double? momGrowth;
+  final double? yoyGrowth;
 
   /// 累計年增率 %(年初至當月 vs 去年同期;自洽檢核失配或缺欄為 null)
   final double? ytdYoyGrowth;

@@ -458,9 +458,9 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
     required List<PortfolioTransactionEntry> transactions,
   }) async {
     final valuations = await _db.getLatestValuationsBatch(symbols);
-    // 與個股頁同一個新鮮度下限：上櫃估值只同步自選與候選股，持股可能停在很久
-    // 以前的一筆（中間若分割，舊的每股股利 × 現在的股數會放大好幾倍）。過時或
-    // 殖利率空白的估值不用，改走近一年殖利率
+    // 與個股頁同一個新鮮度下限：不在來源清單裡的股票沒有新的估值，可能停在
+    // 很久以前的一筆（中間若分割，舊的每股股利 × 現在的股數會放大好幾倍）。
+    // 過時或殖利率空白的估值不用，改走近一年殖利率
     final valuationFrom = now.subtract(
       const Duration(days: DataFreshness.valuationDbLookbackDays),
     );

@@ -277,11 +277,11 @@ abstract final class RuleScores {
   /// - rule_accuracy 5D 統計：n=99, hit=31.3% < baseline 35.85%, avg_ret=**-2.14%**
   /// - 觸發後 5 天平均跌 2.14% — 是反向訊號
   /// - 觸發頻率高（今天 37 檔），跟 CONCENTRATION_HIGH 共同造成 38 分 cliff
-  /// - DB 月營收只 4 個月歷史「創新高」語意已誇大（i18n 已改「創近期新高」）
+  /// - 當時 DB 月營收只有 4 個月歷史，「創新高」語意誇大（i18n 改「創近期新高」）
   ///
   /// 規則仍 fire、evidence chip 仍顯示給 user（基本面參考），但不影響
-  /// ranking score。等 monthly_revenue 累積 ≥24 個月 + rule_accuracy 累積
-  /// 更多樣本後再 re-evaluate。
+  /// ranking score。月營收歷史現在由觀測站的檔案補到 2013 年；補齊之後
+  /// rule_accuracy 累積到足夠樣本再 re-evaluate。
   static const int revenueNewHigh = 0;
 
   /// 高殖利率分數（多方）

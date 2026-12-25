@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
+import 'package:daredevil/core/constants/revenue_overview_params.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/presentation/providers/revenue_overview_provider.dart';
@@ -12,7 +12,7 @@ import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/screens/today/widgets/filing_unfiled_label.dart';
 
 /// 今日頁的「月營收」入口,常駐兩態(2026-08-15 對齊季報 pattern):
-/// 每月 1~[ApiConfig.mopsRevenueWindowLastDay] 日為「公布中」(進度+
+/// 每月 1~[RevenueOverviewParams.filingWindowLastDay] 日為「公布中」(進度+
 /// 沉默點名),窗口外落回「總表」(共 N 家·完整清單)。
 ///
 /// 窗外不消失的理由:本入口是總覽頁**唯一導航入口**,舊行為(窗外
@@ -41,7 +41,7 @@ class _RevenueFilingEntrySectionState
   String? _loadedDayKey;
 
   bool get _inWindow =>
-      TaiwanTime.now().day <= ApiConfig.mopsRevenueWindowLastDay;
+      TaiwanTime.now().day <= RevenueOverviewParams.filingWindowLastDay;
 
   void _ensureLoadedToday() {
     final now = TaiwanTime.now();

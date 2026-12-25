@@ -22,6 +22,12 @@ enum MarketDataset {
   final double minCoverageRatio;
 }
 
+/// 月營收檔案在 `market_day_fetch.dataset` 的值，`date` 是那個月的 1 日。
+///
+/// 不放進 [MarketDataset]：那是交易日資料的定案追蹤，月營收沒有「定案」，
+/// 抓過的檔案會輪流重抓。
+const monthlyRevenueDataset = 'monthlyRevenue';
+
 /// 一組追蹤對象（資料集 × 市場）
 typedef FinalityGroup = ({MarketDataset dataset, String market});
 

@@ -1,6 +1,6 @@
 // insertMonthlyRevenue 的 upsert 語意
 //
-// 背景：per-symbol 回補（詳情頁、watchlist 營收歷史 warm-up）抓固定窗口，
+// 背景：逐檔回補（`tool/backfill`）抓固定窗口，
 // 窗口舊端的月份在該批次內沒有前一年同月基期 → calculateGrowthRates 算出
 // yoyGrowth=null。若用整列 REPLACE，會把先前更寬窗口算好的非空 YoY 靜默
 // 降級成 null（表格上已顯示的年增率變回「-」）。故 growth 欄位必須

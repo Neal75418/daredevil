@@ -56,12 +56,11 @@ abstract final class ApiConfig {
   static const int twseCompanyRosterFloor = 1000;
   static const int tpexCompanyRosterFloor = 800;
 
-  /// MOPS(公開資訊觀測站,舊版)base URL——月營收公布期漸進 CSV 來源。
-  /// 新版 MOPS 已下架靜態頁,只有舊版過渡站有;關站風險由呼叫端 fail-soft
-  /// 承接(退回等 openapi 月批,零下行)。
+  /// 公開資訊觀測站（舊版過渡站）：月營收、上櫃 ETF 外資持股、過去各季的權益
+  /// 總計。新版的靜態頁已下架，只有這裡有。
   static const String mopsBaseUrl = 'https://mopsov.twse.com.tw';
 
-  /// MOPS WAF 會擋非瀏覽器 UA(回安全頁),需帶一般瀏覽器 UA(2026-08-03 實測)
+  /// 觀測站的 WAF 會擋非瀏覽器 UA（回安全頁），需帶一般瀏覽器 UA
   static const String mopsUserAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
       'AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36';
@@ -90,9 +89,21 @@ abstract final class ApiConfig {
   /// 過去各季的權益總計一輪最多補幾季，每季兩次請求、每次約 1 MB
   static const int equityHistoryMaxQuartersPerRun = 2;
 
-  /// 月營收公布期窗口:每月 1~此日內,每日更新掃 MOPS 漸進 CSV。
-  /// 法定申報截止 10 日,+4 天緩衝(補申報/更正)。
-  static const int mopsRevenueWindowLastDay = 14;
+  /// 觀測站的月營收檔案從這一年的 1 月開始（2012 年 12 月以前回 404）
+  static const int mopsRevenueFirstYear = 2013;
+
+  /// 月營收一輪最多補幾個還沒抓過的檔案（一個市場一個月一個檔案，約
+  /// 0.2 MB）。全部約 330 個，14 輪補完。
+  static const int mopsRevenueMissingPerRun = 24;
+
+  /// 一輪重抓幾個抓過的檔案，最久沒抓的先。全部補完之後約 80 輪輪完一圈。
+  static const int mopsRevenueRefreshPerRun = 4;
+
+  /// 上市櫃公司每月申報上個月營收的期限（日）
+  static const int mopsRevenueDeadlineDay = 10;
+
+  /// 月營收檔案的請求間隔（毫秒）
+  static const int mopsRequestDelayMs = 1000;
 
   /// TWSE/TPEX 市場 API 最大重試次數
   static const int marketClientMaxRetries = 2;

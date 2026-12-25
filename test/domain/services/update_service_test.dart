@@ -103,6 +103,22 @@ DividendBackfillSummary _backfillSummary(
 
 class _FakeLedger extends Fake implements MarketDayFetchLedger {}
 
+/// 估值與營收五個來源都回 0 筆
+MockFundamentalRepository stubFundamentalSources(
+  MockFundamentalRepository mock,
+) {
+  for (final source in [
+    () => mock.syncAllMarketValuation(),
+    () => mock.syncOtcValuation(any()),
+    () => mock.syncRevenueFiles(),
+    () => mock.syncAllMarketRevenue(),
+    () => mock.syncOtcRevenue(),
+  ]) {
+    when(source).thenAnswer((_) async => 0);
+  }
+  return mock;
+}
+
 void main() {
   late MockAppDatabase mockDb;
   late MockStockRepository mockStockRepo;
@@ -1136,88 +1152,54 @@ void main() {
       ).called(1);
     });
 
-    test(
-      '全市場估值 generic 失敗（FundamentalSyncer 內部收集）應轉發到 result.errors',
-      () async {
-        final mockFundamental = MockFundamentalRepository();
-        when(
-          () => mockTdcc.getAllHoldingDistribution(),
-        ).thenAnswer((_) async => {});
-        // 估值 generic 失敗；營收成功
-        when(
-          () => mockFundamental.syncAllMarketValuation(
-            any(),
-            force: any(named: 'force'),
-          ),
-        ).thenThrow(Exception('BWIBBU format changed'));
-        when(
-          () => mockFundamental.syncAllMarketRevenue(
-            any(),
-            force: any(named: 'force'),
-          ),
-        ).thenAnswer((_) async => 0);
-        when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-
-        final service = buildService(fundamental: mockFundamental);
-        final result = await service.runDailyUpdate(forDate: tradingDay);
-
-        expect(result.success, isTrue);
-        // FundamentalSyncer 內部 catch 收集的失敗必須被 caller 轉發，否則靜默
-        expect(result.errors, anyElement(contains('估值')));
-      },
-    );
-
-    test('上櫃自選估值 generic 失敗（syncOtcWatchlistFundamentals）應轉發', () async {
-      final mockFundamental = MockFundamentalRepository();
+    MockFundamentalRepository fundamental() {
       when(
         () => mockTdcc.getAllHoldingDistribution(),
       ).thenAnswer((_) async => {});
-      when(
-        () => mockFundamental.syncAllMarketValuation(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mockFundamental.syncAllMarketRevenue(
-          any(),
-          force: any(named: 'force'),
-        ),
-      ).thenAnswer((_) async => 0);
-      // watchlist 含一檔上櫃股 → 觸發 OTC watchlist 補充
-      when(() => mockDb.getWatchlist()).thenAnswer(
-        (_) async => [
-          WatchlistEntry(symbol: '3567', createdAt: DateTime(2026, 1, 1)),
-        ],
-      );
-      when(() => mockDb.getStocksByMarket(any())).thenAnswer(
-        (_) async => [
-          StockMasterEntry(
-            symbol: '3567',
-            name: '逸昌',
-            market: 'TPEx',
-            isActive: true,
-            updatedAt: DateTime(2026, 7, 8),
-          ),
-        ],
-      );
-      // OTC 估值 generic 失敗（syncer 內部收集、不 throw）
-      when(
-        () => mockFundamental.syncOtcValuation(
-          any(),
-          date: any(named: 'date'),
-          force: any(named: 'force'),
-        ),
-      ).thenThrow(Exception('OTC valuation broken'));
-      when(
-        () => mockFundamental.syncOtcRevenue(any(), force: any(named: 'force')),
-      ).thenAnswer((_) async => 0);
+      return stubFundamentalSources(MockFundamentalRepository());
+    }
 
-      final service = buildService(fundamental: mockFundamental);
-      final result = await service.runDailyUpdate(forDate: tradingDay);
+    test('估值與營收的來源失敗（FundamentalSyncer 內部收集）：每一個都轉發到 result.errors', () async {
+      final repo = fundamental();
+      when(
+        () => repo.syncOtcValuation(any()),
+      ).thenThrow(const NetworkException('斷線'));
+      when(
+        () => repo.syncRevenueFiles(),
+      ).thenThrow(const NetworkException('月營收來源連不上'));
+
+      final result = await buildService(
+        fundamental: repo,
+      ).runDailyUpdate(forDate: tradingDay);
 
       expect(result.success, isTrue);
-      expect(result.errors, anyElement(contains('上櫃自選估值')));
+      expect(result.hasRateLimitError, isFalse);
+      expect(result.errors.where((e) => e.startsWith('基本面同步失敗: ')), [
+        contains('上櫃估值'),
+        contains('月營收檔案'),
+      ]);
+    });
+
+    test('估值來源被限流：中止整輪並標記限流', () async {
+      final repo = fundamental();
+      when(
+        () => repo.syncAllMarketValuation(),
+      ).thenThrow(const RateLimitException('429'));
+      final marketData = MockMarketDataRepository();
+
+      final result = await buildService(
+        fundamental: repo,
+        marketData: marketData,
+      ).runDailyUpdate(forDate: tradingDay);
+
+      expect(result.hasRateLimitError, isTrue);
+      verifyNever(() => marketData.syncMarketWideBalanceSheets());
+    });
+
+    test('上櫃估值拿到這輪的資料日', () async {
+      final repo = fundamental();
+      await buildService(fundamental: repo).runDailyUpdate(forDate: tradingDay);
+      verify(() => repo.syncOtcValuation(tradingDay)).called(1);
     });
   });
 
@@ -1476,19 +1458,8 @@ void main() {
       marketData = MockMarketDataRepository();
     });
 
-    MockFundamentalRepository fundamental() {
-      final mock = MockFundamentalRepository();
-      when(
-        () => mock.syncAllMarketValuation(any(), force: any(named: 'force')),
-      ).thenAnswer((_) async => 0);
-      when(
-        () => mock.syncAllMarketRevenue(any(), force: any(named: 'force')),
-      ).thenAnswer((_) async => 0);
-      return mock;
-    }
-
     Future<UpdateResult> run() => buildService(
-      fundamental: fundamental(),
+      fundamental: stubFundamentalSources(MockFundamentalRepository()),
       marketData: marketData,
     ).runDailyUpdate(forDate: tradingDay);
 
@@ -1879,9 +1850,9 @@ void main() {
     });
   });
 
-  // 步驟 6.6 除權除息排在 5.5 未定案重抓與 6.5 上櫃候選補充之後、評分之前：
-  // 前兩步抓的是本輪評分要用的資料，不能被除權除息的限流擋掉；5.5 撞到限流
-  // 時 6.6 不再打 TWSE。
+  // 步驟 6.6 除權除息排在 5.5 未定案重抓與 5.6 財報之後、評分之前：前兩步抓
+  // 的是本輪評分要用的資料，不能被除權除息的限流擋掉；5.5 撞到限流時 6.6
+  // 不再打 TWSE。
   group('步驟 6.6 的位置', () {
     void stubDividendDb() {
       when(
@@ -1976,49 +1947,6 @@ void main() {
             verify(call).called(1);
           }
         }
-      });
-    }
-
-    for (final dividendLimited in [false, true]) {
-      test('6.6 ${dividendLimited ? '限流' : '正常'}：6.5 上櫃候選補充照常執行', () async {
-        final mockTpex = MockTpexClient();
-        when(
-          () => mockTdcc.getAllHoldingDistribution(),
-        ).thenAnswer((_) async => {});
-        when(() => mockDb.getAllActiveStocks()).thenAnswer((_) async => []);
-        stubDividendDb();
-        when(
-          () => mockTpex.getShareholderMeetings(),
-        ).thenAnswer((_) async => []);
-        when(() => mockTpex.getInsiderTransfers()).thenAnswer((_) async => []);
-        final exRight = when(
-          () => mockTpex.getExRightResults(
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        );
-        if (dividendLimited) {
-          exRight.thenThrow(const RateLimitException('redirect loop'));
-        } else {
-          exRight.thenAnswer((_) async => []);
-        }
-        // 讓候選非空，6.5 才會走到回報進度那一步
-        when(
-          () => mockDb.getSymbolsWithSufficientData(
-            minDays: any(named: 'minDays'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenAnswer((_) async => ['6488']);
-
-        final messages = <String>[];
-        final result = await buildService(tpex: mockTpex).runDailyUpdate(
-          forDate: tradingDay,
-          onProgress: (_, _, m) => messages.add(m),
-        );
-
-        expect(messages, contains('補充上櫃資料'));
-        expect(result.hasRateLimitError, dividendLimited);
       });
     }
   });

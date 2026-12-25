@@ -53,19 +53,17 @@ class MopsMonthlyRevenue {
 /// 公開資訊觀測站(舊版 `mopsov.twse.com.tw`)client:月營收、上櫃 ETF 外資持股、
 /// 過去各季的權益總計。
 ///
-/// **為什麼需要它**:TWSE openapi 彙總表(t187ap05_L)是月批式——申報期
-/// (每月 1~10 日)結束後才切換到新月份;而 MOPS 的 t21sc03 CSV 在申報期
-/// **逐日填充**(2026-08-03 晚間實測:7 月已 35 家上市)。接這個來源讓
-/// 營收訊號在公布當晚觸發,不用等到 10 日後一次補考。
+/// **月營收為什麼走這裡**：openapi 的彙總表只有最新一個月，申報期（每月 1～10
+/// 日）結束後才換月；這裡的 t21sc03 每個月一個檔案，從 2013 年 1 月到現在，
+/// 申報期間逐日增加。舊月份的檔案也會一直更新：補申報、更正，還有新掛牌公司
+/// 掛牌之前的月份。
 ///
-/// **已知風險與對策**:mopsov 是官方舊版過渡站,可能隨時關站——呼叫端
-/// 一律 fail-soft:月營收掛了就退回等 openapi 的現狀,ETF 外資持股掛了就
-/// 只缺 ETF。新版 MOPS 的靜態頁已下架(404),故只有舊版這條路。
+/// **已知風險**：mopsov 是官方舊版過渡站，可能關站；新版的靜態頁已下架（404）。
+/// 關站後最新月的營收退回 openapi。
 ///
-/// **解析策略**:CSV 是 big5 編碼,但所需欄位(代號/年月/營收/增減率)
-/// 全為 ASCII——以 latin-1 解碼(不會拋錯),中文欄(公司名稱/產業別)
-/// 變亂碼但根本不讀,名稱 DB 主檔本來就有。零 big5 依賴,tool 鏈純 Dart
-/// 安全。
+/// **解析策略**：t21sc03 是帶 BOM 的 UTF-8、t13sa150 是 Big5，需要的欄位（代號、
+/// 年月、數字）都是 ASCII，所以一律用 latin-1 解碼（不會拋錯）；中文欄變亂碼
+/// 但不讀，名稱主檔本來就有。
 class MopsClient {
   MopsClient({Dio? dio})
     : _dio =
@@ -79,27 +77,29 @@ class MopsClient {
 
   static const _tag = 'MOPS';
 
-  /// 取得申報期間的當月營收(已申報公司,逐日累積)
-  Future<List<MopsMonthlyRevenue>> getInProgressRevenue({
+  /// 某個月整個市場的月營收。申報期間只有已申報的公司；還沒有人申報（檔案
+  /// 只有標題列）或沒有這個檔案（404）時回空清單。
+  Future<List<MopsMonthlyRevenue>> getMonthlyRevenue({
     required int year,
     required int month,
     required MopsMarket market,
   }) {
-    return MarketClientMixin.executeRequest(_tag, '公布期營收', () async {
-      final rocYear = year - 1911;
-      final path = '/nas/t21/${market.name}/t21sc03_${rocYear}_$month.csv';
-      final response = await _dio.get<List<int>>(path);
-
-      if (response.statusCode != 200 || response.data == null) {
-        throw ApiException(
-          '$_tag CSV error: ${response.statusCode}',
-          response.statusCode,
-        );
+    return MarketClientMixin.executeRequest(_tag, '月營收', () async {
+      final path = '/nas/t21/${market.name}/t21sc03_${year - 1911}_$month.csv';
+      final response = await _dio.get<List<int>>(
+        path,
+        options: Options(
+          validateStatus: (status) => status == 200 || status == 404,
+        ),
+      );
+      if (response.statusCode == 404) return const [];
+      if (response.data == null) {
+        throw ApiException('$_tag CSV error: empty body', response.statusCode);
       }
       final rows = parseRevenueCsv(response.data!, year: year, month: month);
-      AppLogger.info(
+      AppLogger.debug(
         _tag,
-        '公布期營收 $year/$month(${market.name}): ${rows.length} 家已申報',
+        '月營收 $year/$month(${market.name}): ${rows.length} 家',
       );
       return rows;
     });
@@ -114,6 +114,9 @@ class MopsClient {
   ///    MoM%/YoY% 與 CSV 給的值比對——欄序漂移時重算必對不上,失配列
   ///    超過容忍度即 [FormatException] 整批拒收。這驗的是語意不是形狀,
   ///    任何欄位錯位都逃不掉。
+  ///
+  /// 證券、投資公司的月營收可以是負的；增減率一律除以基期的絕對值（2013～
+  /// 2026 年全部檔案的五十八萬個增減率都符合）。
   @visibleForTesting
   static List<MopsMonthlyRevenue> parseRevenueCsv(
     List<int> bytes, {
@@ -138,7 +141,7 @@ class MopsClient {
       final code = fields[2].trim();
       if (!RegExp(r'^\d{4}$').hasMatch(code)) continue;
       final revenue = double.tryParse(fields[5]);
-      if (revenue == null || revenue < 0) continue;
+      if (revenue == null) continue;
 
       final prevRevenue = double.tryParse(fields[6]);
       final lastYearRevenue = double.tryParse(fields[7]);
@@ -147,15 +150,14 @@ class MopsClient {
 
       // 自洽檢核:重算增減率 vs CSV 給的值(容忍浮點誤差 0.5 個百分點)
       var rowInconsistent = 0;
-      if (prevRevenue != null && prevRevenue > 0 && mom != null) {
+      for (final (base, given) in [
+        (prevRevenue, mom),
+        (lastYearRevenue, yoy),
+      ]) {
+        if (base == null || base == 0 || given == null) continue;
         checked++;
-        final expected = (revenue - prevRevenue) / prevRevenue * 100;
-        if ((expected - mom).abs() > 0.5) rowInconsistent++;
-      }
-      if (lastYearRevenue != null && lastYearRevenue > 0 && yoy != null) {
-        checked++;
-        final expected = (revenue - lastYearRevenue) / lastYearRevenue * 100;
-        if ((expected - yoy).abs() > 0.5) rowInconsistent++;
+        final expected = (revenue - base) / base.abs() * 100;
+        if ((expected - given).abs() > 0.5) rowInconsistent++;
       }
       inconsistent += rowInconsistent;
       // 逐列剔除(2026-08-05 複審 Low #3):MoM 與 YoY **雙雙**失配的列

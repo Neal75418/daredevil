@@ -14144,13 +14144,13 @@ class $MarketDayFetchTable extends i2.MarketDayFetch
 
 class MarketDayFetchEntry extends i0.DataClass
     implements i0.Insertable<i1.MarketDayFetchEntry> {
-  /// `MarketDataset.code`
+  /// `MarketDataset.code`，或月營收檔案的 `monthlyRevenueDataset`
   final String dataset;
 
   /// `MarketCode.twse`／`MarketCode.tpex`
   final String market;
 
-  /// 資料日（與 daily_price.date 同樣正規化為當地午夜）
+  /// 資料日（與 daily_price.date 同樣正規化為當地午夜）；月營收是那個月的 1 日
   final DateTime date;
 
   /// 抓取時間：台北牆鐘（`AppClock.now()`），取本輪更新開始的時刻。

@@ -591,13 +591,13 @@ class InsiderTransfer extends Table {
 /// 抓取不代表那天整個市場已抓過。
 @DataClassName('MarketDayFetchEntry')
 class MarketDayFetch extends Table {
-  /// `MarketDataset.code`
+  /// `MarketDataset.code`，或月營收檔案的 `monthlyRevenueDataset`
   TextColumn get dataset => text()();
 
   /// `MarketCode.twse`／`MarketCode.tpex`
   TextColumn get market => text()();
 
-  /// 資料日（與 daily_price.date 同樣正規化為當地午夜）
+  /// 資料日（與 daily_price.date 同樣正規化為當地午夜）；月營收是那個月的 1 日
   DateTimeColumn get date => dateTime()();
 
   /// 抓取時間：台北牆鐘（`AppClock.now()`），取本輪更新開始的時刻。
