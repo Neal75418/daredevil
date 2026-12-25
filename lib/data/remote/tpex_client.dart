@@ -1225,7 +1225,7 @@ class TpexClient {
   /// 端點: /openapi/v1/mopsfin_t187ap05_O
   ///
   /// 回傳所有上櫃公司的月營收資料，包含月增率和年增率。
-  /// 一次 API 呼叫取得全市場資料，取代 FinMind 批次 API。
+  /// 一次 API 呼叫取得全市場資料。
   Future<List<TpexMonthlyRevenue>> getAllMonthlyRevenue() {
     return MarketClientMixin.executeRequest(_tag, '月營收', () async {
       const cacheKey = 'monthlyRevenue';

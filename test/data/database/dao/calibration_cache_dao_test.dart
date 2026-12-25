@@ -35,15 +35,14 @@ void main() {
     test(
       'existing unrelated app_settings do not pollute calibration',
       () async {
-        // 模擬 FINMIND_TOKEN 已存在
-        await db.setSetting('finmind.token', 'eyJ-test-token');
+        await db.setSetting('institutional_data_version', 'v1');
 
         final cached = await db.getCachedCalibration();
 
         expect(cached.version, isNull);
         expect(cached.shortJson, isNull);
-        // FINMIND_TOKEN 仍然存在
-        expect(await db.getSetting('finmind.token'), 'eyJ-test-token');
+        // 別的設定不受影響
+        expect(await db.getSetting('institutional_data_version'), 'v1');
       },
     );
   });

@@ -98,7 +98,7 @@ _See what changed, without noise._
 ```mermaid
 flowchart LR
     subgraph EXT["外部資料源"]
-        API["TWSE · TPEx<br/>FinMind · TDCC"]
+        API["TWSE · TPEx<br/>TDCC · MOPS"]
         RSS["RSS 新聞"]
     end
 
@@ -148,7 +148,7 @@ lib/
 │   └── utils/           # Logger, TaiwanCalendar, DateContext, RequestDeduplicator, LruCache
 ├── data/
 │   ├── database/        # Drift SQLite (tables + DAOs) + CacheWarmup
-│   ├── remote/          # TWSE, TPEX, FinMind, TDCC, MOPS, 盤中報價, RSS clients
+│   ├── remote/          # TWSE, TPEX, TDCC, MOPS, 盤中報價, RSS clients
 │   ├── repositories/    # Repository 實作 + price source / filter helpers
 │   └── models/          # API DTOs（JSON serialization）
 ├── domain/

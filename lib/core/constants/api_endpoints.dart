@@ -267,17 +267,6 @@ abstract final class ApiEndpoints {
       'https://openapi.tdcc.com.tw/v1/opendata/1-5';
 
   // ==================================================
-  // FinMind
-  // ==================================================
-
-  /// FinMind API 基礎 URL
-  static const String finmindBaseUrl =
-      'https://api.finmindtrade.com/api/v4/data';
-
-  /// FinMind 網站（供使用者註冊 Token）
-  static const String finmindWebsite = 'https://finmindtrade.com/';
-
-  // ==================================================
   // RSS 新聞來源
   // ==================================================
 

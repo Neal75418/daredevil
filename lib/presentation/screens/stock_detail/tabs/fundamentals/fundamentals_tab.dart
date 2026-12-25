@@ -86,7 +86,7 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
     final per = fundamentals.latestPER;
     final valuationAsOf = StockPatterns.isEtfCode(widget.symbol) || per == null
         ? null
-        : DataAsOfRule.daily(DateTime.tryParse(per.date), asOf);
+        : DataAsOfRule.daily(per.date, asOf);
     final quarter = DataAsOfRule.quarterly(
       fundamentals.latestQuarterDate,
       asOf,
@@ -223,9 +223,7 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
         Expanded(
           child: MetricCard(
             label: 'P/E',
-            value: per != null && per.per > 0
-                ? per.per.toStringAsFixed(1)
-                : '-',
+            value: _positiveOrDash(per?.per, (v) => v.toStringAsFixed(1)),
             icon: Icons.analytics,
             accentColor: _kPerColor(brightness),
             subtitle: 'stockDetail.perLabel'.tr(),
@@ -235,9 +233,7 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
         Expanded(
           child: MetricCard(
             label: 'P/B',
-            value: per != null && per.pbr > 0
-                ? per.pbr.toStringAsFixed(2)
-                : '-',
+            value: _positiveOrDash(per?.pbr, (v) => v.toStringAsFixed(2)),
             icon: Icons.account_balance,
             accentColor: _kPbrColor(brightness),
             subtitle: 'stockDetail.pbrLabel'.tr(),
@@ -249,18 +245,24 @@ class _FundamentalsTabState extends ConsumerState<FundamentalsTab> {
     );
   }
 
+  /// 估值沒有值或 ≤ 0（虧損公司沒有本益比、沒配息的殖利率是 0）顯示「-」
+  static String _positiveOrDash(
+    double? value,
+    String Function(double) format,
+  ) => value != null && value > 0 ? format(value) : '-';
+
   /// 殖利率卡：一般股票用官方估值；ETF 沒有官方估值，改顯示近一年殖利率
   Widget _buildYieldCard(
     FundamentalsState fundamentals,
     Brightness brightness,
   ) {
     if (!StockPatterns.isEtfCode(widget.symbol)) {
-      final per = fundamentals.latestPER;
       return MetricCard(
         label: 'stockDetail.yield'.tr(),
-        value: per != null && per.dividendYield > 0
-            ? '${per.dividendYield.toStringAsFixed(2)}%'
-            : '-',
+        value: _positiveOrDash(
+          fundamentals.latestPER?.dividendYield,
+          (v) => '${v.toStringAsFixed(2)}%',
+        ),
         icon: Icons.percent,
         accentColor: _kYieldColor(brightness),
         subtitle: 'stockDetail.yieldLabel'.tr(),

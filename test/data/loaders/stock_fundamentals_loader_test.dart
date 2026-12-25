@@ -119,7 +119,7 @@ void main() {
       final result = await loader.loadAll('2330');
 
       expect(result.latestPER!.per, 25.0);
-      expect(result.latestPER!.date, '2026-02-13');
+      expect(result.latestPER!.date, DateTime(2026, 2, 13));
       verify(
         () => mockDb.getValuationHistory(
           '2330',
@@ -147,7 +147,7 @@ void main() {
           any(),
           startDate: any(named: 'startDate'),
         ),
-      ).thenThrow(Exception('DB error'));
+      ).thenAnswer((_) async => throw Exception('DB error'));
       when(
         () => mockDb.getMonthlyRevenueHistory(
           any(),
@@ -208,7 +208,7 @@ void main() {
           any(),
           startDate: any(named: 'startDate'),
         ),
-      ).thenThrow(Exception('DB error'));
+      ).thenAnswer((_) async => throw Exception('DB error'));
       when(
         () => mockDb.getValuationHistory(
           any(),
@@ -383,7 +383,9 @@ void main() {
     });
 
     test('handles EPS error gracefully', () async {
-      when(() => mockDb.getEPSHistory(any())).thenThrow(Exception('DB error'));
+      when(
+        () => mockDb.getEPSHistory(any()),
+      ).thenAnswer((_) async => throw Exception('DB error'));
 
       final result = await loader.loadAll('2330');
 

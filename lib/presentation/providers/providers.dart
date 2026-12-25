@@ -2,17 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/utils/lru_cache.dart';
-import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/app_database_flutter.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:dio/dio.dart';
 
 import 'package:daredevil/data/network/calibration_updater.dart';
-import 'package:daredevil/data/remote/api_budget_tracker.dart';
-import 'package:daredevil/data/remote/shared_prefs_api_budget_store.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
-import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/data/remote/rss_parser.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
@@ -21,7 +16,6 @@ import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
 import 'package:daredevil/data/repositories/price_repository.dart';
-import 'package:daredevil/data/repositories/settings_repository.dart';
 import 'package:daredevil/data/repositories/stock_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
@@ -29,7 +23,6 @@ import 'package:daredevil/data/repositories/event_repository.dart';
 import 'package:daredevil/data/repositories/portfolio_repository.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/cache_warmup_service.dart';
-import 'package:daredevil/domain/services/api_connection_service.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
 import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/update_service.dart';
@@ -66,74 +59,6 @@ final cachedDbProvider = Provider<CachedDatabaseAccessor>((ref) {
     db: ref.watch(databaseProvider),
     cache: ref.watch(batchCacheProvider),
   );
-});
-
-/// M3：跨 syncer 共享的 API 預算追蹤器（per-vendor + process-local +
-/// sliding 1hr）。目前僅 FinMindClient 整合（free-tier 600/hr 是實際
-/// bottleneck），其他 vendor 後續視 PR 推進。
-final apiBudgetTrackerProvider = Provider<ApiBudgetTracker>((ref) {
-  // store 讓計數跨 app 重啟延續。**呼叫端必須在第一次 API 呼叫之前
-  // `await restore()`**（見 main.dart）——建構與 checkBudget 都是同步的，
-  // fire-and-forget 會讓早期呼叫看到空狀態，那正是本功能要修的 bug。
-  return ApiBudgetTracker(
-    clock: ref.watch(appClockProvider),
-    store: const SharedPrefsApiBudgetStore(),
-  );
-});
-
-/// 目前生效的 FinMind token（記憶體中的唯一來源）。
-///
-/// 啟動時由 main 從安全儲存載入；設定頁存／清 token 時更新。
-/// [finMindClientProvider] watch 它，所以 client 不論因何重建都帶著當下的 token。
-class FinMindTokenNotifier extends Notifier<String?> {
-  @override
-  String? build() => null;
-
-  /// 設定目前的 token。格式無效時以匿名模式運作。
-  ///
-  /// 🚨 驗證必須在這裡：client 以建構子收 token、不經 setter 的驗證。
-  /// FINMIND_TOKEN 環境變數與舊版遷移來源未必驗過（repository 註明不 trim），
-  /// 帶換行的 token 放進 header 會讓每個請求都失敗，錯誤字串還含 token 原文。
-  /// 空字串不必特別處理：FinMindClient.hasToken 已視同沒有 token。
-  void set(String? token) {
-    if (token != null &&
-        token.isNotEmpty &&
-        !FinMindClient.isValidTokenFormat(token)) {
-      AppLogger.warning('FinMindToken', 'token 格式無效，以匿名模式運作');
-      state = null;
-      return;
-    }
-    state = token;
-  }
-
-  /// App 啟動時從安全儲存載入。讀取失敗不影響啟動，以匿名模式運作。
-  Future<void> loadFrom(SettingsRepository repo) async {
-    try {
-      set(await repo.getFinMindToken());
-    } catch (e) {
-      AppLogger.warning('FinMindToken', '載入 FinMind Token 失敗', e);
-    }
-  }
-}
-
-final finMindTokenProvider = NotifierProvider<FinMindTokenNotifier, String?>(
-  FinMindTokenNotifier.new,
-);
-
-/// FinMind API 客戶端（用於取得歷史資料）
-///
-/// 當使用者變更快取時間設定時，此 provider 會被 invalidate 並重建；
-/// `ref.onDispose` 呼叫 `client.close()` 釋放舊 Dio 連線與 LRU cache，
-/// 避免每次設定變動都洩漏一個底層 socket。
-final finMindClientProvider = Provider<FinMindClient>((ref) {
-  final cacheDuration = ref.watch(cacheDurationProvider);
-  final client = FinMindClient(
-    token: ref.watch(finMindTokenProvider),
-    cacheTtl: Duration(minutes: cacheDuration),
-    budgetTracker: ref.watch(apiBudgetTrackerProvider),
-  );
-  ref.onDispose(client.close);
-  return client;
 });
 
 /// TWSE 開放資料客戶端（用於取得每日全市場上市價格）
@@ -247,11 +172,6 @@ final analysisRepositoryProvider = Provider<AnalysisRepository>((ref) {
   );
 });
 
-/// 設定資料儲存庫 Provider（使用安全儲存空間存放敏感資料）
-final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
-  return SettingsRepository(database: ref.watch(databaseProvider));
-});
-
 /// 市場資料儲存庫 Provider（第一階段：擴展市場資料）
 final marketDataRepositoryProvider = Provider<MarketDataRepository>((ref) {
   return MarketDataRepository(database: ref.watch(databaseProvider));
@@ -298,11 +218,6 @@ final dataSyncServiceProvider = Provider<DataSyncService>((ref) {
   return const DataSyncService();
 });
 
-/// API 連線測試服務 Provider
-final apiConnectionServiceProvider = Provider<ApiConnectionService>((ref) {
-  return const ApiConnectionService();
-});
-
 /// 更新服務 Provider
 ///
 /// 透過 [UpdateServiceFactory] 統一裝配，避免與 BackgroundUpdateService
@@ -310,7 +225,6 @@ final apiConnectionServiceProvider = Provider<ApiConnectionService>((ref) {
 final updateServiceProvider = Provider<UpdateService>((ref) {
   return UpdateServiceFactory.build(
     database: ref.watch(databaseProvider),
-    finMindClient: ref.watch(finMindClientProvider),
     twseClient: ref.watch(twseClientProvider),
     tpexClient: ref.watch(tpexClientProvider),
     tdccClient: ref.watch(tdccClientProvider),

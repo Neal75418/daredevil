@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'package:daredevil/app/app_lifecycle_coordinator.dart';
+import 'package:daredevil/app/legacy_api_token_cleanup.dart';
 import 'package:daredevil/app/router.dart';
 import 'package:daredevil/app/sentry_redaction.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
@@ -69,25 +69,8 @@ void main() async {
   // 內處理（見 shouldTriggerColdStartUpdate）。
   TodayNotifier.autoColdStartUpdateEnabled = true;
 
-  // 從安全儲存載入 FinMind API Token
-  await _initializeFinMindToken(container);
-
-  // 讀回上一輪的 API 配額計數與 cooldown。**必須 await**：tracker 建構與
-  // checkBudget 都是同步的，fire-and-forget 會讓早期呼叫看到空狀態。
-  // 不做的話重啟即歸零，而 FinMind 伺服器端的 hourly 額度不會忘記——
-  // 2026-07-27 實測重啟後本地計數 42/600、伺服器直接回 402。
-  final budgetRestore = await container
-      .read(apiBudgetTrackerProvider)
-      .restore();
-  if (budgetRestore.restoredCalls > 0 ||
-      budgetRestore.cooldownVendors.isNotEmpty) {
-    AppLogger.info(
-      'ApiBudgetTracker',
-      '配額狀態已還原: ${budgetRestore.restoredCalls} 次呼叫在窗內'
-          '${budgetRestore.cooldownVendors.isEmpty ? "" : "，cooldown 中: "
-                    '${budgetRestore.cooldownVendors.map((v) => v.name).join(",")}'}',
-    );
-  }
+  // 不等它：清除慢或失敗都不該擋住啟動
+  unawaited(purgeLegacyApiToken());
 
   // 檢查是否已完成引導流程
   await initOnboardingStatus();
@@ -228,11 +211,6 @@ Future<String> _loadAppVersion() async {
   }
 }
 
-/// 從安全儲存載入 FinMind API Token（失敗或格式無效皆以匿名模式運作）
-Future<void> _initializeFinMindToken(ProviderContainer container) => container
-    .read(finMindTokenProvider.notifier)
-    .loadFrom(container.read(settingsRepositoryProvider));
-
 class DaredevilApp extends ConsumerStatefulWidget {
   const DaredevilApp({super.key});
 
@@ -249,10 +227,6 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
       AppLogger.info('Lifecycle', '離開超過門檻，重新載入資料');
       ref.read(todayProvider.notifier).reloadAfterResume();
     },
-    flushBudget: () =>
-        ref.read(apiBudgetTrackerProvider).flush().catchError((Object e) {
-          AppLogger.warning('ApiBudgetTracker', 'flush 失敗', e);
-        }),
     stopIntraday: () => ref.read(intradayMonitorProvider.notifier).stop(),
     startIntraday: () => ref.read(intradayMonitorProvider.notifier).start(),
     onAppVisibilityChanged: (visible) {
@@ -290,10 +264,6 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
       _lifecycle.onStateChanged(state, DeviceTime.now());
-
-  /// 桌面結束 App（macOS Cmd+Q）：engine 等回覆才結束，落盤能在退出前完成
-  @override
-  Future<AppExitResponse> didRequestAppExit() => _lifecycle.onExitRequested();
 
   @override
   Widget build(BuildContext context) {

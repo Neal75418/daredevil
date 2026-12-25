@@ -97,9 +97,6 @@ class FakeSettingsNotifier extends SettingsNotifier {
   void setLimitAlerts(bool value) {}
 
   @override
-  void setCacheDurationMinutes(int minutes) {}
-
-  @override
   void setAutoUpdateEnabled(bool value) {}
 }
 

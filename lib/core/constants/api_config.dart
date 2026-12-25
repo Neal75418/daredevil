@@ -18,21 +18,12 @@ abstract final class ApiConfig {
   /// TWSE 接收超時（秒）
   static const int twseReceiveTimeoutSec = 60;
 
-  /// FinMind 連線超時（秒）
-  static const int finmindConnectTimeoutSec = 30;
-
-  /// FinMind 接收超時（秒）
-  static const int finmindReceiveTimeoutSec = 30;
-
   /// TDCC 快取 TTL（分鐘）— 週資料，60 分鐘已足夠
   static const int tdccCacheTtlMin = 60;
 
   // ==================================================
   // 請求延遲設定（避免過度請求）
   // ==================================================
-
-  /// FinMind 批次請求基礎延遲（毫秒）
-  static const int finmindBaseDelayMs = 500;
 
   /// 價格資料批次查詢延遲（毫秒）
   static const int priceBatchQueryDelayMs = 250;
@@ -120,16 +111,6 @@ abstract final class ApiConfig {
   /// 日期」這個情況以天數上界補回。放寬到 7 天以涵蓋連假。
   static const int tpexDayTradingMaxStaleDays = 7;
 
-  /// 上櫃當沖歷史回補的流動性門檻（20 日中位成交值，NTD）
-  ///
-  /// 沿用 `RuleParams.liquidityMinMedianTurnoverNtd` 的 3,000 萬——回補只需要
-  /// 涵蓋「會進評分候選」的股票，而候選本來就套同一道門檻。上櫃約 248 檔
-  /// 達標；對照組是上市 1,249 檔裡實際觸發過當沖規則的只有 113 檔。
-  static const double dayTradingBackfillMinMedianTurnover = 30000000;
-
-  /// Syncer 批次大小（每批並行處理的股票數）
-  static const int syncerBatchSize = 10;
-
   /// 歷史價格同步連續失敗批次上限（斷路器閾值）
   ///
   /// 連續失敗達此值時中止同步，避免在網路或 API 異常時持續耗費配額。
@@ -215,7 +196,7 @@ abstract final class ApiConfig {
   /// 單次更新最多回補幾個缺漏日
   ///
   /// 每天最多 3 次呼叫（當沖 1 TWSE + 融資 1 TWSE + 1 TPEx），皆為免費
-  /// 公開端點、不吃 FinMind 配額。5 天 → ≤15 次呼叫，約 3 次更新即可
+  /// 公開端點。5 天 → ≤15 次呼叫，約 3 次更新即可
   /// 補完目前的積欠，之後穩態每次僅 0-1 天。
   static const int tradingBackfillMaxDaysPerRun = 5;
 
@@ -427,9 +408,6 @@ abstract final class CacheConfig {
 
   /// 批次查詢快取 TTL（秒）
   static const int batchQueryTtlSec = 30;
-
-  /// FinMind API response 快取最大容量
-  static const int finmindResponseCacheMaxSize = 200;
 
   /// TWSE/TPEX market client response 快取最大容量
   static const int marketClientCacheMaxSize = 20;

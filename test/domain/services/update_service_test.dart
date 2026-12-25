@@ -6,7 +6,6 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
@@ -339,13 +338,12 @@ void main() {
   });
 
   /// 建立最小依賴的 UpdateService：
-  /// 預設只提供 tdcc client（twse/tpex/finMind 為 null → 對應 syncer 不建立），
+  /// 預設只提供 tdcc client（twse/tpex 為 null → 對應 syncer 不建立），
   /// 只提供 required repositories（institutional 等為 null → 對應 syncer 不建立）。
   /// 各測試可額外注入 tpex / fundamental 以啟用對應 syncer。
   UpdateService buildService({
     TwseClient? twse,
     TpexClient? tpex,
-    FinMindClient? finMind,
     FundamentalRepository? fundamental,
     MarketDataRepository? marketData,
     FinancialStatementSyncer? financials,
@@ -376,12 +374,7 @@ void main() {
         warning: warning,
         insider: insider,
       ),
-      clients: UpdateClients(
-        tdcc: mockTdcc,
-        twse: twse,
-        tpex: tpex,
-        finMind: finMind,
-      ),
+      clients: UpdateClients(tdcc: mockTdcc, twse: twse, tpex: tpex),
       services: UpdateServices(
         scoring: mockScoring,
         newsMentionSnapshot: newsMentionSnapshot,

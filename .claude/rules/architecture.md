@@ -42,7 +42,7 @@ flowchart TB
 | 層 | 子目錄 |
 |:--|:--|
 | `core/` | constants · exceptions · utils · extensions · l10n · services · theme |
-| `data/` | database · remote · repositories · models · loaders · network · mappers |
+| `data/` | database · remote · repositories · models · loaders · network |
 | `domain/` | models · repositories(介面) · services（含 services/rules 的 **70 rules**、services/update） |
 | `presentation/` | providers · screens · widgets · mappers（另有只放 `.gitkeep` 的空目錄 `controllers/`） |
 

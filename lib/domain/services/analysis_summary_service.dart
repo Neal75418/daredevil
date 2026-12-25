@@ -12,7 +12,6 @@ import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/signal_confluence.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
@@ -42,8 +41,8 @@ class AnalysisSummaryService {
     required DailyPriceEntry? latestPrice,
     required double? priceChange,
     required List<DailyInstitutionalEntry> institutionalHistory,
-    required List<FinMindRevenue> revenueHistory,
-    required FinMindPER? latestPER,
+    required List<MonthlyRevenueEntry> revenueHistory,
+    required StockValuationEntry? latestPER,
     required Horizon horizon,
     MarketStage? marketStage,
   }) {
@@ -454,8 +453,8 @@ class AnalysisSummaryService {
 
   List<LocalizableString> _buildSupportingData(
     List<DailyInstitutionalEntry> institutionalHistory,
-    List<FinMindRevenue> revenueHistory,
-    FinMindPER? latestPER, {
+    List<MonthlyRevenueEntry> revenueHistory,
+    StockValuationEntry? latestPER, {
     DateTime? priceDate,
     bool streakStatedByRule = false,
   }) {
@@ -566,8 +565,9 @@ class AnalysisSummaryService {
 
   /// 最新一個月的營收。依日期找、不看清單順序：個股頁傳進來的是舊到新，
   /// 比較頁是新到舊
-  static FinMindRevenue? _latestRevenue(List<FinMindRevenue> history) =>
-      history.isEmpty
+  static MonthlyRevenueEntry? _latestRevenue(
+    List<MonthlyRevenueEntry> history,
+  ) => history.isEmpty
       ? null
       : history.reduce((a, b) => b.date.compareTo(a.date) > 0 ? b : a);
 
@@ -579,8 +579,8 @@ class AnalysisSummaryService {
     DailyAnalysisEntry? analysis,
     List<DailyReasonEntry> reasons, {
     required bool hasConflict,
-    required List<FinMindRevenue> revenueHistory,
-    required FinMindPER? latestPER,
+    required List<MonthlyRevenueEntry> revenueHistory,
+    required StockValuationEntry? latestPER,
     required Horizon horizon,
   }) {
     // Stage 5c: 依 horizon 讀對應的 score + ruleScore
@@ -690,8 +690,8 @@ class AnalysisSummaryService {
   AnalysisConfidence _calculateConfidence({
     required List<DailyReasonEntry> reasons,
     required List<DailyInstitutionalEntry> institutionalHistory,
-    required List<FinMindRevenue> revenueHistory,
-    required FinMindPER? latestPER,
+    required List<MonthlyRevenueEntry> revenueHistory,
+    required StockValuationEntry? latestPER,
     required bool hasConflict,
     required int confluenceCount,
     required Horizon horizon,

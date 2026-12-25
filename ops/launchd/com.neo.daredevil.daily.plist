@@ -10,7 +10,7 @@
 	<array>
 		<string>/bin/zsh</string>
 		<string>-c</string>
-		<string>source ~/.zshrc 2&gt;/dev/null; __CLI__/daily_update/bin/daily_update</string>
+		<string>__CLI__/daily_update/bin/daily_update</string>
 	</array>
 	<key>RunAtLoad</key>
 	<false/>

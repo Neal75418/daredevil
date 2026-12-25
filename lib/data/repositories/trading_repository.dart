@@ -59,7 +59,6 @@ class TradingRepository implements ITradingRepository {
   /// 從 TWSE 同步全市場當沖資料（免費 API）
   ///
   /// 使用 TWSE 官方 API，無需 Token。
-  /// 比透過 FinMind 逐檔同步快很多。
   ///
   /// 包含新鮮度檢查以避免不必要的 API 呼叫。
   /// 設定 [force] 為 true 可略過新鮮度檢查。

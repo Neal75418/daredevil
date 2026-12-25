@@ -154,7 +154,7 @@ class PriceCalculator {
   /// 優先使用 API 提供的漲跌價差（[DailyPriceEntry.priceChange]），
   /// 確保即使歷史資料有缺口（例如跳過某日更新），漲跌幅仍正確。
   ///
-  /// 回退邏輯：若 priceChange 為 null（如 FinMind 歷史資料），
+  /// 回退邏輯：若 priceChange 為 null（如缺平盤價的除權息日），
   /// 則根據 history 中的前一日收盤價計算。
   ///
   /// 以下情況回傳 null：

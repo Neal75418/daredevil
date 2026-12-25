@@ -119,7 +119,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   ///
   /// 🚨 先重讀 DB 再判斷：App 開著時記憶體裡的資料日可能早已過時（launchd
   /// 15:30 已在 App 外寫入今天），拿舊值判斷會白跑一輪完整更新。重讀後
-  /// 仍落後交易日才跑完整更新（1–2 分鐘、耗 FinMind 額度）；否則告知
+  /// 仍落後交易日才跑完整更新（1–2 分鐘）；否則告知
   /// 「已是最新」，讓下拉有明確回饋。
   Future<void> _onPullToRefresh() async {
     // 判斷前只重讀 DB（快）。大盤要連網（最多 20 秒），等確定已是最新才
@@ -1252,10 +1252,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
 
       if (mounted) {
         if (result.hasRateLimitError) {
-          showApiRateLimitDialog(
-            context,
-            finMind: result.errors.any(isFinMindRateLimit),
-          );
+          showApiRateLimitDialog(context);
         }
 
         final theme = Theme.of(context);
@@ -1281,10 +1278,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     } catch (e) {
       if (mounted) {
         if (e is RateLimitException) {
-          showApiRateLimitDialog(
-            context,
-            finMind: isFinMindRateLimit(e.toString()),
-          );
+          showApiRateLimitDialog(context);
         }
 
         ScaffoldMessenger.of(context).showSnackBar(

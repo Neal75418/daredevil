@@ -1,7 +1,6 @@
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/financial_compare_client.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/rss_parser.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
@@ -54,7 +53,6 @@ class UpdateServiceFactory {
   /// 既有 instance 可從外部注入。
   static UpdateService build({
     required AppDatabase database,
-    required FinMindClient finMindClient,
     required TwseClient twseClient,
     required TpexClient tpexClient,
     required TdccClient tdccClient,
@@ -143,7 +141,6 @@ class UpdateServiceFactory {
         twse: twseClient,
         tpex: tpexClient,
         tdcc: tdccClient,
-        finMind: finMindClient,
       ),
       services: UpdateServices(
         ruleAccuracy:

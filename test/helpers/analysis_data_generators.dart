@@ -1,5 +1,4 @@
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 
 /// 建立測試用 DailyReasonEntry
 ///
@@ -89,16 +88,16 @@ DailyInstitutionalEntry createTestInstitutional({
   );
 }
 
-/// 建立測試用 FinMindRevenue
-FinMindRevenue createTestRevenue({
-  String stockId = 'TEST',
+/// 建立測試用 MonthlyRevenueEntry
+MonthlyRevenueEntry createTestRevenue({
+  String symbol = 'TEST',
   double revenue = 1000000,
   double? yoyGrowth,
   double? momGrowth,
 }) {
-  return FinMindRevenue(
-    stockId: stockId,
-    date: '2024-06-15',
+  return MonthlyRevenueEntry(
+    symbol: symbol,
+    date: DateTime(2024, 6, 15),
     revenue: revenue,
     revenueMonth: 6,
     revenueYear: 2024,
@@ -107,16 +106,16 @@ FinMindRevenue createTestRevenue({
   );
 }
 
-/// 建立測試用 FinMindPER
-FinMindPER createTestPER({
-  String stockId = 'TEST',
+/// 建立測試用 StockValuationEntry
+StockValuationEntry createTestPER({
+  String symbol = 'TEST',
   double per = 15.0,
   double pbr = 2.0,
   double dividendYield = 3.0,
 }) {
-  return FinMindPER(
-    stockId: stockId,
-    date: '2024-06-15',
+  return StockValuationEntry(
+    symbol: symbol,
+    date: DateTime(2024, 6, 15),
     per: per,
     pbr: pbr,
     dividendYield: dividendYield,

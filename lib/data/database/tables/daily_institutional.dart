@@ -27,7 +27,7 @@ class DailyInstitutional extends Table {
 
   /// 自營商「自行買賣」買賣超（股，不含避險）
   ///
-  /// FinMind 的 Dealer_self。自營避險部位結構性偏買，會使合計 [dealerNet]
+  /// 自營避險部位結構性偏買，會使合計 [dealerNet]
   /// 連續買超天數失真（恆正）；此欄供「自行買賣」streak 等需要真實自營主動
   /// 方向的場景使用。
   ///

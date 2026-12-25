@@ -254,7 +254,7 @@ class TodayNotifier extends Notifier<TodayState> {
   ///   [DataFreshness.coldStartRetryThrottleMinutes]
   ///
   /// 新鮮度曾用「距上次成功 ≥6 小時」：交易日早上昨晚已更新到昨天收盤、
-  /// 落後 0 天，卻因 11.5h ≥ 6h 白跑一輪、燒 FinMind 額度（2026-09-25 改）。
+  /// 落後 0 天，卻因 11.5h ≥ 6h 白跑一輪（2026-09-25 改）。
   /// 失敗的嘗試只擋節流時間，不可冒充「資料已新」。
   @visibleForTesting
   static bool shouldTriggerColdStartUpdate({
@@ -271,7 +271,7 @@ class TodayNotifier extends Notifier<TodayState> {
     }
     // 收斂：應有資料日的就緒時間之後已成功跑過一輪仍落後＝來源就是沒有
     // 這天（颱風臨時停市未入日曆、_maxYear 後的平日假日）。不收斂的話每
-    // 60 分鐘白跑一輪、燒 FinMind 額度，等應有資料日往前推進才重新判斷。
+    // 60 分鐘白跑一輪，等應有資料日往前推進才重新判斷。
     final expected = TaiwanCalendar.expectedLatestTradingDataDate(now);
     final readyAt = DateTime(
       expected.year,

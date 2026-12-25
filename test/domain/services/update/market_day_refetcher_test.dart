@@ -348,7 +348,7 @@ void main() {
     });
 
     test('追蹤起始日不存在時寫入今天，且不回頭抓舊日子', () async {
-      await db.deleteSetting(MarketDayRefetcher.trackingSinceKey);
+      await db.delete(db.appSettings).go();
       await refetcher.refetchPending(today: today, ledger: ledger);
       expect(calls, isEmpty);
       expect(

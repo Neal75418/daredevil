@@ -15,7 +15,6 @@ import 'package:daredevil/domain/services/price_calculator.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/institutional_zero_fill.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
@@ -606,8 +605,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   /// 重新生成 AI 智慧分析摘要（含營收/估值資料）。個股資料還沒載入過時不產生：
   /// [loadData] 完成時會帶著已載入的營收與估值一起算
   void _regenerateAiSummary({
-    required List<FinMindRevenue> revenueData,
-    required FinMindPER? latestPER,
+    required List<MonthlyRevenueEntry> revenueData,
+    required StockValuationEntry? latestPER,
   }) {
     final inputs = _summaryInputs;
     if (inputs == null) return;
@@ -623,8 +622,8 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
   /// horizon 固定 short（選擇器已於 2026-06 移除）
   StockSummary _summarize(
     _SummaryInputs inputs, {
-    required List<FinMindRevenue> revenueHistory,
-    required FinMindPER? latestPER,
+    required List<MonthlyRevenueEntry> revenueHistory,
+    required StockValuationEntry? latestPER,
   }) => const SummaryLocalizer().localize(
     const AnalysisSummaryService().generate(
       analysis: inputs.analysis,

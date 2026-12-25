@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:daredevil/core/constants/api_endpoints.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -443,27 +442,6 @@ void main() {
         TpexClient(dio: mockDio).getInsiderHoldings(),
         throwsA(isA<ParseException>()),
       );
-    });
-  });
-
-  group('FinMindClient 真實 fixture 解析', () {
-    test('TaiwanStockPrice JSON 解析', () async {
-      stubGet(jsonDecode(_fixture('finmind_taiwan_stock_price.json')));
-      final client = FinMindClient(dio: mockDio);
-
-      final prices = await client.getDailyPrices(
-        stockId: '2330',
-        startDate: '2026-07-06',
-        endDate: '2026-07-08',
-      );
-
-      expect(prices, hasLength(3));
-      final first = prices.first;
-      expect(first.stockId, '2330');
-      expect(first.date, '2026-07-06');
-      expect(first.close, 2460.0);
-      expect(first.open, 2465.0);
-      expect(first.volume, 21041918);
     });
   });
 }

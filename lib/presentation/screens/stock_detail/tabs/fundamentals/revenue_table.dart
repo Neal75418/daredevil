@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/core/utils/taiwan_date_formatter.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/revenue_stats.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart';
 
@@ -16,7 +16,7 @@ class RevenueTable extends StatelessWidget {
     required this.showROCYear,
   });
 
-  final List<FinMindRevenue> revenues;
+  final List<MonthlyRevenueEntry> revenues;
   final bool showROCYear;
 
   @override
@@ -24,7 +24,7 @@ class RevenueTable extends StatelessWidget {
     final theme = Theme.of(context);
 
     // Sort by date descending and take last 12
-    final sortedData = List<FinMindRevenue>.from(revenues)
+    final sortedData = List<MonthlyRevenueEntry>.from(revenues)
       ..sort((a, b) {
         final yearCompare = b.revenueYear.compareTo(a.revenueYear);
         if (yearCompare != 0) return yearCompare;
@@ -135,7 +135,7 @@ class RevenueTable extends StatelessWidget {
   }
 }
 
-/// [revenue] 單位為**千元**（見 `FinMindRevenue.revenue` 的欄位慣例）。
+/// [revenue] 單位為**千元**（見 `MonthlyRevenue.revenue` 的欄位註解）。
 ///
 /// 千元 → 億元 要 ÷100,000；千元 → 萬元 要 **÷10**（曾誤寫成 ÷10,000，
 /// 使該區間的數字小 1000 倍：99,976 千元（約 1 億）顯示成「10.0萬」。

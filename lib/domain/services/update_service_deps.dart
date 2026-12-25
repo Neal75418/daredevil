@@ -9,7 +9,6 @@ import 'package:daredevil/data/repositories/shareholding_repository.dart';
 import 'package:daredevil/data/repositories/stock_repository.dart';
 import 'package:daredevil/data/repositories/trading_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -54,12 +53,11 @@ class UpdateRepositories {
 
 /// [UpdateService] 的外部 API Client 依賴
 class UpdateClients {
-  const UpdateClients({this.twse, this.tpex, this.tdcc, this.finMind});
+  const UpdateClients({this.twse, this.tpex, this.tdcc});
 
   final TwseClient? twse;
   final TpexClient? tpex;
   final TdccClient? tdcc;
-  final FinMindClient? finMind;
 }
 
 /// [UpdateService] 的可選 Service 覆寫

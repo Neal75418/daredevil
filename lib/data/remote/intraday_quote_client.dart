@@ -211,7 +211,6 @@ class IntradayQuoteClient {
     return s.length > 200 ? s.substring(0, 200) : s;
   }
 
-  /// 釋放底層 HttpClient 連線池(專案其他 5 支 client 皆有,見
-  /// providers.dart 的「避免每次設定變動都洩漏一個底層 socket」)
+  /// 釋放底層 HttpClient 連線池，不洩漏 socket
   void close() => _dio.close(force: true);
 }

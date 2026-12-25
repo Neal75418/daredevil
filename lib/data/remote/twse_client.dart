@@ -1381,7 +1381,7 @@ class TwseClient {
   /// 取得上市最新一季綜合損益表(t187ap06_L_*,六業別合併)。
   ///
   /// 公布期逐日填充:誰申報了就出現誰——「最新一季財報總覽」的清單
-  /// 完整性以此官方事實為基礎,不受自家 FinMind 回補佇列進度影響
+  /// 完整性以此官方事實為基礎,不受自家財報回補進度影響
   /// (2026-08-06,沿月營收 MOPS 源同一設計原則)。
   ///
   /// 六業別 per-variant 隔離:單一業別失敗記 warning、其餘照收,全部
@@ -1440,7 +1440,6 @@ class TwseClient {
   /// 端點: https://openapi.twse.com.tw/v1/opendata/t187ap05_L
   ///
   /// 此 API 回傳所有上市公司的最新營收資料。
-  /// 比透過 FinMind 逐檔擷取快得多。
   Future<List<TwseMonthlyRevenue>> getAllMonthlyRevenue() {
     return MarketClientMixin.executeRequest(_tag, '月營收', () async {
       const cacheKey = 'monthlyRevenue';

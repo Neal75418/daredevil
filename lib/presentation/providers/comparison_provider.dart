@@ -13,7 +13,6 @@ import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/data/database/institutional_zero_fill.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
-import 'package:daredevil/data/mappers/finmind_model_mapper.dart';
 import 'package:daredevil/presentation/mappers/summary_localizer.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
@@ -269,12 +268,6 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
         final latestPrice = coreData.latestPrices[symbol];
         final priceHistory = coreData.priceHistories[symbol] ?? [];
 
-        // 將 DB Model 轉換為 API Model 供摘要服務使用
-        final finMindRevenues = FinMindModelMapper.toFinMindRevenues(
-          revenue[symbol] ?? [],
-        );
-        final finMindPER = FinMindModelMapper.toFinMindPER(valuations[symbol]);
-
         final summaryData = summaryService.generate(
           analysis: analysis,
           reasons: reasons,
@@ -284,8 +277,8 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
             latestPrice,
           ),
           institutionalHistory: institutional[symbol] ?? [],
-          revenueHistory: finMindRevenues,
-          latestPER: finMindPER,
+          revenueHistory: revenue[symbol] ?? [],
+          latestPER: valuations[symbol],
           horizon: loadHorizon,
         );
         summaries[symbol] = localizer.localize(summaryData);

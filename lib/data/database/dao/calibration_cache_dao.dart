@@ -56,7 +56,7 @@ class CachedCalibration {
 ///
 /// ## Key 命名慣例
 ///
-/// 以 `calibration.` 前綴區隔其他 app_settings 用途（例如 `finmind.token`）。
+/// 以 `calibration.` 前綴區隔其他 app_settings 用途（例如 `institutional_data_version`）。
 /// 這個前綴不是魔術字串 —— 所有呼叫都走這個 mixin，上層程式碼不該
 /// 直接 hardcode key 名稱。
 mixin CalibrationCacheDaoMixin on $AppDatabase {

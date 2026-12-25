@@ -38,7 +38,6 @@ void main() {
 - 測試預設字型 FlutterTest 每個字（含數字、「…」）都是字級見方的方塊，量不出真實文字寬度；沒指定 `fontFamily` 的文字一律用它，`FontLoader` 載同名字型也換不掉。要量真實寬度時，用 `FontLoader` 把系統字型載成 `'Roboto'`（測試主題的字族），並讓被測文字從 `Theme` 取字族（熱力圖 painter 即如此）
 - go_router：`context.push` 之後 `router.routerDelegate.currentConfiguration.uri` 仍是底層位置；驗 push 後的位置用 `router.state.matchedLocation`
 - `TechnicalIndicatorService` 為 plain class，直接 `new` 使用，不需 mock
-- `FinMindRevenue.date` 型別為 `String`（非 `DateTime`）
 - `PortfolioPositionData.quantity` 型別為 `double`（非 `int`）
 - 每個測試檔案自行宣告 mock classes，不使用共享 mock 檔案
 

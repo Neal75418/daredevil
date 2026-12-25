@@ -46,16 +46,6 @@ final class ParseException extends AppException {
   const ParseException(super.message, [super.cause]);
 }
 
-/// 設定相關例外（如缺少 API Token）
-final class ConfigException extends AppException {
-  const ConfigException(super.message, [super.cause]);
-}
-
-/// API Token 格式無效
-final class InvalidTokenException extends ConfigException {
-  const InvalidTokenException([super.message = 'API Token 格式無效']);
-}
-
 /// 使用者輸入驗證例外
 ///
 /// 用於 repository 邊界輸入合法性檢查（e.g. quantity <= 0、賣出超過持有）。

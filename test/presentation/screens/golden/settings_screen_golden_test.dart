@@ -52,9 +52,6 @@ class FakeSettingsNotifier extends SettingsNotifier {
   void setPriceFlash(bool value) {}
 
   @override
-  void setCacheDurationMinutes(int minutes) {}
-
-  @override
   void setAutoUpdateEnabled(bool value) {}
 }
 

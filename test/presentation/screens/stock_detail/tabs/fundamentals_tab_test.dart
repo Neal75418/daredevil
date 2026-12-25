@@ -4,8 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
-import 'package:daredevil/data/models/finmind/per.dart';
-import 'package:daredevil/data/models/finmind/revenue.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
 import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
@@ -62,9 +61,6 @@ class FakeSettingsNotifier extends SettingsNotifier {
 
   @override
   void setLimitAlerts(bool value) {}
-
-  @override
-  void setCacheDurationMinutes(int minutes) {}
 
   @override
   void setAutoUpdateEnabled(bool value) {}
@@ -190,9 +186,9 @@ void main() {
     testWidgets('shows PER values when data is present', (tester) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
-        latestPER: const FinMindPER(
-          stockId: '2330',
-          date: '2026-02-20',
+        latestPER: StockValuationEntry(
+          symbol: '2330',
+          date: DateTime(2026, 2, 20),
           per: 18.5,
           pbr: 4.32,
           dividendYield: 2.15,
@@ -206,12 +202,33 @@ void main() {
       expect(find.text('2.15%'), findsOneWidget);
     });
 
+    // 虧損公司沒有本益比、沒配息的殖利率是 0；兩者都不能顯示成數字
+    for (final (name, value) in const [('空值', null), ('0', 0.0)]) {
+      testWidgets('估值是$name → 三張卡都顯示「-」', (tester) async {
+        widenViewport(tester);
+        final state = const StockDetailState().copyWith(
+          latestPER: StockValuationEntry(
+            symbol: '2330',
+            date: DateTime(2026, 2, 20),
+            per: value,
+            pbr: value,
+            dividendYield: value,
+          ),
+        );
+        await tester.pumpWidget(buildTestWidget(stockState: state));
+        await tester.pump(const Duration(seconds: 1));
+
+        final cards = tester.widgetList<MetricCard>(find.byType(MetricCard));
+        expect(cards.map((c) => c.value), ['-', '-', '-']);
+      });
+    }
+
     testWidgets('shows revenue table when data exists', (tester) async {
       widenViewport(tester);
       final revenues = [
-        FinMindRevenue(
-          stockId: '2330',
-          date: '2026-01-10',
+        MonthlyRevenueEntry(
+          symbol: '2330',
+          date: DateTime(2026, 1, 10),
           revenue: 250000000,
           revenueMonth: 1,
           revenueYear: 2026,
@@ -238,9 +255,9 @@ void main() {
     ) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
-        latestPER: const FinMindPER(
-          stockId: '2330',
-          date: '2026-02-20',
+        latestPER: StockValuationEntry(
+          symbol: '2330',
+          date: DateTime(2026, 2, 20),
           per: 18.5,
           pbr: 4.32,
           dividendYield: 2.15,
@@ -266,9 +283,9 @@ void main() {
     ) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
-        latestPER: const FinMindPER(
-          stockId: '2330',
-          date: '2026-02-20',
+        latestPER: StockValuationEntry(
+          symbol: '2330',
+          date: DateTime(2026, 2, 20),
           per: 18.5,
           pbr: 4.32,
           dividendYield: 2.15,
@@ -371,9 +388,9 @@ void main() {
     testWidgets('一般股票：殖利率卡照舊用官方估值、不看近一年殖利率', (tester) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(
-        latestPER: const FinMindPER(
-          stockId: '2330',
-          date: '2026-02-20',
+        latestPER: StockValuationEntry(
+          symbol: '2330',
+          date: DateTime(2026, 2, 20),
           per: 18.5,
           pbr: 4.32,
           dividendYield: 2.15,
@@ -395,9 +412,9 @@ void main() {
     final twoDaysAgo = today.subtract(const Duration(days: 2));
     const noRoc = SettingsState(showROCYear: false);
 
-    FinMindPER per(DateTime date) => FinMindPER(
-      stockId: '2330',
-      date: DateContext.formatYmd(date),
+    StockValuationEntry per(DateTime date) => StockValuationEntry(
+      symbol: '2330',
+      date: date,
       per: 20,
       pbr: 5,
       dividendYield: 2,
@@ -459,30 +476,6 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('20.0'), findsOneWidget);
-      expect(dailyLabel(), findsNothing);
-    });
-
-    testWidgets('估值日期解析不了 → 不標、指標照常顯示', (tester) async {
-      widenViewport(tester);
-      const bad = FinMindPER(
-        stockId: '2330',
-        date: '',
-        per: 20,
-        pbr: 5,
-        dividendYield: 2,
-      );
-      await tester.pumpWidget(
-        buildTestWidget(
-          stockState: const StockDetailState(
-            fundamentals: FundamentalsState(latestPER: bad),
-          ),
-          basis: today,
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(tester.takeException(), isNull);
       expect(find.text('20.0'), findsOneWidget);
       expect(dailyLabel(), findsNothing);
     });

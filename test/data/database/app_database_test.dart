@@ -513,15 +513,6 @@ void main() {
         expect(value, isNull);
       });
 
-      test('delete setting', () async {
-        await db.setSetting('test_key', 'test_value');
-        await db.deleteSetting('test_key');
-
-        final value = await db.getSetting('test_key');
-
-        expect(value, isNull);
-      });
-
       test('update existing setting', () async {
         await db.setSetting('test_key', 'old_value');
         await db.setSetting('test_key', 'new_value');

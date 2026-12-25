@@ -869,7 +869,7 @@ void main() {
       );
     });
 
-    test('🚨 交易所價差缺(例如上櫃單檔走 FinMind 寫入)→ 以前一筆收盤推回價差', () async {
+    test('🚨 交易所價差缺(例如舊的上櫃價格列)→ 以前一筆收盤推回價差', () async {
       final positions = [
         createPosition(id: 1, symbol: '6488', quantity: 100, avgCost: 400),
       ];

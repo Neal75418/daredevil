@@ -1,8 +1,7 @@
 // runHeadlessUpdate 的裝配與生命週期契約(2026-08-29 稽核:13 天斷更事故
 // 的那條路徑此前零測試)。
 //
-// 測的是 runner 的**自有職責**——短路判斷、registry seed、token 注入、
-// 配額 restore/flush、DB 生命週期——不是 UpdateService 的內容(由
+// 測的是 runner 的**自有職責**——短路判斷、registry seed、DB 生命週期——不是 UpdateService 的內容(由
 // buildService seam 換成 stub;真裝配路徑沒有專屬測試——seam 與
 // UpdateServiceFactory 的簽名一致性由 runner 檔內 `_seamMatchesFactory`
 // 在編譯期守住,tool_chain_pure_dart_test 只守 import 閉包)。
@@ -17,7 +16,6 @@ import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_reg
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/api_budget_tracker.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 
 class _MockUpdateService extends Mock implements UpdateService {}
@@ -29,25 +27,15 @@ class _FixedClock implements AppClock {
   DateTime now() => fixed;
 }
 
-class _RecordingBudgetStore implements ApiBudgetStore {
-  final saves = <String>[];
-  @override
-  Future<String?> load() async => null;
-  @override
-  Future<void> save(String json) async => saves.add(json);
-}
-
 void main() {
   // 2026-08-28(五)為交易日、2026-08-30(日)非交易日
   final tradingDay = DateTime(2026, 8, 28, 7, 30);
   final sunday = DateTime(2026, 8, 30, 7, 30);
 
   late AppDatabase db;
-  late _RecordingBudgetStore store;
 
   setUp(() {
     db = AppDatabase.forTesting();
-    store = _RecordingBudgetStore();
     // 預設把 registry 綁成已載入的空表,讓 runner 的 loadWithOverride
     // no-op——避免每個測試都去讀 rootBundle 資產(T4 例外,自行 reset)
     CalibratedScoresRegistry.instance.resetForTesting();
@@ -73,12 +61,10 @@ void main() {
     await db.getAllActiveStocks();
     final result = await runHeadlessUpdate(
       database: db,
-      budgetStore: store,
       clock: _FixedClock(sunday),
       buildService:
           ({
             required database,
-            required finMindClient,
             required twseClient,
             required tpexClient,
             required tdccClient,
@@ -91,49 +77,32 @@ void main() {
     await expectDbClosed();
   });
 
-  test('交易日:token 注入到 finMind client、結果原樣傳回、flush 收尾、DB 關閉', () async {
+  test('交易日:結果原樣傳回、DB 關閉', () async {
     final mockService = _MockUpdateService();
     final canned = UpdateResult(date: tradingDay)
       ..success = true
       ..message = 'stub';
     when(() => mockService.runDailyUpdate()).thenAnswer((_) async => canned);
 
-    String? capturedToken;
     final result = await runHeadlessUpdate(
       database: db,
-      budgetStore: store,
-      finMindToken: 'test-token-12345678901234567890',
       clock: _FixedClock(tradingDay),
       buildService:
           ({
             required database,
-            required finMindClient,
             required twseClient,
             required tpexClient,
             required tdccClient,
             required rssParser,
             required clock,
-          }) {
-            capturedToken = finMindClient.token;
-            return mockService;
-          },
+          }) => mockService,
     );
 
     expect(identical(result, canned), isTrue, reason: '結果不得被包裝或改寫');
-    expect(
-      capturedToken,
-      'test-token-12345678901234567890',
-      reason: 'token 沒掛上 client = 需 token 的 syncer 整批靜默 skip',
-    );
-    expect(
-      store.saves,
-      isNotEmpty,
-      reason: '收尾 flush 丟掉尾端記帳 → 下輪超發 → 402(2026-08-01 複審)',
-    );
     await expectDbClosed();
   });
 
-  test('🚨 服務丟例外:照樣 flush + 關 DB,例外向上傳', () async {
+  test('🚨 服務丟例外:照樣關 DB,例外向上傳', () async {
     final mockService = _MockUpdateService();
     when(
       () => mockService.runDailyUpdate(),
@@ -142,12 +111,10 @@ void main() {
     await expectLater(
       runHeadlessUpdate(
         database: db,
-        budgetStore: store,
         clock: _FixedClock(tradingDay),
         buildService:
             ({
               required database,
-              required finMindClient,
               required twseClient,
               required tpexClient,
               required tdccClient,
@@ -157,7 +124,6 @@ void main() {
       ),
       throwsStateError,
     );
-    expect(store.saves, isNotEmpty, reason: 'crash 路徑最容易漏 flush');
     await expectDbClosed();
   });
 
@@ -201,12 +167,10 @@ void main() {
     ).thenAnswer((_) async => UpdateResult(date: tradingDay)..success = true);
     await runHeadlessUpdate(
       database: db,
-      budgetStore: store,
       clock: _FixedClock(tradingDay),
       buildService:
           ({
             required database,
-            required finMindClient,
             required twseClient,
             required tpexClient,
             required tdccClient,

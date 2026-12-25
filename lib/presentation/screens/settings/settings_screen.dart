@@ -9,9 +9,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:daredevil/app/background_update_service.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
-import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/screens/settings/widgets/api_token_tile.dart';
 import 'package:daredevil/presentation/screens/settings/widgets/data_management_tile.dart';
 import 'package:daredevil/presentation/widgets/common/radio_selection_dialog.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
@@ -49,11 +47,6 @@ class SettingsScreen extends ConsumerWidget {
       ),
       body: ListView(
         children: [
-          // API 區段
-          _buildSettingsSection(context, 'settings.api'.tr(), [
-            const ApiTokenTile(),
-          ]),
-
           // 主題區段
           _buildSettingsSection(context, 'settings.appearance'.tr(), [
             _buildThemeTile(context, ref, theme, settings),
@@ -123,7 +116,6 @@ class SettingsScreen extends ConsumerWidget {
               'settings.priceFlash'.tr(),
               (v) => ref.read(settingsProvider.notifier).setPriceFlash(v),
             ),
-            _buildCacheDurationTile(context, ref, theme, settings),
           ]),
 
           // 背景更新區段（僅支援平台）
@@ -356,64 +348,6 @@ class SettingsScreen extends ConsumerWidget {
         HapticFeedback.selectionClick();
         onChanged(newValue);
       },
-    );
-  }
-
-  Widget _buildCacheDurationTile(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    SettingsState settings,
-  ) {
-    final label = switch (settings.cacheDurationMinutes) {
-      15 => 'settings.cache15min'.tr(),
-      30 => 'settings.cache30min'.tr(),
-      60 => 'settings.cache60min'.tr(),
-      _ => '${settings.cacheDurationMinutes} min',
-    };
-
-    return ListTile(
-      leading: _buildIconContainer(Colors.cyan, Icons.cached_rounded),
-      title: Text('settings.cacheDuration'.tr()),
-      subtitle: Text(
-        'settings.cacheDurationDesc'.tr(),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.outline,
-        ),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: DesignTokens.spacing4),
-          Icon(
-            Icons.chevron_right,
-            size: 20,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ],
-      ),
-      onTap: () => RadioSelectionDialog.show<int>(
-        context: context,
-        title: 'settings.selectCacheDuration'.tr(),
-        options: const [15, 30, 60],
-        currentValue: settings.cacheDurationMinutes,
-        labelBuilder: (minutes) => switch (minutes) {
-          15 => 'settings.cache15min'.tr(),
-          30 => 'settings.cache30min'.tr(),
-          60 => 'settings.cache60min'.tr(),
-          _ => '$minutes min',
-        },
-        onSelected: (minutes) {
-          ref.read(settingsProvider.notifier).setCacheDurationMinutes(minutes);
-          ref.invalidate(finMindClientProvider);
-        },
-      ),
     );
   }
 

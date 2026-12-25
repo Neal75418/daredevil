@@ -1,7 +1,7 @@
 /// 對外輸出（Sentry、CLI 日誌）前遮掉秘密與個資。
 ///
 /// logger 與 Sentry 的 beforeSend／beforeBreadcrumb 共用這一份規則。
-/// 來源端（例如 FinMind token 改走 header）才是根治；這裡是最後一道防線，
+/// 來源端不把秘密放進網址才是根治；這裡是最後一道防線，
 /// 擋住「錯誤字串把 uri 或 SQL 參數原樣帶出去」這一類洩漏。
 abstract final class LogRedaction {
   /// uri query 裡的 token 參數值（到 `&`、空白或引號為止）

@@ -241,11 +241,6 @@ mixin UserDaoMixin on $AppDatabase {
     return (await getSetting(key))!;
   }
 
-  /// 刪除設定
-  Future<void> deleteSetting(String key) {
-    return (delete(appSettings)..where((t) => t.key.equals(key))).go();
-  }
-
   // ==================================================
   // 更新執行記錄操作
   // ==================================================

@@ -57,9 +57,6 @@ class FakeSettingsNotifier extends SettingsNotifier {
   void setPriceFlash(bool value) {}
 
   @override
-  void setCacheDurationMinutes(int minutes) {}
-
-  @override
   void setAutoUpdateEnabled(bool value) {}
 }
 
@@ -183,19 +180,6 @@ void main() {
 
       // PackageInfo 在測試環境未初始化，version tile 存在但 trailing 為空
       expect(find.text('settings.version'), findsOneWidget);
-    });
-
-    testWidgets('shows cache duration setting', (tester) async {
-      widenViewport(tester);
-
-      await tester.pumpWidget(
-        buildTestWidget(
-          settingsState: const SettingsState(cacheDurationMinutes: 30),
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(find.byIcon(Icons.cached_rounded), findsOneWidget);
     });
 
     testWidgets('shows back button', (tester) async {

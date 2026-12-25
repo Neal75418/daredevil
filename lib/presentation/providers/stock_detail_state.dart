@@ -1,7 +1,6 @@
 import 'package:daredevil/domain/services/price_calculator.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/core/constants/chip_strength.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
@@ -64,11 +63,11 @@ class FundamentalsState {
     this.roeQuarterDate,
   });
 
-  final List<FinMindRevenue> revenueHistory;
+  final List<MonthlyRevenueEntry> revenueHistory;
 
   /// 股利摘要；null＝尚未載入或讀取失敗（資料不完整是摘要裡的建置中）
   final DividendSummary? dividendSummary;
-  final FinMindPER? latestPER;
+  final StockValuationEntry? latestPER;
   final Map<String, double> latestQuarterMetrics;
   final List<FinancialDataEntry> epsHistory;
 
@@ -81,7 +80,7 @@ class FundamentalsState {
   /// [dividendSummary]、[latestPER]、[latestQuarterDate]、[roeQuarterDate]
   /// 傳 null 是清掉，沒傳才沿用原值
   FundamentalsState copyWith({
-    List<FinMindRevenue>? revenueHistory,
+    List<MonthlyRevenueEntry>? revenueHistory,
     Object? dividendSummary = sentinel,
     Object? latestPER = sentinel,
     Map<String, double>? latestQuarterMetrics,
@@ -96,7 +95,7 @@ class FundamentalsState {
           : dividendSummary as DividendSummary?,
       latestPER: latestPER == sentinel
           ? this.latestPER
-          : latestPER as FinMindPER?,
+          : latestPER as StockValuationEntry?,
       latestQuarterMetrics: latestQuarterMetrics ?? this.latestQuarterMetrics,
       epsHistory: epsHistory ?? this.epsHistory,
       latestQuarterDate: latestQuarterDate == sentinel
@@ -267,7 +266,7 @@ class StockDetailState {
     List<DailyPriceEntry>? priceHistory,
     Object? analysis = sentinel,
     // 基本面欄位
-    List<FinMindRevenue>? revenueHistory,
+    List<MonthlyRevenueEntry>? revenueHistory,
     Object? dividendSummary = sentinel,
     Object? latestPER = sentinel,
     Map<String, double>? latestQuarterMetrics,

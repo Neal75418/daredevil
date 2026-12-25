@@ -1,7 +1,7 @@
 // InstitutionalRepository.ensureDataVersion — 法人資料口徑版本檢核
 //
 // 背景：force 同步原本每次都 clearAllData 再重抓，動機是「新舊資料單位
-// 混用」（FinMind 逐檔路徑口徑不同）——但該路徑已與 daily_institutional
+// 混用」（當時的逐檔路徑口徑不同）——但該路徑已與 daily_institutional
 // 寫入斷接，production DB 已全為 TWSE 批次口徑（2026-07-14 實證 140,037
 // 筆 dealer_self_net 皆有值）。破壞式全清改為版本檢核：只在口徑版本
 // 變更時清一次（未來若換來源/改單位，bump DataFreshness.
@@ -81,7 +81,7 @@ void main() {
   test('版本不符（口徑變更後首跑）→ 先清再寫 marker、回 true', () async {
     when(
       () => mockDb.getSetting('institutional_data_version'),
-    ).thenAnswer((_) async => 'finmind-legacy');
+    ).thenAnswer((_) async => 'legacy');
 
     final migrated = await repo.ensureDataVersion();
 
@@ -101,7 +101,7 @@ void main() {
   test('遷移時同交易落 deep-backfill pending marker', () async {
     when(
       () => mockDb.getSetting('institutional_data_version'),
-    ).thenAnswer((_) async => 'finmind-legacy');
+    ).thenAnswer((_) async => 'legacy');
 
     await repo.ensureDataVersion();
 

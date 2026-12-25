@@ -683,6 +683,34 @@ void main() {
       expect(keys, contains('summary.peUndervalued'));
       expect(keys, contains('summary.highDividendYield'));
     });
+
+    // 虧損公司沒有本益比（空值或 0），不能標成「估值偏低」
+    for (final value in const [null, 0.0]) {
+      test('本益比與殖利率是 $value → 輔助數據不列估值', () {
+        final result = service.generate(
+          analysis: createTestAnalysis(),
+          reasons: [
+            createTestReason(reasonType: 'TECH_BREAKOUT', ruleScore: 20),
+          ],
+          latestPrice: null,
+          priceChange: 2.0,
+          institutionalHistory: [],
+          revenueHistory: [],
+          latestPER: StockValuationEntry(
+            symbol: 'TEST',
+            date: DateTime(2024, 6, 15),
+            per: value,
+            dividendYield: value,
+          ),
+          horizon: Horizon.short,
+        );
+
+        final keys = result.supportingData.map((ls) => ls.key).toSet();
+        expect(keys, isNot(contains('summary.peUndervalued')));
+        expect(keys, isNot(contains('summary.peOvervalued')));
+        expect(keys, isNot(contains('summary.highDividendYield')));
+      });
+    }
   });
 
   group('latestPrice code path', () {

@@ -518,10 +518,10 @@ void main() {
   });
 
   // ==========================================
-  // 摘要的營收年增率
+  // 摘要用到的營收與估值
   // ==========================================
 
-  group('摘要的營收年增率', () {
+  group('摘要用到的營收與估值', () {
     final t = DateTime(2026, 2, 13);
 
     MonthlyRevenueEntry revenue(int month, double yoyGrowth) =>
@@ -538,7 +538,7 @@ void main() {
       registerFallbackValue(<String>[]);
     });
 
-    test('用最新一個月，不是載入的月份裡最舊的', () async {
+    setUp(() {
       when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => t);
       when(
         () => mockCachedDb.loadStockListData(
@@ -586,6 +586,36 @@ void main() {
       when(
         () => mockDb.getEPSHistoryBatch(any()),
       ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});
+      when(
+        () => mockDb.getRecentMonthlyRevenueBatch(
+          any(),
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer((_) async => <String, List<MonthlyRevenueEntry>>{});
+    });
+
+    test('估值傳進摘要', () async {
+      when(
+        () => mockDb.getLatestValuationsBatch(any(), asOf: any(named: 'asOf')),
+      ).thenAnswer(
+        (_) async => {
+          '2330': StockValuationEntry(symbol: '2330', date: t, per: 12),
+        },
+      );
+
+      await container.read(comparisonProvider.notifier).addStocks(['2330']);
+
+      expect(
+        container
+            .read(comparisonProvider)
+            .summariesMap['2330']!
+            .supportingData
+            .single,
+        contains('summary.pe'),
+      );
+    });
+
+    test('營收年增率用最新一個月，不是載入的月份裡最舊的', () async {
       // 批次查詢是新到舊
       when(
         () => mockDb.getRecentMonthlyRevenueBatch(

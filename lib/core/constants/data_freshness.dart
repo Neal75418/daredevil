@@ -94,10 +94,6 @@ abstract final class DataFreshness {
   /// App 回到前景後，超過此時間（分鐘）視為資料過期，自動重新載入
   static const int appStaleThresholdMinutes = 30;
 
-  /// 桌面結束 App（Cmd+Q）時配額落盤的等待上限（秒）。engine 等回覆才結束，
-  /// 落盤萬一卡住也不能讓結束 App 沒反應。
-  static const int exitFlushTimeoutSec = 2;
-
   /// 冷啟動自動更新的**重試節流**（分鐘）：距上次「嘗試」（不分成功與否）
   /// 未滿此時間就不再觸發
   ///

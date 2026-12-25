@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
 import 'package:daredevil/presentation/providers/stock_detail_state.dart';
 
@@ -267,9 +266,9 @@ void main() {
           average: null,
           trailingYield: const TrailingYieldBuilding(),
         ),
-        latestPER: const FinMindPER(
-          stockId: '2330',
-          date: '2026-02-13',
+        latestPER: StockValuationEntry(
+          symbol: '2330',
+          date: DateTime(2026, 2, 13),
           per: 20,
           pbr: 5,
           dividendYield: 2,

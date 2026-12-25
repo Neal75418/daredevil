@@ -108,12 +108,12 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   10 日）以前是空的不算失敗：還沒有人申報的月份，觀測站回的是只有標題列的檔案
 - 負營收是真的（證券、投資公司），官方的增減率是除以基期的**絕對值**，所以營收 -1000 變 -100 是 +90%。
   規則、提醒、摘要都把正值當成長，這種增減率寫入時存成空的
-- `syncMarketWideBalanceSheets`：六業別 × 兩市場共 12 個免額度 t187ap07 端點，每輪都寫。端點只有
+- `syncMarketWideBalanceSheets`：六業別 × 兩市場共 12 個 t187ap07 端點，每輪都寫。端點只有
   最新一季。一個市場失敗時另一個照寫（被限流就不再打下一個，已抓到的照寫），寫完才
   拋錯（本輪 PARTIAL）——當季權益沒有別的來源
 
 **`FinancialStatementSyncer`** — 步驟 5.6：單季損益五項（EPS、淨利、營收、毛利、營業利益）與過去各季的
-權益總計，寫進 `financial_data`；都是官方來源、不需要 token、不吃 FinMind 額度
+權益總計，寫進 `financial_data`；都是官方來源
 
 - **單季損益**走證交所「財務比較 e 點通」（`FinancialCompareClient`），一次 100 家、一個項目一個請求。
   t187ap06 是年度累計，**不能相減還原單季 EPS**（加權平均股數不同，約一成公司對不上）。網站比公開
@@ -139,7 +139,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 
 **`QuarterlyReportSyncer`**（2026-08-06）
 
-- TWSE/TPEx t187ap06 六業別 × 兩市場共 12 個免額度 openapi 端點，抓「最新一季綜合損益表」
+- TWSE/TPEx t187ap06 六業別 × 兩市場共 12 個 openapi 端點，抓「最新一季綜合損益表」
   官方申報快照寫入 `quarterly_report`
 - 每次更新都跑：公布期端點逐日填充、平時回最後完整季
 - 雙源 per-source 隔離 + 業別 per-variant 隔離；金融業別未申報時回單一全 null 佔位列，
@@ -327,23 +327,6 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 | `BatchDataBuilder`  | 建構外資／董監等評分資料 Map，含衍生欄位；52 週的股利情境                                                              |
 | `BatchDataLoader`   | 從 DB 平行載入評分批次資料 → `ScoringBatchData`                                                                        |
 | `CandidateSelector` | 選出評分候選。流動性下限＝20 日中位成交值 ≥ 3,000 萬 NTD，**套用於市場候選／熱門股／其餘可分析股票三者**，僅自選股豁免 |
-
-### 跨 syncer 配額
-
-`ApiBudgetTracker`（per-vendor、sliding 1hr；FinMind free tier 600/hr 是唯一實際 bottleneck）。
-
-- **兩條路徑用不同的 `ApiBudgetStore` 實作**：Flutter 走 `SharedPrefsApiBudgetStore`，
-  **launchd CLI 走 `FileApiBudgetStore`**（純 Dart 檔案）——因為 shared_preferences 是
-  flutter plugin，import 進去會把 `dart:ui` 拉進 tool 的純 Dart 鏈
-- **跨 app 重啟延續**：純記憶體時重啟即歸零，但 FinMind 伺服器端的額度不會忘記
-  （2026-07-27 實測：重啟後本地計數 42/600、伺服器直接回 402）
-- ⚠️ **`restore()` 必須被 await，不可 fire-and-forget**：建構與 `checkBudget` 都是同步的，
-  讓載入與呼叫賽跑會讓早期呼叫看到空狀態。掛在 `main.dart` 與 headless runner 起始；
-  回傳 `(restoredCalls, cooldownVendors)` 供記錄，沒有這個回報就無法從日誌驗證它生效
-- ⚠️ **收尾 `flush()` 同樣必要**：自動存檔每 10 次呼叫才觸發一次，run 結束不 flush 會丟掉
-  尾端 ≤9 次記帳。**遺失方向是放寬不是保守**——少記 → 下輪超發 → 402，正是持久化要防的
-  那件事
-- 儲存失敗一律 fail-open 回「無歷史」
 
 > 步驟 5.5 未定案重抓（`MarketDayRefetcher`，見上）發生在步驟 3.8–5 並行同步
 > 之後、步驟 6 篩選候選之前，更在 Post-Update 之前——讓回補到的歷史進得了

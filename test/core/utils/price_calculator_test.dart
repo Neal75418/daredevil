@@ -183,7 +183,7 @@ void main() {
           prices: [100.0, 100.0, 100.0, 100.0, 105.0],
           startDate: now.subtract(const Duration(days: 4)),
         );
-        // 無 priceChange（如 FinMind 歷史資料）
+        // 無 priceChange（如缺平盤價的除權息日）
         final latestPrice = createTestPrice(close: 105.0, date: now);
 
         final result = PriceCalculator.calculatePriceChange(

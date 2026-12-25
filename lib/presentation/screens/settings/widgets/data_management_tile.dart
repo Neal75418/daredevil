@@ -72,12 +72,8 @@ class _DataManagementTileState extends ConsumerState<DataManagementTile> {
           .runUpdate(force: true);
 
       if (mounted) {
-        final rateLimitErrors = result.errors.where(isRateLimitError).toList();
-        if (rateLimitErrors.isNotEmpty) {
-          showApiRateLimitDialog(
-            context,
-            finMind: rateLimitErrors.any(isFinMindRateLimit),
-          );
+        if (result.errors.any(isRateLimitError)) {
+          showApiRateLimitDialog(context);
         }
 
         setState(() {
@@ -96,9 +92,8 @@ class _DataManagementTileState extends ConsumerState<DataManagementTile> {
       }
     } catch (e) {
       if (mounted) {
-        final msg = e.toString();
-        if (isRateLimitError(msg)) {
-          showApiRateLimitDialog(context, finMind: isFinMindRateLimit(msg));
+        if (isRateLimitError(e.toString())) {
+          showApiRateLimitDialog(context);
         }
 
         setState(() {

@@ -5,14 +5,12 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:workmanager/workmanager.dart';
 
 import 'package:daredevil/app/headless_update_runner.dart';
-import 'package:daredevil/data/remote/shared_prefs_api_budget_store.dart';
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_registry.dart';
 import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/app_database_flutter.dart';
-import 'package:daredevil/data/repositories/settings_repository.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
@@ -132,26 +130,7 @@ void _callbackDispatcher() {
           rootBundle.loadString;
       final database = AppDatabase(openDriftFlutterConnection());
 
-      // C 方案 refactor 2026-06-19：runHeadlessUpdate 已不直接吃
-      // SettingsRepository（拆掉 flutter_secure_storage 的依賴）。本層
-      // 在 Flutter binding context 下用 SettingsRepository 走完整 fallback
-      // chain（SecureStorage → env var → memory），再把結果傳進 runner。
-      String? finMindToken;
-      try {
-        final settingsRepo = SettingsRepository(database: database);
-        finMindToken = await settingsRepo.getFinMindToken();
-      } catch (e) {
-        AppLogger.warning(
-          'BackgroundUpdateService',
-          'FinMind token 載入失敗，將以無 token 模式跑 update',
-          e,
-        );
-      }
-      final result = await runHeadlessUpdate(
-        database: database,
-        budgetStore: const SharedPrefsApiBudgetStore(),
-        finMindToken: finMindToken,
-      );
+      final result = await runHeadlessUpdate(database: database);
 
       AppLogger.info('BackgroundUpdateService', '背景更新完成: ${result.summary}');
 

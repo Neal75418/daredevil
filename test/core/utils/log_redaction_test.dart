@@ -4,7 +4,7 @@ import 'package:daredevil/core/utils/log_redaction.dart';
 
 /// 對外輸出（Sentry、CLI 日誌、update_run.message）前遮掉秘密與個資。
 ///
-/// 實例（security review 本機重現）：FinMind 在收到 header 前斷線時，dio 的
+/// 實例（security review 本機重現）：API 在收到 header 前斷線時，dio 的
 /// 錯誤字串帶出完整 uri——`...&token=<JWT>`——再經 logger 進 Sentry breadcrumb。
 void main() {
   const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoiMTIzNCJ9.abc-def_ghi';
@@ -12,7 +12,7 @@ void main() {
   test('🚨 uri 裡的 token 參數值被遮掉,其餘保留', () {
     const raw =
         'HttpException: Connection closed before full header was received, '
-        'uri = https://api.finmindtrade.com/api/v4/data'
+        'uri = https://api.example.com/v4/data'
         '?dataset=TaiwanStockPrice&token=$jwt&data_id=2330';
     final out = LogRedaction.redact(raw);
     expect(out, isNot(contains(jwt)));
@@ -59,7 +59,7 @@ void main() {
   });
 
   test('沒有敏感內容的字串原樣回傳', () {
-    const raw = 'FinMind TaiwanStockPrice(2330): 250 筆, token 未設定';
+    const raw = 'TaiwanStockPrice(2330): 250 筆, token 未設定';
     expect(LogRedaction.redact(raw), raw);
   });
 }

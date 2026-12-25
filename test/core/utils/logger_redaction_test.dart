@@ -21,7 +21,7 @@ void main() {
       breadcrumb: (message, category, level, data) => crumbs.add(data),
     );
 
-    AppLogger.warning('FinMind', '請求失敗', error);
+    AppLogger.warning('Http', '請求失敗', error);
 
     expect(crumbs.single!['error'], isNot(contains(secret)));
     expect(crumbs.single!['error'], contains('token=***'));
@@ -31,7 +31,7 @@ void main() {
     AppLogger.forceOutput = true;
     final out = <String>[];
     runZoned(
-      () => AppLogger.warning('FinMind', '請求失敗', error),
+      () => AppLogger.warning('Http', '請求失敗', error),
       zoneSpecification: ZoneSpecification(
         print: (_, _, _, line) => out.add(line),
       ),

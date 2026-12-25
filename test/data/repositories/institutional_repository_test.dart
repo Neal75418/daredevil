@@ -152,7 +152,6 @@ void main() {
   // backfillInstitutionalByDate — Phase 2: TWSE T86 + TPEx batch
   //
   // 確保正確性的核心測試：
-  // - 不打 FinMind（Phase 2 的核心優勢）
   // - 從 TWSE + TPEx batch endpoint 拿資料，按 targetSymbols 過濾後寫 DB
   // - safeAwait 容錯：任一 source 失敗不阻斷另一個
   // - RateLimit / Network 必須 rethrow 讓 backfill abort

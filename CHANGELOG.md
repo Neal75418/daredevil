@@ -247,10 +247,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   訊號三個分頁的名單都沒變
 - 估值或月營收的來源連不上、或沒有資料時，那輪更新會標示部分失敗，其他來源照常更新
 - 個股頁的估值、月營收與法人只讀資料庫，不再臨時向 FinMind 補抓，加自選時也不再補抓月營收：每日更新已經存了整個市場
-- 櫃買指數的歷史改用櫃買中心資料、上櫃股的歷史價格只用櫃買中心的整市場行情補，不再用 FinMind；App 裡只剩設定頁的 token
-  連線測試還會連 FinMind。櫃買指數逐日比對過 259 天，收盤與漲跌完全相同。之後新上櫃的公司，走勢圖從上櫃當天開始、不再有
-  上櫃前的興櫃價格（跟新上市的公司一樣），上櫃約 21 個交易日後才有趨勢判定與訊號；已經存下的不動。全新安裝時，自選的
-  上櫃股跟著整個市場一起補歷史，約 17 次更新補滿一年
+- 櫃買指數的歷史改用櫃買中心資料、上櫃股的歷史價格只用櫃買中心的整市場行情補，不再用 FinMind。櫃買指數逐日比對過
+  259 天，收盤與漲跌完全相同。之後新上櫃的公司，走勢圖從上櫃當天開始、不再有上櫃前的興櫃價格（跟新上市的公司一樣），
+  上櫃約 21 個交易日後才有趨勢判定與訊號；已經存下的不動。全新安裝時，自選的上櫃股跟著整個市場一起補歷史，約 17 次
+  更新補滿一年
 - 整市場的歷史行情補到一半被限流、連不上，或某個市場一直補不到資料時，那輪更新會標示部分失敗；之前只寫在日誌。
   沒補到的下一輪會接著補
 - 月營收重抓時整列換成官方的新值：官方更正之後不再有月增率或年增率的，不會留著更正前的數字
@@ -318,6 +318,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Removed
 
+- FinMind 全部移除：行情、籌碼、財報都來自官方來源，不需要註冊帳號、也不需要 token。設定頁的「FinMind API Token」與
+  「API 快取時間」（只管 FinMind）兩項跟著拿掉；以前存在鑰匙圈與偏好設定檔的 token 會在新版第一次啟動時清掉。macOS
+  排程的每日更新不再載入 `~/.zshrc`（原本只為了讀 `FINMIND_TOKEN`，其他環境變數也一起進了更新程式），要重跑一次
+  `ops/launchd/install.sh`（不帶參數）才會換新；`~/.zshrc` 裡的 `FINMIND_TOKEN` 可以刪掉
 - `tool/backfill_tpex_day_trading.dart`（用 FinMind 逐檔補上櫃當沖）：櫃買中心的當沖資料實測可以查到 2017 年 1 月，改用
   `tool/refetch_market_days.dart --dataset dayTrading --market TPEx` 補
 - `tool/backfill.dart` 的 `--finmind-token`、`--prices-via-finmind` 與環境變數 `BACKFILL_PRICES_VIA_FINMIND`

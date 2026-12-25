@@ -2,18 +2,16 @@ import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
-import 'package:daredevil/data/mappers/finmind_model_mapper.dart';
 import 'package:daredevil/domain/services/dividend_completeness.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
 
 /// 基本面資料的載入結果
 typedef FundamentalsResult = ({
-  List<FinMindRevenue> revenueData,
+  List<MonthlyRevenueEntry> revenueData,
 
   /// 股利摘要；null＝讀取失敗（資料不完整是摘要裡的建置中，不是 null）
   DividendSummary? dividendSummary,
-  FinMindPER? latestPER,
+  StockValuationEntry? latestPER,
   List<FinancialDataEntry> epsData,
   Map<String, double> quarterMetrics,
 
@@ -65,7 +63,10 @@ class StockFundamentalsLoader {
   }
 
   /// 最新一筆估值（PER/PBR/殖利率）；沒有列或讀取失敗時為 null
-  Future<FinMindPER?> _loadValuation(String symbol, DateTime today) async {
+  Future<StockValuationEntry?> _loadValuation(
+    String symbol,
+    DateTime today,
+  ) async {
     try {
       final rows = await _db.getValuationHistory(
         symbol,
@@ -73,7 +74,7 @@ class StockFundamentalsLoader {
           const Duration(days: DataFreshness.valuationDbLookbackDays),
         ),
       );
-      return FinMindModelMapper.toFinMindPER(rows.lastOrNull);
+      return rows.lastOrNull;
     } catch (e) {
       AppLogger.warning('StockFundamentalsLoader', '$symbol: 讀取估值失敗', e);
       return null;
@@ -81,16 +82,15 @@ class StockFundamentalsLoader {
   }
 
   /// 近兩年的月營收
-  Future<List<FinMindRevenue>> _loadMonthlyRevenue(
+  Future<List<MonthlyRevenueEntry>> _loadMonthlyRevenue(
     String symbol,
     DateTime today,
   ) async {
     try {
-      final rows = await _db.getMonthlyRevenueHistory(
+      return await _db.getMonthlyRevenueHistory(
         symbol,
         startDate: DateTime(today.year - 2, today.month),
       );
-      return FinMindModelMapper.toFinMindRevenues(rows);
     } catch (e) {
       AppLogger.warning('StockFundamentalsLoader', '$symbol: 讀取營收失敗', e);
       return const [];

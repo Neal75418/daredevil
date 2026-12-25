@@ -28,7 +28,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/analysis_params.dart';
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
-import 'package:daredevil/data/models/finmind/revenue.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
 
@@ -39,30 +39,30 @@ void main() {
 
   /// 依 DAO 慣例回傳**升冪**（最舊在前）的營收歷史。
   /// 舊月大幅衰退、最新月大幅成長——兩者結論相反，才能分辨取到哪一筆。
-  List<FinMindRevenue> ascendingRevenue({
+  List<MonthlyRevenueEntry> ascendingRevenue({
     required double oldestYoy,
     required double latestYoy,
   }) => [
-    FinMindRevenue(
-      stockId: '2425',
-      date: '2024-07-01',
+    MonthlyRevenueEntry(
+      symbol: '2425',
+      date: DateTime(2024, 7, 1),
       revenue: 1000000,
       revenueYear: 2024,
       revenueMonth: 7,
       yoyGrowth: oldestYoy,
     ),
     for (var i = 1; i <= 4; i++)
-      FinMindRevenue(
-        stockId: '2425',
-        date: '2025-0$i-01',
+      MonthlyRevenueEntry(
+        symbol: '2425',
+        date: DateTime(2025, i),
         revenue: 1200000,
         revenueYear: 2025,
         revenueMonth: i,
         yoyGrowth: 5.0,
       ),
-    FinMindRevenue(
-      stockId: '2425',
-      date: '2026-06-01',
+    MonthlyRevenueEntry(
+      symbol: '2425',
+      date: DateTime(2026, 6, 1),
       revenue: 2408356,
       revenueYear: 2026,
       revenueMonth: 6,
@@ -70,18 +70,19 @@ void main() {
     ),
   ];
 
-  SummaryData summaryWith(List<FinMindRevenue> revenue) => service.generate(
-    analysis: createTestAnalysis(trendState: 'UP', score: 40),
-    // ruleScore 刻意壓低到 7：fundamentalBias 是 ±5，正向權重太大時
-    // 兩組都會落在 bullish、分不出取錯與否（12 分時實測皆為 index 1）。
-    reasons: [createTestReason(reasonType: 'ROE_EXCELLENT', ruleScore: 7)],
-    latestPrice: null,
-    priceChange: 1.0,
-    institutionalHistory: [],
-    revenueHistory: revenue,
-    latestPER: null,
-    horizon: Horizon.short,
-  );
+  SummaryData summaryWith(List<MonthlyRevenueEntry> revenue) =>
+      service.generate(
+        analysis: createTestAnalysis(trendState: 'UP', score: 40),
+        // ruleScore 刻意壓低到 7：fundamentalBias 是 ±5，正向權重太大時
+        // 兩組都會落在 bullish、分不出取錯與否（12 分時實測皆為 index 1）。
+        reasons: [createTestReason(reasonType: 'ROE_EXCELLENT', ruleScore: 7)],
+        latestPrice: null,
+        priceChange: 1.0,
+        institutionalHistory: [],
+        revenueHistory: revenue,
+        latestPER: null,
+        horizon: Horizon.short,
+      );
 
   test('🚨 顯示的營收年增率須取最新一筆，不是升冪清單的第一筆（最舊）', () {
     // 實機 2425 承啟：最舊 2024/7 = -40.1%、最新 2026/6 = +375.6%
@@ -151,9 +152,9 @@ void main() {
 
   test('對照組：只有一筆時 first == last，行為不變', () {
     final single = [
-      FinMindRevenue(
-        stockId: '2425',
-        date: '2026-06-01',
+      MonthlyRevenueEntry(
+        symbol: '2425',
+        date: DateTime(2026, 6, 1),
         revenue: 2408356,
         revenueYear: 2026,
         revenueMonth: 6,

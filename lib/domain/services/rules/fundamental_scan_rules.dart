@@ -223,8 +223,7 @@ class HighDividendYieldRule extends StockRule {
       return null;
     }
 
-    // TWSE 和 FinMind 的殖利率已經是百分比格式（5.23 = 5.23%）
-    // 不需要額外正規化
+    // 殖利率已經是百分比格式（5.23 = 5.23%），不需要額外正規化
     final dividendYield = valuation.dividendYield ?? 0;
 
     // 診斷日誌：記錄所有被評估的殖利率數值（僅記錄 >= 4% 的以減少雜訊）

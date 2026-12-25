@@ -65,7 +65,7 @@ dependencies:
   # Preferences
   shared_preferences: ^2.3.5
 
-  # Secure Storage (for API tokens)
+  # 只用來清掉舊版 App 存的 API Token（legacy_api_token_cleanup）
   flutter_secure_storage: ^10.0.0
 
   # UI Animations & Effects

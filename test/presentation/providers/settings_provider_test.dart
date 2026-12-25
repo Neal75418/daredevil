@@ -62,7 +62,6 @@ void main() {
       expect(state.limitAlerts, isTrue);
       expect(state.showROCYear, isTrue);
       expect(state.priceFlash, isTrue);
-      expect(state.cacheDurationMinutes, 30);
       expect(state.autoUpdateEnabled, isFalse);
     });
 
@@ -83,12 +82,10 @@ void main() {
       const state = SettingsState();
       final updated = state.copyWith(
         themeMode: ThemeMode.dark,
-        cacheDurationMinutes: 60,
         autoUpdateEnabled: true,
       );
 
       expect(updated.themeMode, ThemeMode.dark);
-      expect(updated.cacheDurationMinutes, 60);
       expect(updated.autoUpdateEnabled, isTrue);
       // Unchanged
       expect(updated.locale, AppLocale.zhTW);
@@ -122,7 +119,6 @@ void main() {
         'settings_theme_mode': ThemeMode.dark.index,
         'settings_locale': 'en',
         'settings_show_warning_badges': false,
-        'settings_cache_duration_minutes': 60,
         'settings_price_flash': false,
       });
 
@@ -139,7 +135,6 @@ void main() {
       expect(state.themeMode, ThemeMode.dark);
       expect(state.locale, AppLocale.en);
       expect(state.showWarningBadges, isFalse);
-      expect(state.cacheDurationMinutes, 60);
       expect(state.priceFlash, isFalse);
     });
 
@@ -209,13 +204,6 @@ void main() {
       expect(prefs.getBool('settings_price_flash'), isFalse);
     });
 
-    test('setCacheDurationMinutes changes value', () {
-      final notifier = container.read(settingsProvider.notifier);
-      notifier.setCacheDurationMinutes(120);
-
-      expect(container.read(settingsProvider).cacheDurationMinutes, 120);
-    });
-
     test('setAutoUpdateEnabled changes value', () {
       final notifier = container.read(settingsProvider.notifier);
       notifier.setAutoUpdateEnabled(true);
@@ -243,11 +231,6 @@ void main() {
     test('themeModeProvider returns current theme', () {
       final themeMode = container.read(themeModeProvider);
       expect(themeMode, ThemeMode.system);
-    });
-
-    test('cacheDurationProvider returns cache minutes', () {
-      final duration = container.read(cacheDurationProvider);
-      expect(duration, 30);
     });
   });
 }

@@ -16,7 +16,6 @@ import 'package:daredevil/domain/services/price_calculator.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
@@ -113,7 +112,6 @@ class UpdateService {
                marketDataRepository: repositories.marketData,
              )
            : null,
-       _finMindClient = clients.finMind,
        _marketIndexSyncer = clients.twse != null
            ? MarketIndexSyncer(
                database: database,
@@ -169,9 +167,6 @@ class UpdateService {
 
   final AppDatabase _db;
   final AppClock _clock;
-
-  /// 只為了在完成日誌印真實 FinMind 用量（hourlyUsage）；null 時該段省略。
-  final FinMindClient? _finMindClient;
   final IPriceRepository _priceRepo;
   final IAnalysisRepository _analysisRepo;
   final AnalysisService _analysisService;
@@ -224,9 +219,8 @@ class UpdateService {
   /// ## ⚠️ 這是 instance 級、不是跨 isolate 級
   ///
   /// 背景 WorkManager 路徑（`headless_update_runner`）在**另一個 isolate**
-  /// 用 `UpdateServiceFactory` 另建一整套服務圖，含自己的 [AppDatabase] 與
-  /// 自己的 `ApiBudgetTracker`（後者的 docstring 自承 process-local、
-  /// 「新 isolate 等於 reset」）。此欄位對那條路徑**完全無效**。
+  /// 用 `UpdateServiceFactory` 另建一整套服務圖，含自己的 [AppDatabase]。
+  /// 此欄位對那條路徑**完全無效**。
   ///
   /// 目前不修，判定依據：
   /// - 背景任務只在 Android / iOS 註冊（`background_update_service.dart`
@@ -236,8 +230,8 @@ class UpdateService {
   /// - 跨 isolate 互斥需引入檔案鎖或 DB lock 表，兩者都帶新的失效模式
   ///   （isolate 被 OS 殺掉後鎖殘留），代價與風險不成比例
   ///
-  /// 若日後背景路徑擴及 macOS，或觀察到 API 配額異常消耗 / 當日分析被
-  /// 重複 clear-then-write，須重新評估。
+  /// 若日後背景路徑擴及 macOS，或觀察到當日分析被重複
+  /// clear-then-write，須重新評估。
   Completer<UpdateResult>? _activeUpdate;
 
   /// 執行完整每日更新流程
@@ -524,10 +518,8 @@ class UpdateService {
 
   Future<void> _syncStockList(_UpdateContext ctx, DateTime targetDate) async {
     ctx.onProgress?.call(2, 10, '更新股票清單');
-    // 2026-08-01 實機(force+額度耗盡):此前是唯一沒有 try/catch 的
-    // pipeline 步驟——syncer 按慣例 rethrow 的 RateLimitException 直接
-    // 「未捕捉例外」炸整輪。週一首輪額度總是新鮮,潛伏至 force 連跑
-    // 才引爆。與 sibling 步驟同骨架:限流標 rateLimitedAbort 續走。
+    // 例外要在這裡接住，拋出去會炸掉整輪。與其他步驟同骨架：限流標
+    // rateLimitedAbort 續走
     try {
       final stockResult = await _stockListSyncer.smartSync(
         date: targetDate,
@@ -1194,18 +1186,10 @@ class UpdateService {
 
   Future<void> _finishUpdate(_UpdateContext ctx, UpdateResult result) async {
     final dateStr = '${ctx.normalizedDate.month}/${ctx.normalizedDate.day}';
-    // FinMind 是唯一有硬額度的 vendor（free tier 600/hr）。印**真實**用量而非
-    // 估算：2026-07-26 日誌曾報 94 calls、真實約 2 次（高報 47 倍），
-    // 2026-07-27 靜態讀 code 追查上櫃財報覆蓋率時又連續三次估錯誰在吃額度。
-    // 高報會讓人以為配額已緊而不敢調高上櫃相關上限，方向特別有害。
-    final usage = _finMindClient?.hourlyUsage;
-    final usageStr = usage == null
-        ? ''
-        : ', FinMind=${usage.used}/${usage.budget} (近 1hr)';
     AppLogger.info(
       'UpdateService',
       '完成 ($dateStr): 價格=${result.pricesUpdated}, '
-          '分析=${result.stocksAnalyzed}$usageStr',
+          '分析=${result.stocksAnalyzed}',
     );
 
     final (:status, :message) = runOutcome(

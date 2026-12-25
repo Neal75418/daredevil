@@ -45,7 +45,7 @@ class MarketDataUpdater {
   /// 同步全市場籌碼資料（TWSE + TPEX 批次 API）
   ///
   /// 包含當沖和融資融券資料。
-  /// 使用官方免費 API，無需 FinMind 配額。
+  /// 使用官方免費 API。
   Future<MarketDataSyncResult> syncMarketWideData({
     required DateTime date,
     bool force = false,

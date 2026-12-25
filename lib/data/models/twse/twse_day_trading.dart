@@ -1,8 +1,7 @@
 /// TWSE 當沖資料（TWTB4U）
 ///
 /// **重要:** TWSE TWTB4U API 提供的是買賣金額（新台幣），
-/// 而非成交量（股數）。欄位名稱維持 "volume" 以相容 FinMind 資料，
-/// 但實際存放的是金額。
+/// 而非成交量（股數）。欄位名稱是 "volume"，但實際存放的是金額。
 class TwseDayTrading {
   const TwseDayTrading({
     required this.date,

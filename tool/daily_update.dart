@@ -21,12 +21,6 @@
 //   # 執行的是 bin/daily_update.dart 編出的 AOT 產物（ops/launchd/install.sh），
 //   # 不是 dart run——dart run 每次跑 build hook、需網路，開盤時曾因此斷線。
 //
-// ## 環境變數
-//
-//   FINMIND_TOKEN  必填（沒設只能跑免費 TWSE 資料、新聞 / EPS / 月營收
-//                  等會 skip）。launchd 不讀 ~/.zshrc — plist 以
-//                  `zsh -c 'source ~/.zshrc; …'` 顯式載入 rc 拿 token。
-//
 // ## DB 路徑
 //
 // 直接讀寫 macOS Flutter app sandbox 的 DB：
@@ -43,7 +37,6 @@ import 'dart:io';
 
 import 'package:daredevil/core/utils/log_rotation.dart';
 import 'package:daredevil/app/headless_update_runner.dart';
-import 'package:daredevil/data/remote/file_api_budget_store.dart';
 import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_registry.dart';
 import 'package:daredevil/core/utils/build_stamp.dart';
 import 'package:daredevil/core/utils/logger.dart';
@@ -95,14 +88,6 @@ Future<void> main(List<String> args) async {
       '/Library/Containers/com.neo.afterclose/Data/Documents/afterclose.sqlite';
   print('[daily_update] DB: $dbPath (exists=${File(dbPath).existsSync()})');
 
-  // FinMind token：直接讀 env var（與 SettingsRepository 的 fallback chain
-  // priority 2 一致）。launchd plist 以 `zsh -c` 顯式 source ~/.zshrc 拿到。
-  final finMindToken = Platform.environment['FINMIND_TOKEN'];
-  print(
-    '[daily_update] FINMIND_TOKEN '
-    '${(finMindToken == null || finMindToken.isEmpty) ? "未設" : "已設 (${finMindToken.length} chars)"}',
-  );
-
   AppDatabase? database;
   try {
     database = openToolDatabase(
@@ -111,15 +96,7 @@ Future<void> main(List<String> args) async {
       // 可接受(隔天 syncer 重抓);校準鏈的 calibration.db 不得如此
       allowSchemaReset: true,
     );
-    final result = await runHeadlessUpdate(
-      database: database,
-      // 純 Dart 檔案版(DB 同目錄):shared_preferences 是 flutter plugin,
-      // 不可進本 CLI 的編譯鏈(守門測試把關)
-      budgetStore: FileApiBudgetStore(
-        '${File(dbPath).parent.path}/api_budget_cli.json',
-      ),
-      finMindToken: finMindToken,
-    );
+    final result = await runHeadlessUpdate(database: database);
     final elapsed = DeviceTime.now().difference(start);
     print(
       '[daily_update] finished in ${elapsed.inSeconds}s — '
