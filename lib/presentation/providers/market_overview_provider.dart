@@ -112,6 +112,7 @@ class MarketOverviewState {
     this.postMarketIndexChangePercent = const {},
     this.advanceDeclineStaleDates = const {},
     this.dividendContributionPercent,
+    this.summaryOnly = false,
   });
 
   // Section key 常數（供 sectionDates 使用）
@@ -238,10 +239,19 @@ class MarketOverviewState {
   /// 配不出兩條序列的共同日子。
   final double? dividendContributionPercent;
 
+  /// 只載好今日頁摘要條要用的欄位，其他區塊還沒載完。
+  ///
+  /// 這時沒載完的區塊是空的，看起來跟「今天很平靜」一樣，大盤總覽頁要看
+  /// [hasDetails] 才能畫。
+  final bool summaryOnly;
+
   /// 是否有任何有效資料
   bool get hasData =>
       indices.isNotEmpty ||
       advanceDeclineByMarket.values.any((a) => a.total > 0);
+
+  /// 有資料，而且大盤總覽頁的每個區塊都載過了
+  bool get hasDetails => hasData && !summaryOnly;
 
   MarketOverviewState copyWith({
     List<TwseMarketIndex>? indices,
@@ -271,6 +281,7 @@ class MarketOverviewState {
     Map<String, double>? postMarketIndexChangePercent,
     Map<String, DateTime>? advanceDeclineStaleDates,
     double? dividendContributionPercent,
+    bool? summaryOnly,
   }) {
     return MarketOverviewState(
       indices: indices ?? this.indices,
@@ -312,6 +323,7 @@ class MarketOverviewState {
           advanceDeclineStaleDates ?? this.advanceDeclineStaleDates,
       dividendContributionPercent:
           dividendContributionPercent ?? this.dividendContributionPercent,
+      summaryOnly: summaryOnly ?? this.summaryOnly,
     );
   }
 }
@@ -326,40 +338,48 @@ typedef _BreadthHistory = ({
   Map<String, List<DatedValue>> upVolumeShare,
 });
 
-/// [MarketOverviewNotifier.loadData] 三組 typed record `.wait` 的結果快照。
+/// 今日頁摘要條要用的資料，指數以外都只查資料庫
+typedef _SummaryQueries = (
+  ({Map<String, AdvanceDecline> data, Map<String, DateTime> staleDates}),
+  Map<String, List<IndustrySummary>>,
+  Map<String, List<DatedValue>>,
+  Map<String, ({List<DatedValue> margin, List<double> short})>,
+  _BreadthHistory,
+);
+typedef _SummarySnapshot = (
+  ({List<TwseMarketIndex> data, Set<String> staleNames}),
+  _SummaryQueries,
+);
+
+/// [MarketOverviewNotifier.loadData] 各組 typed record `.wait` 的結果快照。
 ///
-/// 分組與 loadData 的載入順序一一對應（record wait 上限 9 元素故分三組）；
+/// 分組與 loadData 的載入順序一一對應（record wait 上限 9 元素故分組）；
 /// 新增載入項時同步改這裡——型別不合編譯器直接報錯，取代舊的
 /// untyped `List<Object?>` + magic-index cast。
 typedef _OverviewSnapshot = (
+  _SummarySnapshot,
   (
-    ({List<TwseMarketIndex> data, Set<String> staleNames}),
-    Map<String, List<DatedValue>>,
-    ({Map<String, AdvanceDecline> data, Map<String, DateTime> staleDates}),
-    ({Map<String, InstitutionalTotals> data, DateTime dataDate}),
-    ({
-      Map<String, MarginTradingTotals> data,
-      Map<String, DateTime> dataDates,
-      DateTime? dataDate,
-    }),
-    Map<String, TradingTurnover>,
-  ),
-  (
-    Map<String, LimitUpDown>,
-    Map<String, TurnoverComparison>,
-    Map<String, WarningCounts>,
-    Map<String, InstitutionalStreak>,
-    Map<String, List<IndustrySummary>>,
-    Map<String, List<DatedValue>>,
-    Map<String, List<DatedValue>>,
-  ),
-  (
-    Map<String, ({List<DatedValue> margin, List<double> short})>,
-    _BreadthHistory,
-    ({Map<String, List<ChipAnomaly>> byMarket, List<String> failedDetectors}),
-    Map<String, List<double>>,
-    Map<String, ({int newHighs, int newLows})>,
-    Map<String, List<double>>,
+    (
+      Map<String, List<DatedValue>>,
+      ({Map<String, InstitutionalTotals> data, DateTime dataDate}),
+      ({
+        Map<String, MarginTradingTotals> data,
+        Map<String, DateTime> dataDates,
+        DateTime? dataDate,
+      }),
+      Map<String, TradingTurnover>,
+      Map<String, LimitUpDown>,
+      Map<String, TurnoverComparison>,
+      Map<String, WarningCounts>,
+    ),
+    (
+      Map<String, InstitutionalStreak>,
+      Map<String, List<DatedValue>>,
+      ({Map<String, List<ChipAnomaly>> byMarket, List<String> failedDetectors}),
+      Map<String, List<double>>,
+      Map<String, ({int newHighs, int newLows})>,
+      Map<String, List<double>>,
+    ),
   ),
 );
 
@@ -392,7 +412,8 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
 
   /// 載入大盤總覽資料
   ///
-  /// 平行執行 API 呼叫與 DB 彙總查詢，任一失敗不影響其他。
+  /// 平行執行 API 呼叫與 DB 彙總查詢，任一失敗不影響其他。今日頁摘要條要用的
+  /// 先查，首次載入時查完就先顯示（[_showSummary]），其他區塊接著查。
   /// 設有總超時機制：超過 [_loadTimeoutSec] 秒後先結束 loading 顯示 DB 資料，
   /// API 資料在背景繼續載入，完成後自動更新 UI。
   ///
@@ -419,7 +440,7 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
       // 平行載入所有資料（各 _load* 方法內部已處理錯誤）。
       // by-market 方法在主要日期無資料時會自動回退到 fallbackDate。
       //
-      // 用 typed record `.wait` 分三組（record wait 上限 9 元素）取代
+      // 用 typed record `.wait` 分組（record wait 上限 9 元素）取代
       // untyped Future.wait + magic-index cast——重排/插入載入項時
       // 編譯器直接報錯，不再依賴註解對齊索引。
       // 靜默稽核 #7:各 _load* 失敗時把 section key 收進同一個集合——
@@ -427,76 +448,107 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
       // 本次 load 的區域變數,timeout 背景延續路徑經 closure 捕捉同一
       // 顆,無跨代污染。
       final failedSections = <String>{};
-      final allTasks = (
-        (
-          _loadIndices(failedSections: failedSections),
-          _loadIndexHistory(failedSections: failedSections),
-          _loadAdvanceDeclineByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadInstitutionalByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadMarginByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadTurnoverByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
+      final summaryQueries =
+          (
+            _loadAdvanceDeclineByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadIndustrySummaryByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadInstitutionalHistoryByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+            _loadMarginHistoryByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+            _loadAdvanceDeclineHistoryByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+          ).wait.then((queries) {
+            _showSummary(
+              myGen,
+              (s) => _withSummary(s, queries, dataDate, failedSections),
+            );
+            return queries;
+          });
+      // 指數 API 慢或斷線時，漲跌家數與情緒先顯示，指數到了再補上
+      final summary =
+          (
+            _loadIndices(failedSections: failedSections),
+            summaryQueries,
+          ).wait.then((loaded) {
+            _showSummary(
+              myGen,
+              (s) => s.copyWith(
+                indices: loaded.$1.data,
+                indexStaleNames: loaded.$1.staleNames,
+                failedSections: Set.of(failedSections),
+              ),
+            );
+            return loaded;
+          });
+      // 法人金額只連網路，不必等摘要條的查詢
+      final institutional = _loadInstitutionalByMarket(
+        dataDate,
+        fallbackDate: fallbackDate,
+        failedSections: failedSections,
+      );
+      // 資料庫的查詢在同一條連線上排隊，摘要條的查完才送其他區塊的
+      final details = summaryQueries.then(
+        (_) => (
+          (
+            _loadIndexHistory(failedSections: failedSections),
+            institutional,
+            _loadMarginByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadTurnoverByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadLimitUpDownByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadTurnoverComparisonByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+            _loadWarningCountsByMarket(failedSections: failedSections),
+          ).wait,
+          (
+            _loadInstitutionalStreakByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+            _loadTurnoverHistoryByMarket(
+              dataDate,
+              failedSections: failedSections,
+            ),
+            _loadChipAnomalies(dataDate),
+            _loadIndexStageHistory(failedSections: failedSections),
+            _loadNewHighLowByMarket(
+              dataDate,
+              fallbackDate: fallbackDate,
+              failedSections: failedSections,
+            ),
+            _loadAdLineByMarket(dataDate, failedSections: failedSections),
+          ).wait,
         ).wait,
-        (
-          _loadLimitUpDownByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadTurnoverComparisonByMarket(
-            dataDate,
-            failedSections: failedSections,
-          ),
-          _loadWarningCountsByMarket(failedSections: failedSections),
-          _loadInstitutionalStreakByMarket(
-            dataDate,
-            failedSections: failedSections,
-          ),
-          _loadIndustrySummaryByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadInstitutionalHistoryByMarket(
-            dataDate,
-            failedSections: failedSections,
-          ),
-          _loadTurnoverHistoryByMarket(
-            dataDate,
-            failedSections: failedSections,
-          ),
-        ).wait,
-        (
-          _loadMarginHistoryByMarket(dataDate, failedSections: failedSections),
-          _loadAdvanceDeclineHistoryByMarket(
-            dataDate,
-            failedSections: failedSections,
-          ),
-          _loadChipAnomalies(dataDate),
-          _loadIndexStageHistory(failedSections: failedSections),
-          _loadNewHighLowByMarket(
-            dataDate,
-            fallbackDate: fallbackDate,
-            failedSections: failedSections,
-          ),
-          _loadAdLineByMarket(dataDate, failedSections: failedSections),
-        ).wait,
-      ).wait;
+      );
+      final allTasks = (summary, details).wait;
 
       // 超時機制：最多等 _loadTimeoutSec 秒
       // 超時後先結束 loading 顯示 DB 資料，API 在背景繼續載入
@@ -562,6 +614,50 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
     }
   }
 
+  /// 今日頁摘要條要用的資料一載好就先顯示，不等其他區塊。
+  ///
+  /// 重新載入時不做：舊資料還在畫面上，等全部載完一次換掉，才不會有的區塊
+  /// 是新的、有的是舊的。
+  void _showSummary(
+    int generation,
+    MarketOverviewState Function(MarketOverviewState state) fill,
+  ) {
+    if (!_active || _loadGeneration != generation || state.hasDetails) return;
+    state = fill(state).copyWith(summaryOnly: true);
+  }
+
+  static MarketOverviewState _withSummary(
+    MarketOverviewState state,
+    _SummaryQueries queries,
+    DateTime dataDate,
+    Set<String> failedSections,
+  ) {
+    final (advanceDecline, industries, instHistory, marginHistory, breadth) =
+        queries;
+    return state.copyWith(
+      advanceDeclineByMarket: advanceDecline.data,
+      advanceDeclineStaleDates: advanceDecline.staleDates,
+      industrySummaryByMarket: industries,
+      historyTrends: _historyTrends(instHistory, marginHistory, breadth),
+      failedSections: Set.of(failedSections),
+      dataDate: dataDate,
+    );
+  }
+
+  static HistoryTrends _historyTrends(
+    Map<String, List<DatedValue>> institutional,
+    Map<String, ({List<DatedValue> margin, List<double> short})> margin,
+    _BreadthHistory breadth, {
+    Map<String, List<DatedValue>> turnover = const {},
+  }) => HistoryTrends(
+    institutionalTotalNet: institutional,
+    turnover: turnover,
+    marginBalance: {for (final e in margin.entries) e.key: e.value.margin},
+    shortBalance: {for (final e in margin.entries) e.key: e.value.short},
+    advanceRatio: breadth.advanceRatio,
+    upVolumeShare: breadth.upVolumeShare,
+  );
+
   /// 從載入結果建構 state
   /// 非同步：需查融資資料當天的指數漲跌幅（見 [_loadIndexChangeOn]），
   /// 該日期要等 marginResult 回來才知道，無法併進上游的平行載入。
@@ -574,28 +670,32 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
     final (
       (
         indicesResult,
-        rawHistory,
-        advDecResult,
-        instResult,
-        marginResult,
-        turnoverByMarket,
+        (
+          advDecResult,
+          industrySummaryByMarket,
+          instHistory,
+          marginHistory,
+          breadthHistory,
+        ),
       ),
       (
-        limitUpDownByMarket,
-        turnoverCompByMarket,
-        warningCountsByMarket,
-        rawStreak,
-        industrySummaryByMarket,
-        instHistory,
-        turnoverHist,
-      ),
-      (
-        marginHistory,
-        breadthHistory,
-        chipAnomalies,
-        rawStageHistory,
-        newHighLowByMarket,
-        adLineByMarket,
+        (
+          rawHistory,
+          instResult,
+          marginResult,
+          turnoverByMarket,
+          limitUpDownByMarket,
+          turnoverCompByMarket,
+          warningCountsByMarket,
+        ),
+        (
+          rawStreak,
+          turnoverHist,
+          chipAnomalies,
+          rawStageHistory,
+          newHighLowByMarket,
+          adLineByMarket,
+        ),
       ),
     ) = results;
     final advDecByMarket = advDecResult.data;
@@ -686,17 +786,11 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
       industrySummaryByMarket: industrySummaryByMarket,
       newHighLowByMarket: newHighLowByMarket,
       adLineByMarket: adLineByMarket,
-      historyTrends: HistoryTrends(
-        institutionalTotalNet: instHistory,
+      historyTrends: _historyTrends(
+        instHistory,
+        marginHistory,
+        breadthHistory,
         turnover: turnoverHist,
-        marginBalance: {
-          for (final e in marginHistory.entries) e.key: e.value.margin,
-        },
-        shortBalance: {
-          for (final e in marginHistory.entries) e.key: e.value.short,
-        },
-        advanceRatio: breadthHistory.advanceRatio,
-        upVolumeShare: breadthHistory.upVolumeShare,
       ),
       chipAnomaliesByMarket: chipAnomalies.byMarket,
       chipAnomalyFailedDetectors: chipAnomalies.failedDetectors,

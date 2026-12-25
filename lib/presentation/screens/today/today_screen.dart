@@ -75,20 +75,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   /// 入口等它完成才載入，原因見 [todayFirstScreenReadyProvider]。
   final _firstScreenReady = Completer<void>();
 
+  /// 族群排行與財報入口已經放上畫面。放上去就不再收掉：大盤沒有數字時按
+  /// 重試會回到載入中，收掉再放回來會重查一次。
+  bool _lowerSectionsShown = false;
+
   @override
   void initState() {
     super.initState();
-    // 不在 build 裡用 ref.watch 判斷：這一頁看不見時它會暫停，還沒載完就切到
-    // 別的分頁的話，大盤總覽要等切回來才載入
-    final subscription = ref.listenManual(todayFirstScreenReadyProvider, (
-      _,
-      ready,
-    ) {
-      if (ready) setState(_firstScreenReady.complete);
-    }, fireImmediately: true);
-    // 只看第一次。一直掛著的話，切到別的分頁時資料每更新一次，這一頁的查詢
-    // 就會在背景重算一次
-    _firstScreenReady.future.then((_) => subscription.close());
     // 首次建置時載入資料
     Future.microtask(() {
       ref.read(todayProvider.notifier).loadData();
@@ -96,6 +89,19 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       ref
           .read(marketOverviewProvider.notifier)
           .loadDataAfter(_firstScreenReady.future);
+      // 上面都標成載入中之後才聽，「還沒開始」才不會被當成「載完了」。
+      //
+      // 不在 build 裡用 ref.watch 判斷：這一頁看不見時它會暫停，還沒載完就
+      // 切到別的分頁的話，大盤總覽要等切回來才載入
+      final subscription = ref.listenManual(todayFirstScreenReadyProvider, (
+        _,
+        ready,
+      ) {
+        if (ready) setState(_firstScreenReady.complete);
+      }, fireImmediately: true);
+      // 只看第一次。一直掛著的話，切到別的分頁時資料每更新一次，這一頁的查詢
+      // 就會在背景重算一次
+      _firstScreenReady.future.then((_) => subscription.close());
     });
   }
 
@@ -528,6 +534,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   }
 
   Widget _buildContent(Set<String> watchlistSymbols) {
+    // 摘要條有數字了，或載入結束仍沒有
+    final marketSummaryDone = ref.watch(
+      marketOverviewProvider.select((s) => s.hasData || !s.isLoading),
+    );
+    if (_firstScreenReady.isCompleted && marketSummaryDone) {
+      _lowerSectionsShown = true;
+    }
     final theme = Theme.of(context);
     final showLimitMarkers = ref.watch(
       settingsProvider.select((s) => s.limitAlerts),
@@ -1114,8 +1127,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         // 族群排行與財報入口：原本在個股之前（「族群決定 80%」），自身約
         // 250px 會把訊號擠出第一屏，故移到訊號之後；內容不變。
         // 族群排行空資料／載入中自動收起，不佔版面。
-        // 掛上就會查資料庫，所以晚一點才掛（見 [_firstScreenReady]）。
-        if (_firstScreenReady.isCompleted) ...const [
+        // 掛上就會查資料庫，所以晚一點才掛（見 [_firstScreenReady]），也等摘要條
+        // 先出來：同時查的話，摘要條最後幾個查詢會排在它們後面。
+        if (_lowerSectionsShown) ...const [
           SliverToBoxAdapter(child: IndustryRankingSection()),
 
           // 月營收／季報入口(常駐:窗口內顯示公布進度、窗口外顯示總表;無資料才收起)

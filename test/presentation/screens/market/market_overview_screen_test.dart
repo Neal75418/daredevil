@@ -108,6 +108,37 @@ void main() {
     expect(find.text('marketOverview.pageEmpty'), findsNothing);
   });
 
+  // 今日頁摘要條要用的先載好先顯示，這時點進來，其他區塊都還是空的
+  group('只載好摘要條要用的資料', () {
+    final summaryOnly = _withData.copyWith(summaryOnly: true);
+
+    testWidgets('🚨 載入中 → 轉圈，不把還沒載完的區塊畫成沒事', (tester) async {
+      await pump(tester, summaryOnly.copyWith(isLoading: true));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.show_chart), findsNothing);
+    });
+
+    testWidgets('🚨 超過總時限、背景還在載 → 繼續轉圈，不說「尚無大盤資料」', (tester) async {
+      await pump(tester, summaryOnly);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('marketOverview.pageEmpty'), findsNothing);
+    });
+
+    testWidgets('🚨 載入失敗 → 錯誤可重試，不一直轉圈', (tester) async {
+      final fake = await pump(tester, summaryOnly.copyWith(error: '讀取失敗'));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('讀取失敗'), findsOneWidget);
+      await tester.tap(find.text('common.retry'));
+      expect(fake.loadCalls, 1);
+    });
+
+    testWidgets('前提：都載完 → 看得到儀表板', (tester) async {
+      await pump(tester, _withData);
+      expect(find.byIcon(Icons.show_chart), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+  });
+
   // 與今日頁同一個下拉元件（主題色、觸覺回饋、逾時兜底）
   testWidgets('下拉用 ThemedRefreshIndicator', (tester) async {
     await pump(tester, _withData);

@@ -175,8 +175,16 @@ class _NoPinnedThesis extends PinnedThesisNotifier {
 class _WaitingMarketNotifier extends MarketOverviewNotifier {
   int loads = 0;
 
+  /// [loadData] 之後的狀態；null 表示一直停在載入中
+  MarketOverviewState? loaded = const MarketOverviewState();
+
   @override
-  Future<void> loadData() async => loads++;
+  Future<void> loadData() async {
+    loads++;
+    if (loaded case final next?) state = next;
+  }
+
+  void set(MarketOverviewState next) => state = next;
 }
 
 class FakeSettingsNotifier extends SettingsNotifier {
@@ -712,6 +720,82 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     });
 
+    testWidgets('🚨 大盤摘要條還沒有數字 → 族群排行、財報入口繼續等', (tester) async {
+      // 它們的查詢會插到摘要條最後幾個查詢前面，摘要條晚一秒多才出來
+      widenViewport(tester);
+      market.loaded = null;
+      await tester.pumpWidget(buildTestWidget(marketNotifier: market));
+      await tester.pump(const Duration(seconds: 1));
+      expect(market.loads, 1, reason: '前提：已經輪到大盤');
+      expectLowerSections(findsNothing);
+
+      // 其他大盤區塊還在載入，摘要條有數字就放行
+      market.set(
+        const MarketOverviewState(
+          isLoading: true,
+          summaryOnly: true,
+          advanceDeclineByMarket: {
+            MarketCode.twse: AdvanceDecline(
+              advance: 408,
+              decline: 667,
+              unchanged: 149,
+            ),
+          },
+        ),
+      );
+      await tester.pump();
+      expect(find.textContaining('408'), findsOneWidget);
+      expectLowerSections(findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('🚨 大盤先有數字、訊號還沒算完 → 族群排行、財報入口繼續等', (tester) async {
+      // 例如訊號還在算時，更新剛好完成、大盤重新載入
+      widenViewport(tester);
+      final signals = Completer<List<ModeRecommendation>>();
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) => signals.future,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      market.set(
+        const MarketOverviewState(
+          advanceDeclineByMarket: {
+            MarketCode.twse: AdvanceDecline(
+              advance: 408,
+              decline: 667,
+              unchanged: 149,
+            ),
+          },
+        ),
+      );
+      await tester.pump();
+      expect(find.textContaining('408'), findsOneWidget, reason: '前提');
+      expectLowerSections(findsNothing);
+    });
+
+    testWidgets('🚨 大盤載入失敗、一直沒有數字 → 族群排行、財報入口照樣載入', (tester) async {
+      widenViewport(tester);
+      market.loaded = const MarketOverviewState(error: '讀取失敗');
+      await tester.pumpWidget(buildTestWidget(marketNotifier: market));
+      await tester.pump(const Duration(seconds: 1));
+
+      expectLowerSections(findsOneWidget);
+      final rankingSection = find.byType(
+        IndustryRankingSection,
+        skipOffstage: false,
+      );
+      final ranking = tester.element(rankingSection);
+
+      // 按重試：大盤回到載入中、仍沒有數字，已經出現的區塊不收掉重載
+      market.set(const MarketOverviewState(isLoading: true));
+      await tester.pump();
+      expectLowerSections(findsOneWidget);
+      expect(tester.element(rankingSection), ranking);
+    });
+
     testWidgets('🚨 訊號失敗 → 其他區塊照樣載入', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
@@ -945,6 +1029,8 @@ void main() {
         ),
       );
       await tester.pump(const Duration(seconds: 1));
+      // 族群排行放上畫面後，下一個 frame 才有資料
+      await tester.pump();
 
       final stripY = tester.getTopLeft(find.byType(MarketSummaryStrip)).dy;
       final headerY = tester.getTopLeft(signalsHeader()).dy;
@@ -1100,6 +1186,8 @@ void main() {
         ),
       );
       await tester.pump(const Duration(seconds: 1));
+      // 族群排行放上畫面後，下一個 frame 才有資料
+      await tester.pump();
 
       expect(find.byType(DataStaleBanner), findsOneWidget);
       expect(signalsHeader(), findsOneWidget);

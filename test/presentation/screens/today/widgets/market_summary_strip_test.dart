@@ -280,6 +280,71 @@ void main() {
       expect(find.text('櫃買 —'), findsOneWidget);
     });
 
+    group('摘要條先顯示、指數還沒有值', () {
+      final waiting = _withData.copyWith(
+        indices: const [],
+        isLoading: true,
+        summaryOnly: true,
+      );
+
+      testWidgets('🚨 指數還在抓 → 兩個指數是骨架，不是「—」', (tester) async {
+        await pump(tester, waiting, width: 1000);
+        expect(find.byType(ShimmerContainer), findsNWidgets(2));
+        expect(find.textContaining('加權'), findsOneWidget);
+        expect(find.textContaining('櫃買'), findsOneWidget);
+        expect(find.textContaining('—'), findsNothing);
+        expect(find.text('漲 408 跌 667'), findsOneWidget);
+        final waitingHeight = tester
+            .getSize(find.byType(MarketSummaryStrip))
+            .height;
+
+        await pump(tester, _withData, width: 1000);
+        expect(find.byType(ShimmerContainer), findsNothing);
+        final height = tester.getSize(find.byType(MarketSummaryStrip)).height;
+        expect(waitingHeight, height, reason: '指數到了版面不跳');
+      });
+
+      testWidgets('🚨 指數抓不到 → 「—」，不一直顯示載入中', (tester) async {
+        await pump(tester, waiting.copyWith(failedSections: {'indices'}));
+        expect(find.byType(ShimmerContainer), findsNothing);
+        expect(find.text('加權 —'), findsOneWidget);
+        expect(find.text('櫃買 —'), findsOneWidget);
+      });
+
+      testWidgets('🚨 載入出錯、不會再有指數 → 「—」，不一直顯示載入中', (tester) async {
+        // 漲跌家數先顯示後又重新載入，而那一次讀資料日期就出錯
+        await pump(tester, waiting.copyWith(isLoading: false, error: '讀取失敗'));
+        expect(find.byType(ShimmerContainer), findsNothing);
+        expect(find.text('加權 —'), findsOneWidget);
+        expect(find.text('讀取失敗'), findsOneWidget);
+      });
+
+      testWidgets('🚨 指數抓完、只有一個有值 → 另一個是「—」', (tester) async {
+        await pump(
+          tester,
+          waiting.copyWith(
+            indices: [_index(MarketIndexNames.taiex, 48024.6, -132.69, -0.28)],
+          ),
+        );
+        expect(find.byType(ShimmerContainer), findsNothing);
+        expect(find.text('櫃買 —'), findsOneWidget);
+      });
+
+      testWidgets('🚨 全部載完仍沒有指數 → 「—」，不一直顯示載入中', (tester) async {
+        await pump(
+          tester,
+          waiting.copyWith(isLoading: false, summaryOnly: false),
+        );
+        expect(find.byType(ShimmerContainer), findsNothing);
+        expect(find.text('加權 —'), findsOneWidget);
+      });
+
+      testWidgets('320 寬、英文 → 不溢出', (tester) async {
+        await pump(tester, waiting, width: 320, english: true);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
     // 漲跌家數那段載入失敗、指數仍在：不可顯示成 0
     testWidgets('有指數但無漲跌家數 → 漲、跌、情緒都是「—」', (tester) async {
       await pump(tester, _withData.copyWith(advanceDeclineByMarket: const {}));

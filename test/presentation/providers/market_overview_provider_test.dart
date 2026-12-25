@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -11,6 +13,7 @@ import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/widgets/market_dashboard/market_overview_selectors.dart';
 
 // ==========================================
 // Mocks
@@ -278,6 +281,402 @@ void main() {
       await waiting;
 
       verifyNever(() => mockDb.getLatestDataDate());
+    });
+  });
+
+  // 今日頁摘要條只用到其中幾項，大盤總覽頁的其他區塊要好幾秒才載得完
+  group('摘要條要用的先載入、先顯示', () {
+    Map<String, ({int advance, int decline, int unchanged})> countsOf(
+      int advance,
+    ) => {
+      MarketCode.twse: (advance: advance, decline: 300, unchanged: 50),
+      MarketCode.tpex: (advance: 200, decline: 100, unchanged: 30),
+    };
+    TwseMarketIndex taiex() => TwseMarketIndex(
+      date: testDate,
+      name: MarketIndexNames.taiex,
+      close: 20000,
+      change: 150,
+      changePercent: 0.75,
+    );
+    MarketOverviewState read() => container.read(marketOverviewProvider);
+    MarketOverviewNotifier notifier() =>
+        container.read(marketOverviewProvider.notifier);
+
+    /// 情緒分數用到的每一項都有值，少載任何一項分數就會不同
+    void stubSummary({int advance = 700}) {
+      final days = [
+        for (var i = 0; i < 10; i++) testDate.subtract(Duration(days: i)),
+      ];
+      when(
+        () => mockDb.getAdvanceDeclineCountsByMarket(any()),
+      ).thenAnswer((_) async => countsOf(advance));
+      when(() => mockDb.getIndustrySummaryByMarket(any(), any())).thenAnswer(
+        (_) async => [
+          for (var i = 0; i < 10; i++)
+            (
+              industry: '產業$i',
+              stockCount: 10,
+              avgChangePct: i < 9 ? 1.0 : -1.0,
+              advance: 6,
+              decline: 4,
+            ),
+        ],
+      );
+      when(
+        () => mockDb.getRecentInstitutionalDailyByMarket(
+          any(),
+          days: any(named: 'days'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          MarketCode.twse: [
+            for (final (i, day) in days.indexed)
+              (
+                date: day,
+                foreignNet: i == 0 ? 900.0 : 10.0 * i,
+                trustNet: 0.0,
+                dealerNet: 0.0,
+                dealerSelfNet: null,
+              ),
+          ],
+        },
+      );
+      when(
+        () => mockDb.getRecentMarginTradingByMarket(
+          any(),
+          days: any(named: 'days'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          MarketCode.twse: [
+            for (final (i, day) in days.indexed)
+              (date: day, marginBalance: 1000.0 - 20 * i, shortBalance: 50.0),
+          ],
+        },
+      );
+      when(
+        () => mockDb.getRecentAdvanceDeclineByMarket(
+          any(),
+          days: any(named: 'days'),
+          minCoverage: any(named: 'minCoverage'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          MarketCode.twse: [
+            for (final day in days)
+              (
+                date: day,
+                advance: 700,
+                decline: 300,
+                unchanged: 50,
+                upTurnover: 60.0,
+                downTurnover: 40.0,
+              ),
+          ],
+        },
+      );
+      when(
+        () => mockTwse.getMarketIndices(),
+      ).thenAnswer((_) async => [taiex()]);
+    }
+
+    /// 大盤總覽頁才用到的其中一項先卡住
+    Completer<Map<String, ({int newHighs, int newLows})>> holdDetails() {
+      final held = Completer<Map<String, ({int newHighs, int newLows})>>();
+      when(
+        () => mockDb.getNewHighLowCountsByMarket(
+          any(),
+          lookbackDays: any(named: 'lookbackDays'),
+        ),
+      ).thenAnswer((_) => held.future);
+      return held;
+    }
+
+    test('🚨 其他區塊還沒載完 → 摘要條的數字已經有了，而且之後不會變', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      final details = holdDetails();
+      final load = notifier().loadData();
+      await pumpEventQueue();
+
+      final early = read();
+      expect(early.summaryOnly, isTrue);
+      expect(early.hasData, isTrue);
+      expect(early.hasDetails, isFalse);
+      expect(early.isLoading, isTrue);
+      expect(early.dataDate, testDate);
+      expect(heroIndexOf(early, MarketCode.twse)?.close, 20000);
+      expect(early.advanceDeclineByMarket[MarketCode.twse]?.advance, 700);
+      final earlySentiment = computeMarketSentiment(early, MarketCode.twse)!;
+      expect(earlySentiment.subScores, hasLength(5), reason: '前提：五項都有');
+
+      details.complete({MarketCode.twse: (newHighs: 9, newLows: 1)});
+      await load;
+      final full = read();
+      expect(full.summaryOnly, isFalse);
+      expect(full.hasDetails, isTrue);
+      expect(full.isLoading, isFalse);
+      expect(full.newHighLowByMarket[MarketCode.twse]?.newHighs, 9);
+      expect(heroIndexOf(full, MarketCode.twse)?.close, 20000);
+      final sentiment = computeMarketSentiment(full, MarketCode.twse)!;
+      expect(sentiment.score, earlySentiment.score);
+      expect(sentiment.subScores, earlySentiment.subScores);
+    });
+
+    test('🚨 摘要條的查詢還沒跑完 → 資料庫只收到摘要條要的查詢', () async {
+      // 所有查詢在同一條資料庫連線上排隊，先送出就會排到前面
+      setupEmptyDefaults();
+      stubSummary();
+      // 有值就不必查資料庫裡的備援指數
+      when(() => mockTpex.getTpexIndex()).thenAnswer(
+        (_) async => [
+          TwseMarketIndex(
+            date: testDate,
+            name: MarketIndexNames.tpexIndex,
+            close: 285,
+            change: 1,
+            changePercent: 0.35,
+          ),
+        ],
+      );
+      final advanceDecline =
+          Completer<Map<String, ({int advance, int decline, int unchanged})>>();
+      when(
+        () => mockDb.getAdvanceDeclineCountsByMarket(any()),
+      ).thenAnswer((_) => advanceDecline.future);
+      final load = notifier().loadData();
+      await pumpEventQueue();
+
+      verify(() => mockDb.getLatestDataDate()).called(1);
+      verify(() => mockDb.getAdvanceDeclineCountsByMarket(any())).called(1);
+      verify(() => mockDb.getIndustrySummaryByMarket(any(), any())).called(2);
+      verify(
+        () => mockDb.getRecentInstitutionalDailyByMarket(
+          any(),
+          days: any(named: 'days'),
+        ),
+      ).called(1);
+      verify(
+        () => mockDb.getRecentMarginTradingByMarket(
+          any(),
+          days: any(named: 'days'),
+        ),
+      ).called(1);
+      verify(
+        () => mockDb.getRecentAdvanceDeclineByMarket(
+          any(),
+          days: any(named: 'days'),
+          minCoverage: any(named: 'minCoverage'),
+        ),
+      ).called(1);
+      verifyNoMoreInteractions(mockDb);
+
+      advanceDecline.complete(countsOf(700));
+      await load;
+      verify(
+        () => mockDb.getTurnoverSummaryByMarket(any()),
+      ).called(greaterThan(0));
+      expect(read().hasDetails, isTrue);
+    });
+
+    test('🚨 摘要條的查詢還沒跑完 → 法人金額照樣先去抓', () async {
+      // 它只連網路、不佔資料庫，排在後面只會讓大盤總覽頁更晚載完
+      setupEmptyDefaults();
+      stubSummary();
+      when(
+        () => mockDb.getAdvanceDeclineCountsByMarket(any()),
+      ).thenAnswer((_) => Completer<Never>().future);
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+
+      verify(() => mockTwse.getInstitutionalAmounts(date: testDate)).called(1);
+      verify(() => mockTpex.getInstitutionalAmounts(date: testDate)).called(1);
+    });
+
+    test('🚨 指數 API 還沒回來 → 漲跌家數與情緒先顯示，指數到了再補上', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      final details = holdDetails();
+      final indices = Completer<List<TwseMarketIndex>>();
+      when(() => mockTwse.getMarketIndices()).thenAnswer((_) => indices.future);
+      final load = notifier().loadData();
+      await pumpEventQueue();
+
+      expect(read().indices, isEmpty);
+      expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 700);
+      expect(computeMarketSentiment(read(), MarketCode.twse), isNotNull);
+      // 網路慢時其他區塊不必跟著等
+      verify(
+        () => mockDb.getNewHighLowCountsByMarket(
+          any(),
+          lookbackDays: any(named: 'lookbackDays'),
+        ),
+      ).called(1);
+
+      indices.complete([taiex()]);
+      await pumpEventQueue();
+      expect(heroIndexOf(read(), MarketCode.twse)?.close, 20000);
+      expect(read().summaryOnly, isTrue);
+
+      details.complete({});
+      await load;
+      expect(read().hasDetails, isTrue);
+    });
+
+    test('🚨 指數退回資料庫的舊值 → 先顯示時就標「非即時」', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      holdDetails();
+      when(
+        () => mockTwse.getMarketIndices(),
+      ).thenAnswer((_) async => throw Exception('斷線'));
+      when(
+        () => mockDb.getIndexHistoryBatch(any(), days: any(named: 'days')),
+      ).thenAnswer(
+        (_) async => {
+          MarketIndexNames.taiex: [
+            MarketIndexEntry(
+              id: 1,
+              createdAt: testDate,
+              date: testDate,
+              name: MarketIndexNames.taiex,
+              close: 19000,
+              change: -10,
+              changePercent: -0.05,
+            ),
+          ],
+        },
+      );
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+
+      expect(heroIndexOf(read(), MarketCode.twse)?.close, 19000);
+      expect(read().indexStaleNames, contains(MarketIndexNames.taiex));
+      expect(read().summaryOnly, isTrue);
+    });
+
+    test('🚨 摘要條的某一項查詢失敗 → 先顯示時就列名', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      holdDetails();
+      when(
+        () => mockDb.getRecentMarginTradingByMarket(
+          any(),
+          days: any(named: 'days'),
+        ),
+      ).thenAnswer((_) async => throw Exception('boom'));
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+
+      expect(read().summaryOnly, isTrue);
+      expect(read().failedSections, {'marginHistory'});
+    });
+
+    test('🚨 某市場退回前一交易日 → 先顯示時就帶著那天的日期', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      holdDetails();
+      final fallback = TaiwanCalendar.getPreviousTradingDay(
+        testDate.subtract(const Duration(days: 1)),
+      );
+      when(() => mockDb.getAdvanceDeclineCountsByMarket(any())).thenAnswer(
+        (i) async => i.positionalArguments.first == testDate
+            ? {MarketCode.tpex: (advance: 2, decline: 1, unchanged: 0)}
+            : countsOf(600),
+      );
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+
+      expect(read().summaryOnly, isTrue);
+      expect(postMarketDateOf(read(), MarketCode.twse), fallback);
+    });
+
+    test('🚨 重新載入 → 舊資料留著，全部載完才一次換掉', () async {
+      setupEmptyDefaults();
+      stubSummary(advance: 700);
+      await notifier().loadData();
+      expect(read().hasDetails, isTrue, reason: '前提');
+
+      stubSummary(advance: 111);
+      final details = holdDetails();
+      final reload = notifier().loadData();
+      await pumpEventQueue();
+      expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 700);
+      expect(read().summaryOnly, isFalse);
+
+      details.complete({});
+      await reload;
+      expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 111);
+    });
+
+    test('🚨 還沒載完又重新載入 → 較舊那輪晚到的資料不蓋掉新的', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      holdDetails();
+      final older =
+          Completer<Map<String, ({int advance, int decline, int unchanged})>>();
+      when(
+        () => mockDb.getAdvanceDeclineCountsByMarket(any()),
+      ).thenAnswer((_) => older.future);
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+      stubSummary(advance: 222);
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+      expect(read().summaryOnly, isTrue, reason: '前提：新的那輪也還沒載完');
+
+      older.complete(countsOf(111));
+      await pumpEventQueue();
+      expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 222);
+    });
+
+    test('🚨 摘要條先顯示後又重新載入 → 換成新的那輪，不停在舊的', () async {
+      setupEmptyDefaults();
+      stubSummary(advance: 111);
+      holdDetails();
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+      stubSummary(advance: 222);
+      unawaited(notifier().loadData());
+      await pumpEventQueue();
+
+      expect(read().summaryOnly, isTrue);
+      expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 222);
+    });
+
+    test('🚨 載入途中整個 App 已收掉 → 不拋錯', () async {
+      setupEmptyDefaults();
+      stubSummary();
+      final held =
+          Completer<Map<String, ({int advance, int decline, int unchanged})>>();
+      when(
+        () => mockDb.getAdvanceDeclineCountsByMarket(any()),
+      ).thenAnswer((_) => held.future);
+      final load = notifier().loadData();
+      await pumpEventQueue();
+      container.dispose();
+      held.complete(countsOf(700));
+      await load;
+    });
+
+    test('🚨 超過總時限 → 結束載入中，摘要條的數字留著、大盤頁仍算沒載完', () {
+      fakeAsync((async) {
+        setupEmptyDefaults();
+        stubSummary();
+        final details = holdDetails();
+        unawaited(notifier().loadData());
+        async.elapse(
+          const Duration(seconds: ApiConfig.marketOverviewLoadTimeoutSec + 1),
+        );
+        expect(read().isLoading, isFalse);
+        expect(read().advanceDeclineByMarket[MarketCode.twse]?.advance, 700);
+        expect(read().hasDetails, isFalse);
+
+        details.complete({MarketCode.twse: (newHighs: 9, newLows: 1)});
+        async.elapse(const Duration(seconds: 1));
+        expect(read().hasDetails, isTrue, reason: '背景載完就補上');
+      });
     });
   });
 

@@ -16,8 +16,8 @@ import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 /// 與完整儀表板讀同一份 [MarketOverviewState]、同一組 selector，兩處數字
 /// 一致。缺的欄位顯示「—」、部分區塊失敗附警示，不靜默省略。
 ///
-/// 每組（一個指數、情緒、漲跌家數）是一個 [Text.rich]：換行只發生在組與
-/// 組之間，標籤不會和數值拆到不同行。
+/// 每組（一個指數、情緒、漲跌家數）是一個 [Text.rich]，指數還在抓時是一列
+/// 標籤加骨架：換行只發生在組與組之間，標籤不會和數值拆到不同行。
 class MarketSummaryStrip extends StatelessWidget {
   const MarketSummaryStrip({
     super.key,
@@ -222,6 +222,21 @@ class MarketSummaryStrip extends StatelessWidget {
     final shown = live?.byMarket[market];
     final index = shown?.index ?? heroIndexOf(state, market);
     if (index == null) {
+      // 其他數字先顯示、指數還在抓：跟「查不到」的「—」分開
+      final loading =
+          state.summaryOnly &&
+          state.indices.isEmpty &&
+          state.error == null &&
+          !state.failedSections.contains('indices');
+      if (loading) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$label ', style: muted),
+            const ShimmerContainer(width: 110, height: 20),
+          ],
+        );
+      }
       return Text.rich(
         TextSpan(
           children: [

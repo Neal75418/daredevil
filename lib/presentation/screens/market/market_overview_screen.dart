@@ -67,7 +67,7 @@ class MarketOverviewScreen extends ConsumerWidget {
     MarketOverviewNotifier notifier,
     MarketLiveIndices live,
   ) {
-    if (!state.hasData && !state.isLoading) {
+    if (!state.hasDetails && !state.isLoading) {
       if (state.error != null) {
         return Padding(
           padding: const EdgeInsets.all(DesignTokens.spacing16),
@@ -86,6 +86,8 @@ class MarketOverviewScreen extends ConsumerWidget {
           ),
         );
       }
+      // 超過總時限時會先結束載入中、背景繼續載，不是沒有資料
+      if (state.summaryOnly) return MarketDashboard(state: state, live: live);
       return Padding(
         padding: const EdgeInsets.all(DesignTokens.spacing32),
         child: Text(
