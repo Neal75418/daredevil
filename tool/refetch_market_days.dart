@@ -33,7 +33,6 @@ import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -365,13 +364,11 @@ Future<int> runRefetchCli(List<String> args) async {
 
   final twse = TwseClient();
   final tpex = TpexClient();
-  final finMind = FinMindClient();
   try {
     if (a.valuation) {
       final fundamental = FundamentalRepository(
         mops: MopsClient(),
         db: db,
-        finMind: finMind,
         twse: twse,
         tpex: tpex,
       );
@@ -417,7 +414,6 @@ Future<int> runRefetchCli(List<String> args) async {
       ),
       institutionalRepository: InstitutionalRepository(
         database: db,
-        finMindClient: finMind,
         twseClient: twse,
         tpexClient: tpex,
       ),
@@ -467,7 +463,6 @@ Future<int> runRefetchCli(List<String> args) async {
   } finally {
     twse.close();
     tpex.close();
-    finMind.close();
     await db.close();
   }
 }

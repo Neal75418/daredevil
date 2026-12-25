@@ -151,7 +151,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 
 - **當沖／融資缺漏日**：TWSE ~21:00 才發布，早更新錯過的日子掃 40 天窗補回
 - **上櫃當沖**（2026-08-23 接上）：走 `/www/zh-tw/intraday/stat`，免費、1 次呼叫拿
-  842 檔。端點帶 `date=YYYY/MM/DD` 可取歷史（2026-09-26 實測回到 2024-01）；
+  842 檔。端點帶 `date=YYYY/MM/DD` 可取歷史（實測回到 2017-01；要帶
+  `type=Daily`，漏了會回「參數輸入錯誤」）；
   每日路徑不帶日期，回最新交易日，寫入日期一律取自回應（即使帶 date 仍須
   比對回應與請求是否相符，不符整批丟棄，與上市 TWTB4U 的守衛對稱）。
   40 天缺漏回補**兩市場都做**（上市 TWTB4U、上櫃同端點皆帶 date），各自
@@ -160,14 +161,10 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   與其他例外都往上拋（見 `syncMarketWideData` 的上櫃當沖 try/catch，只有
   一個 `on NetworkException` 分支）；**40 天回補路徑限流與網路錯誤都
   rethrow**（`_backfillMissingTradingDays` 的 `canBackfillTpexDayTrading`
-  分支）。官方端點實測可回溯到 2024-01（更早未驗證，不是「驗證過涵蓋不
-  到」）；8/21 前覆蓋率偏低那段在已驗證範圍內，
-  `tool/refetch_market_days.dart --dataset dayTrading --market TPEx`
-  免額度即可補；2024-01 以前可先用同一支工具試，不行再走 FinMind
-  `TaiwanStockDayTrading`（逐檔、吃額度，僅手動 CLI
-  `tool/backfill_tpex_day_trading.dart`）
+  分支）。40 天窗以外的缺口用
+  `tool/refetch_market_days.dart --dataset dayTrading --market TPEx` 補
 - **全市場外資持股**：`ShareholdingRepository.syncAllMarketShareholding`／
-  `backfillForeignShareholding` 指定市場、一次抓一整天，完整度也分市場算，不用 FinMind。
+  `backfillForeignShareholding` 指定市場、一次抓一整天，完整度也分市場算。
   上市 MI_QFIIS；上櫃股票走櫃買 `/www/zh-tw/insti/qfii`（每天 18:00、22:00 更新），
   ETF 不在那張表裡、另走觀測站 `t13sa150_otc`。觀測站失敗只記 warning、股票照寫——它是
   舊版過渡站，關站後每輪都失敗，往上拋會讓每輪都顯示部分失敗。上櫃由

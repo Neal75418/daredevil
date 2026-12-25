@@ -2,15 +2,16 @@
 //
 // 用 mocktail mock 各 repository interface 與 AppDatabase 驗證 Backfiller 的行為：
 // - Phase 順序正確
-// - 單 symbol 失敗被記入 failedSymbols 但不中斷迴圈
+// - 單日失敗被記入 failedSymbols 但不中斷迴圈
 // - RateLimitException / NetworkException 立即 rethrow
 // - Dry-run 不呼叫任何 sync method
 // - Symbols whitelist 優先於 stock master 查詢
 //
-// 不測試真實 TWSE/FinMind API — 那些由 operational run 驗證。
-import 'dart:io';
+// 不測試真實 API — 那些由 operational run 驗證。
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/device_time.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/repositories/fundamental_repository.dart';
 import 'package:daredevil/domain/repositories/institutional_repository.dart';
@@ -86,19 +87,8 @@ void main() {
       ),
     ).thenAnswer((_) async => 100);
     when(
-      () => institutionalRepo.syncInstitutionalData(
-        any(),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
-      ),
+      () => fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
     ).thenAnswer((_) async => 100);
-    when(
-      () => fundamentalRepo.syncMonthlyRevenue(
-        symbol: any(named: 'symbol'),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
-      ),
-    ).thenAnswer((_) async => 24);
     when(
       () => financials.syncIncome(any(), since: any(named: 'since')),
     ).thenAnswer(
@@ -109,12 +99,16 @@ void main() {
       ),
     );
     when(
-      () => fundamentalRepo.syncValuationData(
-        symbol: any(named: 'symbol'),
-        startDate: any(named: 'startDate'),
-        endDate: any(named: 'endDate'),
-      ),
+      () => fundamentalRepo.syncTwseValuationForDate(any()),
     ).thenAnswer((_) async => 500);
+    when(
+      () => fundamentalRepo.syncTpexValuationForDate(any()),
+    ).thenAnswer((_) async => 300);
+    when(() => db.getAllActiveStocks()).thenAnswer((_) async => const []);
+    // Default: 該日尚無既有估值 rows → 不觸發 valuation per-day skip
+    when(
+      () => db.countValuationsByDateAndMarket(any(), any()),
+    ).thenAnswer((_) async => 0);
 
     // Default: stock_master 沒 cache 任何 symbol → 全部 fallback 為 TWSE。
     // 個別測試需要 TPEx batch path 時自行 override。
@@ -175,22 +169,24 @@ void main() {
     bool skipDayTrading = false,
     bool onlyDayTrading = false,
     int dayTradingMaxDaysPerRun = 0,
+    bool skipFundamentals = false,
+    int interDayDelayMs = 0,
     bool skipStockListSync = true, // 避免 unit test 呼叫 stock master sync
   }) {
     return BackfillConfig(
       dbPath: ':memory:', // not actually opened in unit test
       years: 2,
-      finMindToken: 'test-token',
       symbolsWhitelist: symbols,
       dryRun: dryRun,
       endDateOverride: endDateOverride,
       startDateOverride: startDateOverride,
       skipDayTrading: skipDayTrading,
       onlyDayTrading: onlyDayTrading,
+      skipFundamentals: skipFundamentals,
       dayTradingMaxDaysPerRun: dayTradingMaxDaysPerRun,
       skipStockListSync: skipStockListSync,
       // 跳過 inter-day delay：500 trading days × 預設 5s 會讓單測 timeout
-      interDayDelayMs: 0,
+      interDayDelayMs: interDayDelayMs,
     );
   }
 
@@ -302,6 +298,183 @@ void main() {
     });
   });
 
+  group('估值：一個市場一天一次', () {
+    // 上市、上櫃各 10 檔
+    final symbols = [
+      for (var i = 0; i < 10; i++) ...['${1100 + i}', '${5000 + i}'],
+    ];
+
+    Future<BackfillResult> runWith({
+      int twseRows = 0,
+      int tpexRows = 0,
+      DateTime? twseRowsOn,
+      DateTime? endDate,
+      List<String>? whitelist,
+      int interDayDelayMs = 0,
+    }) {
+      final stocks = {
+        for (final s in symbols)
+          s: StockMasterEntry(
+            symbol: s,
+            name: s,
+            market: s.startsWith('5') ? MarketCode.tpex : MarketCode.twse,
+            isActive: true,
+            updatedAt: oneDay,
+          ),
+      };
+      when(() => db.getStocksBatch(any())).thenAnswer((_) async => stocks);
+      when(
+        () => db.getAllActiveStocks(),
+      ).thenAnswer((_) async => stocks.values.toList());
+      when(
+        () => db.countValuationsByDateAndMarket(any(), MarketCode.twse),
+      ).thenAnswer(
+        (inv) async => inv.positionalArguments.first == twseRowsOn
+            ? symbols.length
+            : twseRows,
+      );
+      when(
+        () => db.countValuationsByDateAndMarket(any(), MarketCode.tpex),
+      ).thenAnswer((_) async => tpexRows);
+      return makeBackfiller(
+        makeConfig(
+          symbols: whitelist ?? symbols,
+          startDateOverride: oneDay,
+          endDateOverride: endDate ?? oneDay,
+          interDayDelayMs: interDayDelayMs,
+        ),
+      ).run();
+    }
+
+    test('兩個市場各用自己的來源', () async {
+      final result = await runWith();
+
+      verify(() => fundamentalRepo.syncTwseValuationForDate(oneDay)).called(1);
+      verify(() => fundamentalRepo.syncTpexValuationForDate(oneDay)).called(1);
+      expect(
+        {for (final p in result.phases) p.phase: p.rowsInserted},
+        allOf(
+          containsPair('valuation:twse', 500),
+          containsPair('valuation:tpex', 300),
+        ),
+      );
+    });
+
+    test('那天那個市場已有超過四成就跳過（算成功），剛好四成就重抓', () async {
+      final result = await runWith(twseRows: 5, tpexRows: 4);
+
+      verifyNever(() => fundamentalRepo.syncTwseValuationForDate(any()));
+      verify(() => fundamentalRepo.syncTpexValuationForDate(oneDay)).called(1);
+      final twse = result.phases.firstWhere((p) => p.phase == 'valuation:twse');
+      expect((twse.symbolsProcessed, twse.symbolsSucceeded), (1, 1));
+    });
+
+    test('只指定一檔：那天別檔留著的資料不算抓過', () async {
+      await runWith(twseRows: 1, whitelist: ['1100']);
+
+      verify(() => fundamentalRepo.syncTwseValuationForDate(oneDay)).called(1);
+      verifyNever(() => fundamentalRepo.syncTpexValuationForDate(any()));
+    });
+
+    test('每天之間隔設定的時間（避免被官方網站封鎖）', () async {
+      final watch = Stopwatch()..start();
+      final at = <int>[];
+      when(() => fundamentalRepo.syncTwseValuationForDate(any())).thenAnswer((
+        _,
+      ) async {
+        at.add(watch.elapsedMilliseconds);
+        return 500;
+      });
+
+      await runWith(
+        endDate: DateTime(2024, 1, 4),
+        whitelist: ['1100'],
+        interDayDelayMs: 40,
+      );
+
+      expect(at, hasLength(2));
+      expect(at[1] - at[0], greaterThanOrEqualTo(35));
+    });
+
+    test('不抓當天的：還沒公布', () async {
+      final original = DeviceTime.debugShift;
+      addTearDown(() => DeviceTime.debugShift = original);
+      // 現在是 2024/1/5（五）中午
+      DeviceTime.debugShift =
+          original + DateTime(2024, 1, 5, 12).difference(DeviceTime.now());
+
+      await runWith(endDate: DateTime(2024, 1, 5));
+
+      expect(
+        verify(
+          () => fundamentalRepo.syncTwseValuationForDate(captureAny()),
+        ).captured,
+        [oneDay, DateTime(2024, 1, 4)],
+      );
+    });
+
+    test('連續 10 個交易日都失敗 → 一樣停掉那個市場', () async {
+      when(
+        () => fundamentalRepo.syncTwseValuationForDate(any()),
+      ).thenAnswer((_) async => throw const DatabaseException('回應不可信'));
+
+      final result = await runWith(endDate: DateTime(2024, 1, 31));
+
+      verify(() => fundamentalRepo.syncTwseValuationForDate(any())).called(10);
+      final phase = result.phases.firstWhere(
+        (p) => p.phase == 'valuation:twse',
+      );
+      expect(phase.failedSymbols, hasLength(11));
+    });
+
+    test('一個市場連續 10 個交易日沒有資料 → 停掉它並記失敗，另一個照抓', () async {
+      when(
+        () => fundamentalRepo.syncTwseValuationForDate(any()),
+      ).thenAnswer((_) async => 0);
+
+      final result = await runWith(endDate: DateTime(2024, 1, 31));
+
+      verify(() => fundamentalRepo.syncTwseValuationForDate(any())).called(10);
+      final phases = {for (final p in result.phases) p.phase: p};
+      expect(phases['valuation:twse']!.failedSymbols, hasLength(1));
+      expect(phases['valuation:tpex']!.failedSymbols, isEmpty);
+      expect(phases['valuation:tpex']!.symbolsProcessed, greaterThan(10));
+    });
+
+    test('中間有一天有資料 → 重新算起，不停', () async {
+      // 1/3 起第 10 個交易日是 1/16
+      when(() => fundamentalRepo.syncTwseValuationForDate(any())).thenAnswer(
+        (inv) async =>
+            inv.positionalArguments.single == DateTime(2024, 1, 16) ? 500 : 0,
+      );
+
+      final result = await runWith(endDate: DateTime(2024, 1, 26));
+
+      final phase = result.phases.firstWhere(
+        (p) => p.phase == 'valuation:twse',
+      );
+      expect(phase.failedSymbols, isEmpty);
+      expect(phase.symbolsProcessed, 18);
+    });
+
+    test('中間有一天已經抓過而跳過 → 也重新算起', () async {
+      when(
+        () => fundamentalRepo.syncTwseValuationForDate(any()),
+      ).thenAnswer((_) async => 0);
+
+      final result = await runWith(
+        endDate: DateTime(2024, 1, 26),
+        twseRowsOn: DateTime(2024, 1, 16),
+      );
+
+      final phase = result.phases.firstWhere(
+        (p) => p.phase == 'valuation:twse',
+      );
+      expect(phase.failedSymbols, isEmpty);
+      expect(phase.symbolsProcessed, 18);
+    });
+  });
+
   group('Backfiller happy path', () {
     test('executes 6 phases in order with correct symbol whitelist', () async {
       final backfiller = makeBackfiller(makeConfig());
@@ -318,7 +491,7 @@ void main() {
         'day_trading',
         'revenue',
         'financial',
-        'valuation',
+        'valuation:twse',
       ]);
 
       // prices:twse batch 應該以包含全部 3 個 symbol 的 targetSymbols 被呼叫
@@ -333,98 +506,95 @@ void main() {
       final targets = captured.first as Set<String>;
       expect(targets, containsAll(['2330', '2317', '2454']));
 
-      // 個別 per-symbol phase 仍然每個 symbol 呼叫一次（revenue 範例）
-      verify(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: '2330',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
+      // 營收歷史要齊才判得出「創歷史新高」：沒抓過的檔案一次抓完
+      verify(() => fundamentalRepo.syncRevenueFiles(catchUp: true)).called(1);
+    });
+
+    test('略過基本面：營收、財報、估值都不抓', () async {
+      final result = await makeBackfiller(
+        makeConfig(skipFundamentals: true),
+      ).run();
+
+      expect(result.phases.map((p) => p.phase), [
+        'prices:twse',
+        'institutional',
+        'day_trading',
+      ]);
+      verifyNever(
+        () => fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
+      );
     });
 
     test('aggregates row counts across phases', () async {
-      final backfiller = makeBackfiller(makeConfig());
-      final result = await backfiller.run();
+      final result = await makeBackfiller(
+        makeConfig(startDateOverride: oneDay, endDateOverride: oneDay),
+      ).run();
 
-      // Per-symbol phases × 3 symbols：
-      //   revenue       24/symbol × 3 = 72
-      //   financial      8/symbol × 3 = 24
-      //   valuation    500/symbol × 3 = 1500
-      // Per-day batch phases (預設 stub 回 0 rows)：
-      //   prices:twse   0 → 連續 0 rows 觸發 fail-fast abort（見下）
-      //   prices:tpex   0 (no TPEx symbols)
-      //   institutional 0 (Phase 2 改 batch)
-      // Total: 72 + 24 + 1500 = 1596
-      expect(result.totalRows, 1596);
-      // 2026-07-11 起：price batch phase 連續 0 rows 視為端點失效 abort，
-      // 會記進 failedSymbols → hasFailures 為 true（可稽核、非靜默）。
-      expect(result.hasFailures, isTrue);
+      // 營收 100、財報 8/檔 × 3、估值一天 500；價格、法人、當沖預設回 0
+      expect(result.totalRows, 100 + 24 + 500);
+      expect(result.hasFailures, isFalse);
     });
 
-    test('passes consistent startDate/endDate across all phases', () async {
-      // 經 Phase 1.5 後 prices 改 per-day batch，不再傳 startDate/endDate
-      // 給 priceRepo。改觀察 fundamental phase（仍 per-symbol）的 startDate/
-      // endDate 區間是否為 2 年。
-      DateTime? capturedStart;
-      DateTime? capturedEnd;
+    test('估值逐個交易日抓，範圍是設定的年數', () async {
+      await makeBackfiller(makeConfig(symbols: const ['2330'])).run();
 
-      when(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: any(named: 'symbol'),
-          startDate: captureAny(named: 'startDate'),
-          endDate: captureAny(named: 'endDate'),
-        ),
-      ).thenAnswer((invocation) async {
-        capturedStart = invocation.namedArguments[#startDate] as DateTime;
-        capturedEnd = invocation.namedArguments[#endDate] as DateTime;
-        return 24;
-      });
-
-      final backfiller = makeBackfiller(makeConfig(symbols: const ['2330']));
-      await backfiller.run();
-
-      expect(capturedStart, isNotNull);
-      expect(capturedEnd, isNotNull);
-      // 2 年 × 365 天 = 730 天
-      final span = capturedEnd!.difference(capturedStart!);
-      expect(span.inDays, inInclusiveRange(720, 740));
+      final days = verify(
+        () => fundamentalRepo.syncTwseValuationForDate(captureAny()),
+      ).captured.cast<DateTime>();
+      expect(days.every(TaiwanCalendar.isTradingDay), isTrue);
+      expect(days.toSet(), hasLength(days.length));
+      expect(
+        days.last.difference(days.first).inDays,
+        inInclusiveRange(710, 740),
+      );
     });
   });
 
   group('Backfiller error isolation', () {
-    test(
-      'individual symbol failure does not abort the phase (per-symbol phase)',
-      () async {
-        // Phase 1.5 後 prices 是 batch，per-symbol 錯誤隔離邏輯只剩
-        // fundamental phases (revenue/financial/valuation)。用 revenue 驗。
+    test('營收有一個檔案內容不對：記失敗，後續 phase 照跑', () async {
+      when(
+        () => fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
+      ).thenAnswer((_) async => throw const ParseException('2015/3 內容不對'));
+
+      final result = await makeBackfiller(makeConfig()).run();
+
+      final phase = result.phases.firstWhere((p) => p.phase == 'revenue');
+      expect(phase.failedSymbols.single, contains('2015/3'));
+      expect(phase.symbolsSucceeded, 0);
+      expect(result.phases.map((p) => p.phase), contains('valuation:twse'));
+    });
+
+    test('估值有一天失敗：記下那天，其餘照抓', () async {
+      final thu = DateTime(2024, 1, 4);
+      when(
+        () => fundamentalRepo.syncTwseValuationForDate(oneDay),
+      ).thenAnswer((_) async => throw const DatabaseException('寫不進去'));
+
+      final result = await makeBackfiller(
+        makeConfig(startDateOverride: oneDay, endDateOverride: thu),
+      ).run();
+
+      final phase = result.phases.firstWhere(
+        (p) => p.phase == 'valuation:twse',
+      );
+      expect(phase.failedSymbols, ['2024-01-03']);
+      expect(phase.rowsInserted, 500);
+      expect((phase.symbolsProcessed, phase.symbolsSucceeded), (2, 1));
+    });
+
+    for (final error in const [
+      RateLimitException('限流'),
+      NetworkException('斷線'),
+    ]) {
+      test('估值遇到 ${error.runtimeType}：中止整個 backfill', () async {
         when(
-          () => fundamentalRepo.syncMonthlyRevenue(
-            symbol: '2317',
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenThrow(Exception('API 500'));
+          () => fundamentalRepo.syncTwseValuationForDate(any()),
+        ).thenAnswer((_) async => throw error);
 
-        final backfiller = makeBackfiller(makeConfig());
-        final result = await backfiller.run();
-
-        final revPhase = result.phases.firstWhere((p) => p.phase == 'revenue');
-        expect(revPhase.symbolsProcessed, 3);
-        expect(revPhase.symbolsSucceeded, 2);
-        expect(revPhase.failedSymbols, ['2317']);
-
-        // 後續 phase 仍然執行
-        expect(result.phases.any((p) => p.phase == 'valuation'), isTrue);
-        verify(
-          () => fundamentalRepo.syncValuationData(
-            symbol: '2330',
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).called(1);
-      },
-    );
+        await expectLater(makeBackfiller(makeConfig()).run(), throwsA(error));
+        verify(() => fundamentalRepo.syncTwseValuationForDate(any())).called(1);
+      });
+    }
 
     test('單季財報有一批不對：記失敗，寫進去的照算，後續 phase 照跑', () async {
       when(
@@ -440,7 +610,7 @@ void main() {
       expect(phase.failedSymbols, hasLength(1));
       expect(phase.symbolsSucceeded, 1);
       expect(phase.rowsInserted, 8);
-      expect(result.phases.any((p) => p.phase == 'valuation'), isTrue);
+      expect(result.phases.map((p) => p.phase), contains('valuation:twse'));
     });
 
     test('單季財報連不上：中止，不跑後續 phase', () async {
@@ -452,27 +622,17 @@ void main() {
         makeBackfiller(makeConfig()).run(),
         throwsA(isA<NetworkException>()),
       );
-      verifyNever(
-        () => fundamentalRepo.syncValuationData(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
+      verifyNever(() => fundamentalRepo.syncTwseValuationForDate(any()));
     });
 
     test(
       'RateLimitException aborts immediately without running next phase',
       () async {
-        // 用 revenue (per-symbol phase) 模擬 RateLimit。financial / valuation
-        // 不應被執行。
+        // 用 revenue 模擬 RateLimit。financial / valuation 不應被執行。
         when(
-          () => fundamentalRepo.syncMonthlyRevenue(
-            symbol: '2317',
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenThrow(const RateLimitException('API quota exceeded'));
+          () =>
+              fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
+        ).thenAnswer((_) async => throw const RateLimitException('限流'));
 
         final backfiller = makeBackfiller(makeConfig());
 
@@ -486,12 +646,8 @@ void main() {
 
     test('NetworkException aborts immediately', () async {
       when(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const NetworkException('connection refused'));
+        () => fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
+      ).thenAnswer((_) async => throw const NetworkException('斷線'));
 
       final backfiller = makeBackfiller(makeConfig());
 
@@ -520,11 +676,8 @@ void main() {
           ),
         );
         verifyNever(
-          () => fundamentalRepo.syncMonthlyRevenue(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
+          () =>
+              fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
         );
 
         // Dry run log 應包含 'DRY RUN PLAN' 或類似字串
@@ -534,36 +687,22 @@ void main() {
   });
 
   group('Backfiller symbol resolution', () {
+    Set<String> institutionalTargets() =>
+        verify(
+              () => institutionalRepo.backfillInstitutionalByDate(
+                date: any(named: 'date'),
+                targetSymbols: captureAny(named: 'targetSymbols'),
+              ),
+            ).captured.first
+            as Set<String>;
+
     test('uses whitelist when provided', () async {
       final backfiller = makeBackfiller(
         makeConfig(symbols: const ['2330', '2317']),
       );
       await backfiller.run();
 
-      // Phase 1.5 後 prices 走 batch，只能透過 per-symbol 的 fundamental
-      // phase 驗證 symbol 範圍。revenue 應該被精準呼叫兩次（2330, 2317），
-      // 不會碰到 2454。
-      verify(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: '2330',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
-      verify(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: '2317',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
-      verifyNever(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: '2454',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
+      expect(institutionalTargets(), {'2330', '2317'});
 
       // Stock master getAllStocks 不該被呼叫
       verifyNever(() => stockRepo.getAllStocks());
@@ -587,14 +726,7 @@ void main() {
       await backfiller.run();
 
       verify(() => stockRepo.getAllStocks()).called(1);
-      // 透過 revenue（per-symbol phase）驗證 fallback symbol 真的進到 pipeline
-      verify(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: '9999',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
+      expect(institutionalTargets(), {'9999'});
     });
   });
 
@@ -630,8 +762,8 @@ void main() {
           reason: 'batch path 真的有寫入',
         );
 
-        // 核心保證：syncStockPrices 不再被 backfill 呼叫（FinMind / TWSE 月度
-        // 兩條 per-symbol rate-limited 路徑都被繞開）
+        // 核心保證：syncStockPrices 不再被 backfill 呼叫（TWSE 月度
+        // per-symbol 端點會被限流）
         verifyNever(
           () => priceRepo.syncStockPrices(
             any(),
@@ -692,35 +824,9 @@ void main() {
           ),
         );
         verifyNever(
-          () => fundamentalRepo.syncMonthlyRevenue(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
+          () =>
+              fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
         );
-      },
-    );
-
-    test(
-      '🚨 FinMind 逐檔回補的 companion 不帶 priceChange／basePrice（insertPrices 第 1／3 條才會保留已補正的值）',
-      () {
-        final src = File('tool/backfill.dart').readAsStringSync();
-        // 要找定義（呼叫點更早出現、往後切不到 companion）
-        final start = src.indexOf(
-          'Future<PhaseResult> _backfillPricesViaFinMind(',
-        );
-        expect(start, greaterThan(0), reason: 'sanity：找得到 FinMind phase');
-        final next = src.indexOf('\n  Future<', start + 1);
-        final body = src.substring(start, next < 0 ? src.length : next);
-        final m = RegExp(
-          r'DailyPriceCompanion\.insert\((.*?)\n\s*\),\n\s*\);',
-          dotAll: true,
-        ).firstMatch(body);
-        expect(m, isNotNull, reason: 'sanity：找得到 companion');
-        final args = m!.group(1)!;
-        expect(args, contains('close:'), reason: 'sanity：真的抓到那段 companion');
-        expect(args, isNot(contains('priceChange')));
-        expect(args, isNot(contains('basePrice')));
       },
     );
 
@@ -803,8 +909,7 @@ void main() {
           ),
         ).called(greaterThan(0));
 
-        // 任何 symbol 都不該走 syncStockPrices — 完全脫離 per-symbol
-        // rate-limited 路徑（FinMind / TWSE 月度兩個都繞開）
+        // 任何 symbol 都不該走 syncStockPrices（per-symbol、會被限流）
         verifyNever(
           () => priceRepo.syncStockPrices(
             any(),
@@ -868,8 +973,7 @@ void main() {
       },
     );
 
-    test('institutional phase goes to backfillInstitutionalByDate '
-        '(not syncInstitutionalData)', () async {
+    test('institutional phase goes to backfillInstitutionalByDate', () async {
       // 每天回傳 5 筆，確認 batch path 是真實被呼叫且 result.totalRows 來自它
       when(
         () => institutionalRepo.backfillInstitutionalByDate(
@@ -889,15 +993,6 @@ void main() {
         instPhase.rowsInserted,
         greaterThan(0),
         reason: 'batch path 真的有寫入',
-      );
-
-      // 核心保證：syncInstitutionalData (per-symbol FinMind path) 不該被呼叫
-      verifyNever(
-        () => institutionalRepo.syncInstitutionalData(
-          any(),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
       );
 
       // targetSymbols 應包含我們指定的 symbol
@@ -928,22 +1023,13 @@ void main() {
 
         // institutional 死掉後 revenue / financial / valuation 都不該跑
         verifyNever(
-          () => fundamentalRepo.syncMonthlyRevenue(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
+          () =>
+              fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
         );
         verifyNever(
           () => financials.syncIncome(any(), since: any(named: 'since')),
         );
-        verifyNever(
-          () => fundamentalRepo.syncValuationData(
-            symbol: any(named: 'symbol'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        );
+        verifyNever(() => fundamentalRepo.syncTwseValuationForDate(any()));
       },
     );
 
@@ -974,10 +1060,9 @@ void main() {
 
       // 不可進入下一個 phase (institutional)
       verifyNever(
-        () => institutionalRepo.syncInstitutionalData(
-          any(),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
+        () => institutionalRepo.backfillInstitutionalByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
         ),
       );
     });
@@ -1041,7 +1126,7 @@ void main() {
     });
 
     test('該日 rows 不足門檻 → 照常打 API', () async {
-      // 只有 1/3（33% < 80%）→ 不能 skip（可能是 FinMind 補的部分子集）
+      // 只有 1/3（33% < 80%）→ 不能 skip（可能是 --symbols 只抓了幾檔）
       when(
         () => db.countPricesByDateAndMarket(any(), any()),
       ).thenAnswer((_) async => 1);
@@ -1126,11 +1211,7 @@ void main() {
         ),
       );
       verifyNever(
-        () => fundamentalRepo.syncMonthlyRevenue(
-          symbol: any(named: 'symbol'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
+        () => fundamentalRepo.syncRevenueFiles(catchUp: any(named: 'catchUp')),
       );
     });
 

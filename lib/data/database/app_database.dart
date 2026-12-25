@@ -851,8 +851,7 @@ class AppDatabase extends $AppDatabase
   /// 為既有 monthly_revenue 補 ytd_yoy_growth 欄(2026-08-13 累計年增)。
   ///
   /// 沿用 [_ensureDealerSelfNetColumn] 前例:idempotent、缺才加、
-  /// 不 bump fingerprint(bump 會 wipe 全部非白名單表,58.7 萬列價格
-  /// 重抓要燒數天 FinMind 配額)。舊列為 null,由每月營收檔案
+  /// 不 bump fingerprint(bump 會 wipe 全部非白名單表,含 58.7 萬列價格)。舊列為 null,由每月營收檔案
   /// (`FundamentalRepository.syncRevenueFiles`)重抓時填入。
   Future<void> _ensureMonthlyRevenueYtdColumn() async {
     final columns = await customSelect(

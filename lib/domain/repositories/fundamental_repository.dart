@@ -1,18 +1,13 @@
-/// 逐檔回補營收與估值的介面，供 `tool/backfill` 注入測試替身。
+/// 整市場回補營收與估值的介面，供 `tool/backfill` 注入測試替身。
 ///
-/// 每日更新直接用實作類別的整市場方法，不在這裡。
+/// 每日更新直接用實作類別，其餘方法不在這裡。
 abstract class IFundamentalRepository {
-  /// 同步單檔股票月營收
-  Future<int> syncMonthlyRevenue({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  });
+  /// 月營收檔案；[catchUp] 時沒抓過的月份一次抓完，否則一輪只抓幾個
+  Future<int> syncRevenueFiles({bool catchUp});
 
-  /// 同步單檔股票估值資料（PE/PB/殖利率）
-  Future<int> syncValuationData({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  });
+  /// 指定日期的上市估值（PE/PB/殖利率），那天沒有資料回 0
+  Future<int> syncTwseValuationForDate(DateTime date);
+
+  /// 指定日期的上櫃估值，那天沒有資料回 0
+  Future<int> syncTpexValuationForDate(DateTime date);
 }

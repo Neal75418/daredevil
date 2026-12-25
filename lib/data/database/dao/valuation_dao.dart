@@ -79,6 +79,20 @@ mixin ValuationDaoMixin on $AppDatabase {
     return result;
   }
 
+  /// 某日某市場的估值筆數
+  Future<int> countValuationsByDateAndMarket(
+    DateTime date,
+    String market,
+  ) async {
+    final result = await customSelect(
+      'SELECT COUNT(*) AS cnt FROM stock_valuation sv '
+      'INNER JOIN stock_master sm ON sv.symbol = sm.symbol '
+      'WHERE sv.date = ? AND sm.market = ?',
+      variables: [Variable.withDateTime(date), Variable.withString(market)],
+    ).getSingle();
+    return result.read<int>('cnt');
+  }
+
   /// 批次新增估值資料
   Future<void> insertValuationData(
     List<StockValuationCompanion> entries,

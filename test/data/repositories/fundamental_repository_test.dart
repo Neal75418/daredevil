@@ -1,6 +1,5 @@
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -10,8 +9,6 @@ import 'package:mocktail/mocktail.dart';
 
 class MockAppDatabase extends Mock implements AppDatabase {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
-
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
@@ -20,7 +17,6 @@ class MockMopsClient extends Mock implements MopsClient {}
 
 void main() {
   late MockAppDatabase mockDb;
-  late MockFinMindClient mockFinMind;
   late MockTwseClient mockTwse;
   late MockTpexClient mockTpex;
   late FundamentalRepository repo;
@@ -39,169 +35,14 @@ void main() {
 
   setUp(() {
     mockDb = MockAppDatabase();
-    mockFinMind = MockFinMindClient();
     mockTwse = MockTwseClient();
     mockTpex = MockTpexClient();
     repo = FundamentalRepository(
       mops: MockMopsClient(),
       db: mockDb,
-      finMind: mockFinMind,
       twse: mockTwse,
       tpex: mockTpex,
     );
-  });
-
-  // ==========================================
-  // syncMonthlyRevenue
-  // ==========================================
-  group('syncMonthlyRevenue', () {
-    test('returns 0 when API returns empty data', () async {
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => []);
-
-      final result = await repo.syncMonthlyRevenue(
-        symbol: '2330',
-        startDate: DateTime(2025, 1, 1),
-        endDate: DateTime(2025, 1, 31),
-      );
-
-      expect(result, equals(0));
-    });
-
-    test('rethrows RateLimitException', () async {
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException('Rate limited'));
-
-      await expectLater(
-        () => repo.syncMonthlyRevenue(
-          symbol: '2330',
-          startDate: DateTime(2025, 1, 1),
-          endDate: DateTime(2025, 1, 31),
-        ),
-        throwsA(isA<RateLimitException>()),
-      );
-    });
-
-    test('wraps other exceptions as DatabaseException', () async {
-      // 之前 return 0 屬於 silent failure（caller 看不出來是 0 筆還是壞了）。
-      // 修為包成 DatabaseException 讓 upstream catch (e) 仍可降級但保留 cause。
-      when(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('unknown'));
-
-      await expectLater(
-        repo.syncMonthlyRevenue(
-          symbol: '2330',
-          startDate: DateTime(2025, 1, 1),
-          endDate: DateTime(2025, 1, 31),
-        ),
-        throwsA(isA<DatabaseException>()),
-      );
-      verify(
-        () => mockFinMind.getMonthlyRevenue(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
-    });
-  });
-
-  // ==========================================
-  // syncValuationData
-  // ==========================================
-  group('syncValuationData', () {
-    test('returns 0 when API returns empty data', () async {
-      when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => []);
-
-      final result = await repo.syncValuationData(
-        symbol: '2330',
-        startDate: DateTime(2025, 1, 1),
-        endDate: DateTime(2025, 1, 31),
-      );
-
-      expect(result, equals(0));
-    });
-
-    test('rethrows RateLimitException', () async {
-      when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException('Rate limited'));
-
-      await expectLater(
-        () => repo.syncValuationData(
-          symbol: '2330',
-          startDate: DateTime(2025, 1, 1),
-          endDate: DateTime(2025, 1, 31),
-        ),
-        throwsA(isA<RateLimitException>()),
-      );
-    });
-
-    test('估值日期正規化：含時間的 date → 持久化時去除時間（防 PK 重複膨脹）', () async {
-      final captured = <List<StockValuationCompanion>>[];
-      when(
-        () => mockFinMind.getPERData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer(
-        (_) async => const [
-          FinMindPER(
-            stockId: '2330',
-            date: '2026-06-23T14:30:00', // 含時間戳
-            per: 30,
-            pbr: 5,
-            dividendYield: 2,
-          ),
-        ],
-      );
-      when(() => mockDb.insertValuationData(any())).thenAnswer((
-        invocation,
-      ) async {
-        captured.add(
-          invocation.positionalArguments.first as List<StockValuationCompanion>,
-        );
-      });
-
-      await repo.syncValuationData(
-        symbol: '2330',
-        startDate: DateTime(2026, 6, 1),
-        endDate: DateTime(2026, 6, 30),
-      );
-
-      expect(captured, hasLength(1));
-      expect(
-        captured.first.single.date.value,
-        DateTime(2026, 6, 23),
-        reason: 'date 須正規化到 00:00、不含時間，否則同日多次同步會產生不同 PK',
-      );
-    });
   });
 
   // ==========================================
@@ -315,5 +156,74 @@ void main() {
       expect(result, 1, reason: '只有 1101 在 stock_master，9999 應被濾掉');
       expect(captured.single.map((c) => c.symbol.value), ['1101']);
     });
+  });
+
+  // ==========================================
+  // syncTpexValuationForDate
+  // ==========================================
+  group('syncTpexValuationForDate', () {
+    final day = DateTime(2024, 1, 2);
+    TpexValuation row(String code) => TpexValuation(
+      date: day,
+      code: code,
+      name: code,
+      per: 17.13,
+      pbr: 1.48,
+      dividendYield: 2.5,
+    );
+
+    setUp(() {
+      when(
+        () => mockDb.getAllActiveStocks(),
+      ).thenAnswer((_) async => [activeStock('1240')]);
+    });
+
+    test('寫入在市公司那一天的三個比率，不在市的不寫', () async {
+      when(
+        () => mockTpex.getValuationForDate(day),
+      ).thenAnswer((_) async => [row('1240'), row('9999')]);
+      when(() => mockDb.insertValuationData(any())).thenAnswer((_) async {});
+
+      expect(await repo.syncTpexValuationForDate(day), 1);
+
+      final written =
+          verify(() => mockDb.insertValuationData(captureAny())).captured.single
+              as List<StockValuationCompanion>;
+      final c = written.single;
+      expect(
+        (
+          c.symbol.value,
+          c.date.value,
+          c.per.value,
+          c.pbr.value,
+          c.dividendYield.value,
+        ),
+        ('1240', day, 17.13, 1.48, 2.5),
+      );
+    });
+
+    test('那天沒有資料：回 0，不寫', () async {
+      when(() => mockTpex.getValuationForDate(day)).thenAnswer((_) async => []);
+
+      expect(await repo.syncTpexValuationForDate(day), 0);
+      verifyNever(() => mockDb.insertValuationData(any()));
+    });
+
+    for (final (error, expected) in [
+      (const RateLimitException('限流'), isA<RateLimitException>()),
+      (const NetworkException('斷線'), isA<NetworkException>()),
+      (Exception('其他'), isA<DatabaseException>()),
+    ]) {
+      test('${error.runtimeType} → 拋 $expected', () async {
+        when(
+          () => mockTpex.getValuationForDate(day),
+        ).thenAnswer((_) async => throw error);
+
+        await expectLater(
+          repo.syncTpexValuationForDate(day),
+          throwsA(expected),
+        );
+      });
+    }
   });
 }

@@ -378,12 +378,12 @@ void main() {
   // ── 三群分類（2026-08-23 code review）──────────────────────────
   //
   // 原本只分「抓不到」與「其他」，於是一條**新加的價格規則**（樣本為 0 只因
-  // 為它比上次 replay 新）會被建議去跑十幾小時的 FinMind——那補不到它。
+  // 為它比上次 replay 新）會被建議去補基本面——那補不到它。
   // 2026-08 的 BREAK_MA20 / RECLAIM_MA20 正是這種情況。
   group('未校準規則的三群分類', () {
     bool notBackfillable(String id) =>
         CalibrationThresholds.notBackfillableReasons.contains(id);
-    bool needsFinMind(String id) =>
+    bool needsFundamentals(String id) =>
         CalibrationThresholds.fundamentalsDependentReasons.contains(id);
 
     test('🚨 兩個集合不得重疊（否則同一條規則落進兩群）', () {
@@ -395,7 +395,7 @@ void main() {
       );
     });
 
-    test('🚨 新加的價格規則歸「重跑 replay」而非「跑 FinMind」', () {
+    test('🚨 新加的價格規則歸「重跑 replay」而非「補基本面」', () {
       // 這四條 2026-08 新增時樣本為 0,資料(價格/當沖)卻早就在 DB 裡
       for (final id in [
         'BREAK_MA20',
@@ -405,13 +405,13 @@ void main() {
         'DAY_TRADING_HIGH',
       ]) {
         expect(notBackfillable(id), isFalse, reason: '$id 抓得到');
-        expect(needsFinMind(id), isFalse, reason: '$id 不需要基本面資料');
+        expect(needsFundamentals(id), isFalse, reason: '$id 不需要基本面資料');
       }
     });
 
-    test('🚨 基本面規則歸「跑 FinMind」', () {
+    test('🚨 基本面規則歸「補基本面」', () {
       for (final id in ['EPS_TURNAROUND', 'ROE_EXCELLENT', 'PE_UNDERVALUED']) {
-        expect(needsFinMind(id), isTrue);
+        expect(needsFundamentals(id), isTrue);
         expect(notBackfillable(id), isFalse);
       }
     });
@@ -442,7 +442,7 @@ void main() {
     });
 
     test('🚨 不得與「補得到」的基本面規則重疊', () {
-      // EPS/ROE/PE/PBR/REVENUE_NEW_HIGH 是 FinMind 抓得到的，只是貴
+      // EPS/ROE/PE/PBR/REVENUE_NEW_HIGH 抓得到，只是比較久
       const fetchable = {
         'EPS_DECLINE_WARNING',
         'EPS_TURNAROUND',

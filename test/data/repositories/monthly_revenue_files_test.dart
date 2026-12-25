@@ -8,7 +8,6 @@ import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -16,8 +15,6 @@ import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-
-class _MockFinMind extends Mock implements FinMindClient {}
 
 class _MockTwse extends Mock implements TwseClient {}
 
@@ -86,7 +83,6 @@ void main() {
     clock = _Clock(now);
     repo = FundamentalRepository(
       db: db,
-      finMind: _MockFinMind(),
       twse: _MockTwse(),
       tpex: _MockTpex(),
       mops: mops,
@@ -144,6 +140,19 @@ void main() {
         (2026, 9, MopsMarket.otc),
       ]);
       expect(mops.requests, hasLength(2 + ApiConfig.mopsRevenueMissingPerRun));
+    });
+
+    test('catchUp：沒抓過的一次抓完，一路到最早那個月', () async {
+      await repo.syncRevenueFiles(catchUp: true);
+
+      // 2013/1～2026/11 共 167 個月，兩個市場
+      expect(mops.requests.toSet(), hasLength(167 * 2));
+      expect(mops.requests, hasLength(167 * 2));
+      expect(mops.requests.last, (
+        ApiConfig.mopsRevenueFirstYear,
+        1,
+        MopsMarket.otc,
+      ));
     });
 
     test('下一輪接著補更早的；最新月每輪都抓', () async {

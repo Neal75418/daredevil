@@ -12,13 +12,6 @@ abstract class IInstitutionalRepository {
     int? days,
   });
 
-  /// 同步單檔股票的法人資料
-  Future<int> syncInstitutionalData(
-    String symbol, {
-    required DateTime startDate,
-    DateTime? endDate,
-  });
-
   /// 同步指定日期的全市場法人資料
   Future<int> syncAllMarketInstitutional(
     DateTime date, {
@@ -28,11 +21,8 @@ abstract class IInstitutionalRepository {
 
   /// 用 TWSE + TPEx batch endpoint 回補單一交易日**指定股票**的法人資料
   ///
-  /// 用於 backfill：相較於 `syncInstitutionalData(symbol, startDate, endDate)`
-  /// 對每檔股票分別呼叫 FinMind（per-symbol，2 年 backfill 數千 calls 必然
-  /// 吃光免費額度），本方法走 TWSE T86 + TPEx OpenAPI 的 daily batch，
-  /// **一次 call 拿該日全市場法人資料**。完整 2 年 backfill 從約 8000×N
-  /// 降到約 500×2 (TWSE + TPEx) ≈ 1000 次，且兩個 endpoint 都免費沒額度。
+  /// 用於 backfill：走 TWSE T86 + TPEx OpenAPI 的 daily batch，一次 call 拿
+  /// 該日全市場法人資料，2 年約 500×2 (TWSE + TPEx) ≈ 1000 次。
   ///
   /// 與 [syncAllMarketInstitutional] 的差別：本方法用 [targetSymbols] 作為
   /// 寫入白名單（對齊 backfill CLI 的 symbol 範圍語意），且不做 freshness

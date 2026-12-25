@@ -12,7 +12,6 @@
 //
 // Arguments come from environment variables set by `scripts/calibrate.sh`:
 //
-//   FINMIND_TOKEN    required — FinMind API token
 //   BACKFILL_YEARS   optional — default 2
 //   CALIBRATION_DB   optional — default tool/calibration.db
 //   BACKFILL_SYMBOLS optional — CSV whitelist, e.g. "2330,2317"
@@ -57,12 +56,7 @@ void main() {
       args.add('--dry-run');
     }
 
-    // TWSE 不可用時的備援：改走 FinMind per-symbol（batch 路徑已支援歷史日期）
-    if (Platform.environment['BACKFILL_PRICES_VIA_FINMIND'] == '1') {
-      args.add('--prices-via-finmind');
-    }
-
-    // 跳過基本面 3 phase（省 FinMind quota；第一階段只驗價格類規則）
+    // 跳過基本面 3 phase（省時間；第一階段只驗價格類規則）
     if (Platform.environment['BACKFILL_SKIP_FUNDAMENTALS'] == '1') {
       args.add('--skip-fundamentals');
     }
@@ -81,8 +75,6 @@ void main() {
       args.addAll(['--day-trading-max-days', dayTradingMaxDays]);
     }
 
-    // Token is read from FINMIND_TOKEN env var inside backfill.dart's
-    // _parseArgs — no need to pass explicitly here.
     final code = await backfill.runBackfillCli(args);
     expect(
       code,

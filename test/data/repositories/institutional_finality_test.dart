@@ -5,7 +5,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
@@ -14,8 +13,6 @@ import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 void main() {
   late AppDatabase db;
@@ -84,7 +81,6 @@ void main() {
     tpex = MockTpexClient();
     repo = InstitutionalRepository(
       database: db,
-      finMindClient: MockFinMindClient(),
       twseClient: twse,
       tpexClient: tpex,
     );

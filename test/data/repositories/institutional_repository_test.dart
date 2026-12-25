@@ -1,6 +1,5 @@
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
@@ -11,15 +10,12 @@ import '../../helpers/portfolio_data_builders.dart';
 
 class MockAppDatabase extends Mock implements AppDatabase {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
-
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
 
 void main() {
   late MockAppDatabase mockDb;
-  late MockFinMindClient mockClient;
   late MockTwseClient mockTwseClient;
   late MockTpexClient mockTpexClient;
   late InstitutionalRepository repo;
@@ -30,12 +26,10 @@ void main() {
 
   setUp(() {
     mockDb = MockAppDatabase();
-    mockClient = MockFinMindClient();
     mockTwseClient = MockTwseClient();
     mockTpexClient = MockTpexClient();
     repo = InstitutionalRepository(
       database: mockDb,
-      finMindClient: mockClient,
       twseClient: mockTwseClient,
       tpexClient: mockTpexClient,
     );
@@ -48,78 +42,6 @@ void main() {
         symbols: any(named: 'symbols'),
       ),
     ).thenAnswer((_) async => 0);
-  });
-
-  // ==========================================
-  // syncInstitutionalData
-  // ==========================================
-  group('syncInstitutionalData', () {
-    test('success — inserts data and returns count', () async {
-      final startDate = DateTime(2025, 1, 1);
-      when(
-        () => mockClient.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          const FinMindInstitutional(
-            stockId: '2330',
-            date: '2025-01-15',
-            foreignBuy: 1000,
-            foreignSell: 500,
-            investmentTrustBuy: 200,
-            investmentTrustSell: 100,
-            dealerBuy: 50,
-            dealerSell: 30,
-          ),
-        ],
-      );
-      when(
-        () => mockDb.insertInstitutionalData(any()),
-      ).thenAnswer((_) async {});
-
-      final result = await repo.syncInstitutionalData(
-        '2330',
-        startDate: startDate,
-      );
-
-      expect(result, equals(1));
-      verify(() => mockDb.insertInstitutionalData(any())).called(1);
-    });
-
-    test('rethrows RateLimitException', () async {
-      when(
-        () => mockClient.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException('Rate limited'));
-
-      await expectLater(
-        () =>
-            repo.syncInstitutionalData('2330', startDate: DateTime(2025, 1, 1)),
-        throwsA(isA<RateLimitException>()),
-      );
-    });
-
-    test('wraps other exceptions in DatabaseException', () async {
-      when(
-        () => mockClient.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(Exception('unknown error'));
-
-      await expectLater(
-        () =>
-            repo.syncInstitutionalData('2330', startDate: DateTime(2025, 1, 1)),
-        throwsA(isA<DatabaseException>()),
-      );
-    });
   });
 
   // ==========================================
@@ -236,7 +158,7 @@ void main() {
   // - RateLimit / Network 必須 rethrow 讓 backfill abort
   // ==========================================
   group('backfillInstitutionalByDate', () {
-    test('fetches batch from TWSE+TPEx (no FinMind call), filters to '
+    test('fetches batch from TWSE+TPEx filters to '
         'targetSymbols, inserts only matching rows', () async {
       final date = DateTime(2026, 5, 1);
       when(() => mockTwseClient.getAllInstitutionalData(date: date)).thenAnswer(
@@ -302,15 +224,6 @@ void main() {
       final inserted = await repo.backfillInstitutionalByDate(
         date: date,
         targetSymbols: {'2330', '6488'},
-      );
-
-      // 沒打 FinMind — 這是這次改動最關鍵的不變式
-      verifyNever(
-        () => mockClient.getInstitutionalData(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
       );
 
       // 兩個 batch endpoint 各被呼叫一次

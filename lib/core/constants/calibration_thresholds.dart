@@ -210,9 +210,9 @@ abstract final class CalibrationThresholds {
   /// 管線 `./scripts/calibrate.sh`」——跑一百次也不會有樣本。給無效建議比
   /// 不給建議更糟，因為它讓人以為問題出在沒跑夠。
   ///
-  /// 與「跑得到但很貴」的基本面規則（EPS／ROE／PE／PBR／REVENUE_NEW_HIGH）
-  /// 不同：那些補得完，只是要花掉大量 FinMind 額度（實際次數跑
-  /// `BACKFILL_DRY_RUN=1` 看 `FinMind calls total`）。
+  /// 與「補得到但比較久」的基本面規則（EPS／ROE／PE／PBR／REVENUE_NEW_HIGH）
+  /// 不同：那些補得完，只是比較久（實際次數跑
+  /// `BACKFILL_SKIP_FUNDAMENTALS=0 BACKFILL_DRY_RUN=1 ./scripts/calibrate.sh`）。
   static const Set<String> notBackfillableReasons = {
     // 集保 / 外資持股 / 質押（TDCC）
     'CONCENTRATION_HIGH',
@@ -237,12 +237,12 @@ abstract final class CalibrationThresholds {
 
   /// 需要基本面資料（revenue／financial／valuation）才能觸發的規則。
   ///
-  /// 與 [notBackfillableReasons] 的差別是**補得到,只是很貴**:revenue 與
-  /// valuation 各需 symbols 次 FinMind 呼叫、額度 600/hr,要好幾個小時。
+  /// 與 [notBackfillableReasons] 的差別是**補得到,只是比較久**:valuation 要
+  /// 逐個交易日抓兩個市場,revenue 要抓 2013 年以來每個月的檔案。
   ///
   /// **為什麼要顯式列出**（2026-08-23 code review 指出）：涵蓋警告原本只分
   /// 「不可回補」與「其他」兩群，於是一條**新加的價格規則**（樣本為 0 只因為
-  /// 它比上次 replay 新）也會被建議去跑好幾個小時的 FinMind——那補不到它，真正
+  /// 它比上次 replay 新）也會被建議去補基本面——那補不到它，真正
   /// 的解是重跑 Stage 2 replay。2026-08 的 `BREAK_MA20` / `RECLAIM_MA20` 正是
   /// 這種情況。給錯方向的建議與不給建議一樣糟。
   static const Set<String> fundamentalsDependentReasons = {

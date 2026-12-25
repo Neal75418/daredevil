@@ -253,6 +253,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   上櫃股跟著整個市場一起補歷史，約 17 次更新補滿一年
 - 整市場的歷史行情補到一半被限流、連不上，或某個市場一直補不到資料時，那輪更新會標示部分失敗；之前只寫在日誌。
   沒補到的下一輪會接著補
+- 月營收重抓時整列換成官方的新值：官方更正之後不再有月增率或年增率的，不會留著更正前的數字
+- 校準工具的歷史回補（`tool/backfill.dart`、`scripts/calibrate.sh`）改用官方來源，不再需要 FinMind token：月營收抓公開資訊
+  觀測站每個月的檔案、估值逐個交易日抓兩個市場。補基本面要多花的時間由約 8.5 小時降到約 1.5～2 小時，預設仍然不補
 - 大盤總覽的含息報酬指數（加權指數下方的股息貢獻）改用證交所資料，不再用 FinMind。數值相同（比對過資料庫裡 5/18 起的
   151 個交易日），當天的值比較早有：12/24 下午四點前證交所已經公布，FinMind 要到傍晚以後
 - 大盤熱力圖的上櫃股：外資持股的日期不比董監持股舊時，已發行股數直接用外資持股的，兩者差超過 10% 也照畫；董監持股較
@@ -315,6 +318,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Removed
 
+- `tool/backfill_tpex_day_trading.dart`（用 FinMind 逐檔補上櫃當沖）：櫃買中心的當沖資料實測可以查到 2017 年 1 月，改用
+  `tool/refetch_market_days.dart --dataset dayTrading --market TPEx` 補
+- `tool/backfill.dart` 的 `--finmind-token`、`--prices-via-finmind` 與環境變數 `BACKFILL_PRICES_VIA_FINMIND`
 - 舊的股利表（每檔每年一列、多數沒有除息日）、寫入它的已宣告股利同步與 FinMind 股利 API：個股頁股利表、ETF 殖利率、
   投資組合與 52 週規則都已改讀除權除息配發表。既有資料庫在新版第一次開啟時刪除這張表；上市股東會日期照舊取自
   TWSE 已宣告股利，每輪更新少打一次上櫃已宣告股利 API

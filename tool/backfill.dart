@@ -5,37 +5,40 @@
 //
 // Stage 3: Historical data backfill CLI for calibration purposes.
 //
-// 把 2 年（可自訂）的台股歷史資料從官方端點與 FinMind 抓下來寫進獨立的
+// 把 2 年（可自訂）的台股歷史資料從官方端點抓下來寫進獨立的
 // calibration DB，供 Stage 4 `tool/replay_calibrator.dart` 消費產出
 // `rule_accuracy` 表，再由 `tool/recalibrate.dart` 生成 calibrated
 // rule scores JSON。詳細設計、資料源清單與實測耗時見 docs/CALIBRATION.md。
 //
 // ## 使用方式
 //
-//   # 預設：2 年、tool/calibration.db、FINMIND_TOKEN env var
+//   # 預設：2 年、tool/calibration.db
 //   dart run tool/backfill.dart
 //
 //   # 自訂
 //   dart run tool/backfill.dart \
 //     --db tool/calibration.db \
 //     --years 2 \
-//     --finmind-token eyJ... \
 //     --symbols 2330,2317,2454 \
 //     --dry-run
 //
-//   # 只補當沖歷史（既有 DB 已有價格時；不需 FinMind token）
+//   # 只補當沖歷史（既有 DB 已有價格時）
 //   dart run tool/backfill.dart --only-day-trading --years 9
 //
-// ## Backfill 資料源（6 個，per-day batch 架構）
+// ## Backfill 資料源（6 個，全部是官方的整市場端點）
 //
 //   1. daily_price           via backfillTwsePricesByDate / backfillTpexPricesByDate
 //                            （MI_INDEX / afterTrading/dailyQuotes 歷史端點，逐交易日整市場）
 //   2. daily_institutional   via backfillInstitutionalByDate（T86/TPEx 批次）
 //   3. day_trading           via TradingRepository.syncAllDayTradingFromTwse
-//   4. monthly_revenue       via FundamentalRepository.syncMonthlyRevenue
+//   4. monthly_revenue       via FundamentalRepository.syncRevenueFiles
+//                            （公開資訊觀測站，一個市場一個月一個檔案；不看
+//                            --years，一律從 2013/1 起：「創歷史新高」要拿全部
+//                            歷史來比）
 //   5. financial_data (EPS)  via FinancialStatementSyncer.syncIncome
 //                            （證交所財務比較 e 點通，一次 100 家）
-//   6. stock_valuation (PER) via FundamentalRepository.syncValuationData
+//   6. stock_valuation (PER) via FundamentalRepository.syncTwseValuationForDate /
+//                            syncTpexValuationForDate（逐交易日整市場）
 //
 // 除權除息不 backfill：52 週新高／新低改用配發表的除權息參考價還原
 // （2026-10 起）後，回放傳 `DividendContext.incomplete`，這兩條規則在
@@ -43,28 +46,25 @@
 //
 // ## Rate limit
 //
-// 價格/法人走 per-day batch（每市場每日 1 call），批間有
-// interDayDelayMs（預設 5000ms）顯式 delay。FinMind 600/hr (with token)
-// 只剩營收/估值 phase 會碰到。
+// 價格/法人/估值走 per-day batch（每市場每日 1 call），批間有
+// interDayDelayMs（預設 5000ms）顯式 delay。營收檔案之間固定隔 1 秒。
 //
 // ## Resumability
 //
-// 所有 phase 都 idempotent — 價格/法人走 per-day「已達目標列數即跳過」
-// 檢查（resume guard），營收走 existing-data 檢查，財報每次重抓（約 120 次
-// 請求）。script 中途被
-// kill 可以直接重跑續傳。
+// 所有 phase 都 idempotent — 價格/法人/估值走 per-day「已達目標列數即跳過」
+// 檢查（resume guard），營收跳過抓過的檔案（最新一個月除外，另外每次重抓幾個
+// 最久沒抓的），財報每次重抓（約 120 次請求）。script 中途被 kill 可以直接
+// 重跑續傳。
 //
 // ## 錯誤處理
 //
-// - 單 symbol 失敗：log + continue，記錄到 failed symbols list
+// - 單日／單批失敗：log + continue，記錄到 failed symbols list
 // - `RateLimitException`：立即 abort（超過 API 額度）
 // - `NetworkException`：立即 abort（網路斷線）
 // - 其他：log + continue
 
 import 'dart:async';
 import 'dart:io';
-
-import 'package:drift/drift.dart' show Value;
 
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
@@ -74,7 +74,6 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/financial_compare_client.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -102,14 +101,12 @@ class BackfillConfig {
   const BackfillConfig({
     required this.dbPath,
     required this.years,
-    required this.finMindToken,
     this.symbolsWhitelist,
     this.dryRun = false,
     this.skipStockListSync = false,
     this.interDayDelayMs = 5000,
     this.startDateOverride,
     this.endDateOverride,
-    this.pricesViaFinMind = false,
     this.skipFundamentals = false,
     this.skipDayTrading = false,
     this.onlyDayTrading = false,
@@ -131,9 +128,6 @@ class BackfillConfig {
 
   /// 回溯年數
   final int years;
-
-  /// FinMind API token（env var 或 CLI flag）
-  final String finMindToken;
 
   /// 限定 backfill 的 symbol list（null = 全市場）
   final List<String>? symbolsWhitelist;
@@ -166,16 +160,10 @@ class BackfillConfig {
   /// 明確指定 backfill 結束日（覆寫 `DeviceTime.now()`）。null = now。
   final DateTime? endDateOverride;
 
-  /// 價格回補改走 FinMind per-symbol（而非 per-day batch）。
-  ///
-  /// batch 路徑上市走 MI_INDEX、上櫃走 afterTrading/dailyQuotes，皆支援歷史
-  /// 日期；這個選項留給 TWSE 不可用時改道。預設 false 走 batch。
-  final bool pricesViaFinMind;
-
   /// 跳過 3 個基本面 phase（revenue / financial / valuation）。
   ///
-  /// 營收與估值是 FinMind quota 最大宗（每檔各一次）。第一階段 walk-forward
-  /// 只驗證價格類規則時可跳過，省下大量配額；基本面留作選配第二階段。
+  /// 估值要逐個交易日抓兩個市場（2 年約 1,000 次請求、間隔 5 秒約 90 分鐘），
+  /// walk-forward 只驗證價格類規則時可跳過。
   final bool skipFundamentals;
 
   /// 跳過當沖 phase。
@@ -242,7 +230,6 @@ class BackfillDeps {
     required this.institutionalRepo,
     required this.fundamentalRepo,
     required this.financials,
-    this.finMind,
     this.tradingRepo,
   });
 
@@ -255,12 +242,9 @@ class BackfillDeps {
 
   /// 當沖 repository — 僅 day_trading phase 需要。
   ///
-  /// 可選（同 [finMind] 慣例）：未注入時 day_trading phase 整段略過並留 log，
+  /// 可選：未注入時 day_trading phase 整段略過並留 log，
   /// 不讓既有 caller 因為新增 phase 而爆掉。
   final ITradingRepository? tradingRepo;
-
-  /// FinMind client — 僅 `pricesViaFinMind` 模式需要（per-symbol 價格回補）。
-  final FinMindClient? finMind;
 }
 
 // ============================================================================
@@ -360,47 +344,32 @@ class Backfiller {
     //
     // TWSE 上市股票走 MI_INDEX?date=...（一次回該日全部上市股票）。
     // TPEx 上櫃股票走 afterTrading/dailyQuotes（一次回該日全部上櫃股票）。
-    // 避開的問題：
-    //   - 舊 TWSE 月度 per-symbol path 撐 5 分鐘就觸發 TWSE IP-based
-    //     rate limit "Redirect loop detected"（1400 symbols × 24 months
-    //     ≈ 33,000 calls 太集中）
-    //   - 舊 FinMind per-symbol path 吃 600/hr 額度
-    // batch path 後兩個市場各約 500 calls / 2 年，永久脫離兩種 rate limit。
-    if (config.pricesViaFinMind) {
-      // TWSE 不可用時的替代路徑：FinMind per-symbol
+    // 不逐檔抓：TWSE 月度 per-symbol 端點撐 5 分鐘就觸發 IP-based rate limit
+    // "Redirect loop detected"（1400 symbols × 24 months ≈ 33,000 calls 太
+    // 集中）；batch 兩個市場各約 500 calls / 2 年。
+    final partitioned = await _partitionSymbolsByMarket(symbols);
+    if (partitioned.twse.isNotEmpty) {
       phases.add(
-        await _backfillPricesViaFinMind(
-          symbols: symbols,
+        await _backfillTwsePricesBatch(
+          twseSymbols: partitioned.twse,
           startDate: startDate,
           endDate: endDate,
         ),
       );
-    } else {
-      final partitioned = await _partitionSymbolsByMarket(symbols);
-      if (partitioned.twse.isNotEmpty) {
-        phases.add(
-          await _backfillTwsePricesBatch(
-            twseSymbols: partitioned.twse,
-            startDate: startDate,
-            endDate: endDate,
-          ),
-        );
-      }
-      if (partitioned.tpex.isNotEmpty) {
-        phases.add(
-          await _backfillTpexPricesBatch(
-            tpexSymbols: partitioned.tpex,
-            startDate: startDate,
-            endDate: endDate,
-          ),
-        );
-      }
     }
-    // Phase 2: institutional — 改走 TWSE T86 + TPEx daily batch
+    if (partitioned.tpex.isNotEmpty) {
+      phases.add(
+        await _backfillTpexPricesBatch(
+          tpexSymbols: partitioned.tpex,
+          startDate: startDate,
+          endDate: endDate,
+        ),
+      );
+    }
+    // Phase 2: institutional — TWSE T86 + TPEx daily batch
     //
     // 與 prices:tpex 同 pattern：per-day 一次拿全市場兩個 source（TWSE
     // /rwd/zh/fund/T86 + TPEx OpenAPI），按 targetSymbols 過濾後寫入。
-    // 取代舊的 per-symbol FinMind 路徑（吃 600/hr 額度）。
     phases.add(
       await _backfillInstitutionalBatch(
         targetSymbols: symbols,
@@ -420,32 +389,31 @@ class Backfiller {
       if (dayTrading != null) phases.add(dayTrading);
     }
 
-    // 營收與估值是 FinMind quota 最大宗 — skipFundamentals 時跳過，
-    // 只跑價格 + 法人（第一階段 walk-forward 只驗價格類規則）。
     if (!config.skipFundamentals) {
-      phases.add(
-        await _runPhase(
-          name: 'revenue',
-          symbols: symbols,
-          syncOne: (symbol) => deps.fundamentalRepo.syncMonthlyRevenue(
-            symbol: symbol,
-            startDate: startDate,
-            endDate: endDate,
-          ),
-        ),
-      );
+      phases.add(await _backfillRevenue());
       phases.add(await _backfillFinancials(symbols, since: startDate));
-      phases.add(
-        await _runPhase(
-          name: 'valuation',
-          symbols: symbols,
-          syncOne: (symbol) => deps.fundamentalRepo.syncValuationData(
-            symbol: symbol,
+      for (final (market, targets, syncDay) in [
+        (
+          MarketCode.twse,
+          partitioned.twse,
+          deps.fundamentalRepo.syncTwseValuationForDate,
+        ),
+        (
+          MarketCode.tpex,
+          partitioned.tpex,
+          deps.fundamentalRepo.syncTpexValuationForDate,
+        ),
+      ]) {
+        if (targets.isEmpty) continue;
+        phases.add(
+          await _backfillValuationBatch(
+            market: market,
+            syncDay: syncDay,
             startDate: startDate,
             endDate: endDate,
           ),
-        ),
-      );
+        );
+      }
     } else {
       _log('⏭️  skipFundamentals — 跳過 revenue/financial/valuation phase');
     }
@@ -482,64 +450,137 @@ class Backfiller {
     );
   }
 
-  /// 執行單一 phase — 對所有 symbol 呼叫 [syncOne]
+  /// 月營收：一次把沒抓過的檔案抓完，不分檔
   ///
-  /// 錯誤處理政策：
-  /// - [RateLimitException] / [NetworkException]：rethrow（立即 abort）
-  /// - 其他 exception：log + 記入 failedSymbols，繼續下個 symbol
-  Future<PhaseResult> _runPhase({
-    required String name,
-    required List<String> symbols,
-    required Future<int> Function(String symbol) syncOne,
-  }) async {
+  /// 連不上時 repository 拋 [NetworkException]，往上拋、中止整個 backfill
+  /// （寫完的檔案重跑時會跳過）；檔案內容不對或寫不進去只記失敗。
+  Future<PhaseResult> _backfillRevenue() async {
     _log('');
-    _log('▶️  Phase [$name] — ${symbols.length} symbols');
+    _log('▶️  Phase [revenue] — 觀測站每月檔案，第一次約 330 個、每個隔 1 秒');
     final start = DeviceTime.now();
-    final failedSymbols = <String>[];
-    var succeeded = 0;
-    var rowsInserted = 0;
-    var lastLogAt = DeviceTime.now();
+    var rows = 0;
+    Object? error;
+    try {
+      rows = await deps.fundamentalRepo.syncRevenueFiles(catchUp: true);
+    } on RateLimitException {
+      rethrow;
+    } on NetworkException catch (e) {
+      _log('⛔ Phase [revenue] 網路錯誤 — 中止 backfill: $e');
+      rethrow;
+    } catch (e) {
+      error = e;
+      _log('  ⚠️  月營收沒有全部寫入（已寫入的沒算進下面的列數）: $e');
+    }
+    return PhaseResult(
+      phase: 'revenue',
+      symbolsProcessed: 1,
+      symbolsSucceeded: error == null ? 1 : 0,
+      rowsInserted: rows,
+      failedSymbols: [if (error != null) '$error'],
+      duration: DeviceTime.now().difference(start),
+    );
+  }
 
-    for (var i = 0; i < symbols.length; i++) {
-      final symbol = symbols[i];
-      try {
-        final rows = await syncOne(symbol);
-        rowsInserted += rows;
-        succeeded++;
-      } on RateLimitException catch (e) {
-        _log('⛔ Phase [$name] 觸發 API rate limit — 中止 backfill: $e');
-        rethrow;
-      } on NetworkException catch (e) {
-        _log('⛔ Phase [$name] 網路錯誤 — 中止 backfill: $e');
-        rethrow;
-      } catch (e) {
-        failedSymbols.add(symbol);
-        _log('  ⚠️  $symbol failed: $e');
+  /// 估值「那天、那個市場抓過」的比例（相對那個市場的在市股數；一次寫整個
+  /// 市場，所以不看 --symbols）
+  ///
+  /// 實測 2017–2026 抽 6 天，抓過的日子上市至少 67%、上櫃至少 71%（越早越低：
+  /// 分母是現在的股票）；沒抓過的日子最多只有逐檔抓時留下的幾檔。
+  static const double _valuationDoneRatio = 0.4;
+
+  /// 一個市場的估值，逐交易日一次拿整個市場；當天的還沒公布，不抓
+  ///
+  /// 限流、斷線立即往上拋、中止整個 backfill；其他例外記下那天、繼續。連續
+  /// [_maxConsecutiveZeroDays] 天沒有資料或失敗就停掉這個市場。
+  Future<PhaseResult> _backfillValuationBatch({
+    required String market,
+    required Future<int> Function(DateTime day) syncDay,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    final name = 'valuation:${market.toLowerCase()}';
+    _log('');
+    final listed = (await deps.db.getAllActiveStocks())
+        .where((s) => s.market == market)
+        .length;
+    _log('▶️  Phase [$name] — $listed symbols × per-day batch');
+    final phaseStart = DeviceTime.now();
+    final failedDays = <String>[];
+    var rowsInserted = 0;
+    var daysProcessed = 0;
+    var daysSucceeded = 0;
+    var missedDays = 0;
+    var lastLogAt = phaseStart;
+    final today = DateContext.normalize(phaseStart);
+
+    for (
+      var day = startDate;
+      !day.isAfter(endDate) && day.isBefore(today);
+      day = day.add(const Duration(days: 1))
+    ) {
+      if (!TaiwanCalendar.isTradingDay(day)) continue;
+      final dayStr = _formatDate(day);
+      daysProcessed++;
+
+      final existing = await deps.db.countValuationsByDateAndMarket(
+        day,
+        market,
+      );
+      if (existing > listed * _valuationDoneRatio) {
+        daysSucceeded++;
+        missedDays = 0;
+        continue;
       }
 
-      // 每 10 秒印一次進度
-      final now = DeviceTime.now();
-      if (now.difference(lastLogAt).inSeconds >= 10 ||
-          i == symbols.length - 1) {
-        final pct = ((i + 1) / symbols.length * 100).toStringAsFixed(1);
-        final elapsed = now.difference(start);
+      try {
+        final count = await syncDay(day);
+        rowsInserted += count;
+        daysSucceeded++;
+        missedDays = count == 0 ? missedDays + 1 : 0;
+      } on RateLimitException catch (e) {
+        _log('⛔ Phase [$name] $dayStr 觸發 API rate limit — abort: $e');
+        rethrow;
+      } on NetworkException catch (e) {
+        _log('⛔ Phase [$name] $dayStr 網路錯誤 — abort: $e');
+        rethrow;
+      } catch (e) {
+        missedDays++;
+        failedDays.add(dayStr);
+        _log('  ⚠️  $dayStr failed: $e');
+      }
+      if (missedDays >= _maxConsecutiveZeroDays) {
         _log(
-          '  📊 [$name] ${i + 1}/${symbols.length} ($pct%), '
-          'elapsed ${_formatDuration(elapsed)}, '
-          'rows=$rowsInserted, failed=${failedSymbols.length}',
+          '⛔ Phase [$name] 連續 $_maxConsecutiveZeroDays 個交易日沒有資料或失敗'
+          '（最後: $dayStr）— 停掉這個市場。疑似端點失效或格式改變',
+        );
+        failedDays.add('$dayStr(consecutive-zero-abort)');
+        break;
+      }
+
+      final now = DeviceTime.now();
+      if (now.difference(lastLogAt).inSeconds >= 10) {
+        _log(
+          '  📊 [$name] $daysProcessed trading days (through $dayStr), '
+          'elapsed ${_formatDuration(now.difference(phaseStart))}, '
+          'rows=$rowsInserted, failed=${failedDays.length}',
         );
         lastLogAt = now;
       }
+      if (config.interDayDelayMs > 0) {
+        await Future<void>.delayed(
+          Duration(milliseconds: config.interDayDelayMs),
+        );
+      }
     }
 
-    final duration = DeviceTime.now().difference(start);
     return PhaseResult(
       phase: name,
-      symbolsProcessed: symbols.length,
-      symbolsSucceeded: succeeded,
+      // Per-day 模式：天數填在 symbols 欄位，failedSymbols 是失敗的日期
+      symbolsProcessed: daysProcessed,
+      symbolsSucceeded: daysSucceeded,
       rowsInserted: rowsInserted,
-      failedSymbols: failedSymbols,
-      duration: duration,
+      failedSymbols: failedDays,
+      duration: DeviceTime.now().difference(phaseStart),
     );
   }
 
@@ -630,7 +671,7 @@ class Backfiller {
   /// [IInstitutionalRepository.backfillInstitutionalByDate]，每天 1 次
   /// 兩個 source 並行拿全市場資料，過濾後寫入 DB。
   ///
-  /// 跟 [_runPhase] 同樣的 rate limit / network exception abort 政策；
+  /// rate limit / network exception 立即中止整個 backfill；
   /// 其他例外記入 `failedSymbols`（以日期字串標記）繼續。
   Future<PhaseResult> _backfillInstitutionalBatch({
     required List<String> targetSymbols,
@@ -663,7 +704,7 @@ class Backfiller {
       final dayStr = _formatDate(current);
 
       // Resume：該日兩個市場都已有足量法人 rows → 跳過。法人 phase 無此
-      // guard 時，每輪 retry 要重抓 ~2 小時才能走到後面的 FinMind phase
+      // guard 時，每輪 retry 要重抓 ~2 小時才能走到後面的 phase
       // （2026-07-13 rate-limit 輪迴實測）。
       if (await _hasInstitutional(current, MarketCode.twse, targets.twse) &&
           await _hasInstitutional(current, MarketCode.tpex, targets.tpex)) {
@@ -922,8 +963,8 @@ class Backfiller {
       // Resume：該日該市場已有足量 rows（≥50% target）→ 跳過、不打 API。
       // TWSE 限流窗口有限（每輪 ~30-40 分鐘），沒有 per-day skip 的話
       // retry 每輪都從頭重抓同一段、永遠推不到 abort 點之後。
-      // 門檻 50%（而非 >0）：仍遠高於 FinMind per-symbol phase 寫入的
-      // 候選子集（~300 列），但涵蓋歷史年份的市場規模——2021 年 TWSE 僅
+      // 門檻 50%（而非 >0）：遠高於 --symbols 只抓幾檔時留下的列數，但涵蓋
+      // 歷史年份的市場規模——2021 年 TWSE 僅
       // ~1,050 檔，用「今日股票數 × 80%」(1,101) 當分母會把已完整的舊
       // 日子全部誤判為缺、每輪重抓整段歷史（2026-07-13 實測 48 分鐘
       // 重抓 522 天的教訓）。
@@ -1020,7 +1061,7 @@ class Backfiller {
   /// 對日期範圍內每個交易日呼叫 [IPriceRepository.backfillTpexPricesByDate]，
   /// 每天 1 次 API call 拿全市場上櫃股票價格，過濾後寫入 DB。
   ///
-  /// 跟 [_runPhase] 同樣的 rate limit / network exception abort 政策；
+  /// rate limit / network exception 立即中止整個 backfill；
   /// 其他例外記入 `failedSymbols`（以日期字串標記）繼續。
   Future<PhaseResult> _backfillTpexPricesBatch({
     required List<String> tpexSymbols,
@@ -1142,136 +1183,6 @@ class Backfiller {
     );
   }
 
-  /// 用 FinMind TaiwanStockPrice 逐檔回補歷史價格（上市 + 上櫃皆可）。
-  ///
-  /// 動機：per-day batch（MI_INDEX／dailyQuotes）不可用時的替代路徑；舊的
-  /// TWSE per-symbol 月度端點 rate-limit 嚴重，不適合當替代。FinMind
-  /// getDailyPrices 一個 call 帶整段 date range、per-symbol。
-  ///
-  /// rate limit / network 政策同 [_runPhase]：立即 abort；其他例外記 failed
-  /// 後續行。每檔之間沿用 [BackfillConfig.interDayDelayMs] delay 控 FinMind
-  /// 600/hr 額度。
-  Future<PhaseResult> _backfillPricesViaFinMind({
-    required List<String> symbols,
-    required DateTime startDate,
-    required DateTime endDate,
-  }) async {
-    final finMind = deps.finMind;
-    _log('');
-    _log(
-      '▶️  Phase [prices:finmind] — ${symbols.length} symbols × FinMind range',
-    );
-    final phaseStart = DeviceTime.now();
-    if (finMind == null) {
-      _log('⚠️  [prices:finmind] 無 FinMindClient 注入 — 跳過');
-      return PhaseResult(
-        phase: 'prices:finmind',
-        symbolsProcessed: 0,
-        symbolsSucceeded: 0,
-        rowsInserted: 0,
-        failedSymbols: const [],
-        duration: DeviceTime.now().difference(phaseStart),
-      );
-    }
-
-    final startStr = _formatDate(startDate);
-    final endStr = _formatDate(endDate);
-
-    // Resumability：跳過已補過該區間的 symbol（前次 run 完成的）。閾值 > 100
-    // 列以排除既有稀疏樣本（原 calibration.db 每股僅數列），只認「完整回補過」。
-    // ISO date 字串可直接字典序比較（DB 存 ISO text）。
-    final endExclusive = _formatDate(endDate.add(const Duration(days: 1)));
-    final doneRows = await deps.db
-        .customSelect(
-          'SELECT symbol FROM daily_price '
-          "WHERE date >= '$startStr' AND date < '$endExclusive' "
-          'GROUP BY symbol HAVING COUNT(*) > 100',
-        )
-        .get();
-    final doneSymbols = doneRows.map((r) => r.read<String>('symbol')).toSet();
-    if (doneSymbols.isNotEmpty) {
-      _log('  ↪️  resumability: 跳過 ${doneSymbols.length} 個已完成 symbol');
-    }
-
-    final failed = <String>[];
-    var succeeded = 0;
-    var rowsInserted = 0;
-    var skipped = 0;
-    var lastLogAt = DeviceTime.now();
-
-    for (var i = 0; i < symbols.length; i++) {
-      final symbol = symbols[i];
-      if (doneSymbols.contains(symbol)) {
-        skipped++;
-        succeeded++;
-        continue;
-      }
-      try {
-        final fps = await finMind.getDailyPrices(
-          stockId: symbol,
-          startDate: startStr,
-          endDate: endStr,
-        );
-        final companions = <DailyPriceCompanion>[];
-        for (final fp in fps) {
-          final date = DateTime.tryParse(fp.date);
-          if (date == null) continue;
-          companions.add(
-            DailyPriceCompanion.insert(
-              symbol: symbol,
-              date: date,
-              open: Value(fp.open),
-              high: Value(fp.high),
-              low: Value(fp.low),
-              close: Value(fp.close),
-              volume: Value(fp.volume),
-            ),
-          );
-        }
-        if (companions.isNotEmpty) {
-          await deps.db.insertPrices(companions);
-          rowsInserted += companions.length;
-        }
-        succeeded++;
-      } on RateLimitException catch (e) {
-        _log('⛔ Phase [prices:finmind] $symbol 觸發 rate limit — abort: $e');
-        rethrow;
-      } on NetworkException catch (e) {
-        _log('⛔ Phase [prices:finmind] $symbol 網路錯誤 — abort: $e');
-        rethrow;
-      } catch (e) {
-        failed.add(symbol);
-        _log('  ⚠️  $symbol failed: $e');
-      }
-
-      final now = DeviceTime.now();
-      if (now.difference(lastLogAt).inSeconds >= 10 ||
-          i == symbols.length - 1) {
-        final pct = ((i + 1) / symbols.length * 100).toStringAsFixed(1);
-        _log(
-          '  📊 [prices:finmind] ${i + 1}/${symbols.length} ($pct%), '
-          'rows=$rowsInserted, skipped=$skipped, failed=${failed.length}, '
-          'elapsed ${_formatDuration(now.difference(phaseStart))}',
-        );
-        lastLogAt = now;
-      }
-
-      // FinMind 600/hr 額度 → 控速（與 batch 端點共用 delay 旋鈕）
-      if (config.interDayDelayMs > 0) {
-        await Future.delayed(Duration(milliseconds: config.interDayDelayMs));
-      }
-    }
-
-    return PhaseResult(
-      phase: 'prices:finmind',
-      symbolsProcessed: symbols.length,
-      symbolsSucceeded: succeeded,
-      rowsInserted: rowsInserted,
-      failedSymbols: failed,
-      duration: DeviceTime.now().difference(phaseStart),
-    );
-  }
-
   void _logDryRunPlan(List<String> symbols) {
     _log('');
     _log('DRY RUN PLAN:');
@@ -1286,13 +1197,8 @@ class Backfiller {
         'day_trading (only)',
       ] else ...[
         if (!config.skipStockListSync) 'stock_list',
-        // 價格來源是二選一(見主流程的 if/else),不是兩者都跑
-        if (config.pricesViaFinMind)
-          'prices:finmind'
-        else ...[
-          'prices:twse',
-          'prices:tpex (per-day batch)',
-        ],
+        'prices:twse',
+        'prices:tpex (per-day batch)',
         'institutional (per-day batch)',
         if (!config.skipDayTrading) 'day_trading',
         if (!config.skipFundamentals) ...['revenue', 'financial', 'valuation'],
@@ -1302,53 +1208,36 @@ class Backfiller {
     // per-day batch 口徑（2026-07-23 稽核修復：原估算沿用已退役的
     // per-symbol 架構，會嚴重高估 quota/耗時）
     final tradingDays = (config.years * 250).round();
-    // 🚨 這個區塊也要依 config(2026-08-23 補)。先前只把上面的 Phases 改成
-    // config-aware,估算卻仍無條件印——開 pricesViaFinMind 時預覽說
-    // 「FinMind ~0 次」,實際是每 symbol 一次(~2,400,約 4 小時),而那正是
-    // 新的 SKIP_FUNDAMENTALS 預設要避免的失敗。
+    // 🚨 這個區塊也要依 config，跟上面的 Phases 一樣
     _log('  Estimated API calls:');
     if (config.onlyDayTrading) {
       _log('    - DayTrading:    ~$tradingDays 交易日 × 1 市場（僅 TWSE TWTB4U）');
     } else {
-      if (config.pricesViaFinMind) {
-        _log(
-          '    - Prices:        ${symbols.length} symbols '
-          '(FinMind per-symbol range call)',
-        );
-      } else {
-        _log(
-          '    - Prices:        ~$tradingDays 交易日 × 2 市場 (per-day batch) '
-          '= ~${tradingDays * 2}',
-        );
-      }
+      _log(
+        '    - Prices:        ~$tradingDays 交易日 × 2 市場 (per-day batch) '
+        '= ~${tradingDays * 2}',
+      );
       _log('    - Institutional: ~$tradingDays 交易日 × 2 市場 (per-day batch)');
       if (!config.skipDayTrading) {
         _log('    - DayTrading:    ~$tradingDays 交易日 × 1 市場（僅 TWSE TWTB4U）');
       }
     }
+    if (config.onlyDayTrading) return;
     if (config.skipFundamentals) {
       _log(
         '    - Revenue/Financial/Valuation: 跳過'
         '（BACKFILL_SKIP_FUNDAMENTALS）',
       );
     } else {
-      _log('    - Revenue:       ${symbols.length} (FinMind per-symbol)');
+      _log('    - Revenue:       第一次約 330 個檔案（公開資訊觀測站，之後每次約 6 個）');
       _log(
         '    - Financial:     ~${(symbols.length / 100).ceil() * 5} (證交所財務比較)',
       );
-      _log('    - Valuation:     ${symbols.length} (FinMind per-symbol)');
+      _log(
+        '    - Valuation:     ~$tradingDays 交易日 × 2 市場 (per-day batch) '
+        '= ~${tradingDays * 2}',
+      );
     }
-    // FinMind 用量 = 營收、估值兩 phase + (價格走 FinMind 時的每 symbol 一次)
-    final totalFinMind =
-        (config.skipFundamentals ? 0 : symbols.length * 2) +
-        (config.pricesViaFinMind && !config.onlyDayTrading
-            ? symbols.length
-            : 0);
-    final eta = Duration(seconds: (totalFinMind * 3600 / 600).round());
-    _log(
-      '  FinMind calls total: ~$totalFinMind (~${_formatDuration(eta)} at '
-      '600/hr limit)',
-    );
   }
 
   void _logSummary(BackfillResult result) {
@@ -1412,7 +1301,7 @@ Future<int> runBackfillCli(List<String> args) async {
 
   // 若 --years 過大提醒使用者
   if (config.years > 5) {
-    stderr.writeln('⚠️  --years ${config.years} 很大，FinMind 可能回傳不完整歷史且耗時數天');
+    stderr.writeln('⚠️  --years ${config.years} 很大，逐交易日抓會很久、也容易撞限流');
   }
 
   // 建立 DB（自動建立 schema via fingerprint 機制）
@@ -1437,7 +1326,6 @@ Future<int> runBackfillCli(List<String> args) async {
 
   try {
     // 初始化 clients
-    final finMind = FinMindClient()..token = config.finMindToken;
     final twse = TwseClient();
     final tpex = TpexClient();
     const clock = SystemClock();
@@ -1456,7 +1344,6 @@ Future<int> runBackfillCli(List<String> args) async {
     );
     final institutionalRepo = InstitutionalRepository(
       database: db,
-      finMindClient: finMind,
       twseClient: twse,
       tpexClient: tpex,
       clock: clock,
@@ -1465,7 +1352,6 @@ Future<int> runBackfillCli(List<String> args) async {
     final fundamentalRepo = FundamentalRepository(
       mops: mops,
       db: db,
-      finMind: finMind,
       twse: twse,
       tpex: tpex,
       clock: clock,
@@ -1489,7 +1375,6 @@ Future<int> runBackfillCli(List<String> args) async {
         compareClient: FinancialCompareClient(),
         mopsClient: mops,
       ),
-      finMind: finMind,
       tradingRepo: tradingRepo,
     );
 
@@ -1524,12 +1409,10 @@ Future<int> runBackfillCli(List<String> args) async {
 BackfillConfig? _parseArgs(List<String> args) {
   String dbPath = 'tool/calibration.db';
   int years = 2;
-  String? finMindToken;
   List<String>? symbolsWhitelist;
   var dryRun = false;
   DateTime? startDateOverride;
   DateTime? endDateOverride;
-  var pricesViaFinMind = false;
   var skipFundamentals = false;
   var skipDayTrading = false;
   var onlyDayTrading = false;
@@ -1553,9 +1436,6 @@ BackfillConfig? _parseArgs(List<String> args) {
           return null;
         }
         dayTradingMaxDaysPerRun = parsed;
-      case '--prices-via-finmind':
-        // TWSE 不可用時改走 FinMind（batch 路徑已支援歷史日期）
-        pricesViaFinMind = true;
       case '--skip-fundamentals':
         skipFundamentals = true;
       case '--years':
@@ -1580,9 +1460,6 @@ BackfillConfig? _parseArgs(List<String> args) {
           stderr.writeln('❌ Invalid --end-date: expected YYYY-MM-DD');
           return null;
         }
-      case '--finmind-token':
-        if (i + 1 >= args.length) return null;
-        finMindToken = args[++i];
       case '--symbols':
         if (i + 1 >= args.length) return null;
         symbolsWhitelist = args[++i]
@@ -1606,18 +1483,6 @@ BackfillConfig? _parseArgs(List<String> args) {
     return null;
   }
 
-  // Token 優先順序：CLI flag > env var
-  finMindToken ??= Platform.environment['FINMIND_TOKEN'];
-  // --only-day-trading 全程只打 TWSE TWTB4U，不碰 FinMind → 不強制要 token。
-  if ((finMindToken == null || finMindToken.isEmpty) && !onlyDayTrading) {
-    stderr.writeln(
-      '❌ FinMind token required. Use --finmind-token <token> or set '
-      'FINMIND_TOKEN env var.',
-    );
-    return null;
-  }
-  finMindToken ??= '';
-
   // start/end override 健全性檢查
   if (startDateOverride != null &&
       endDateOverride != null &&
@@ -1635,13 +1500,11 @@ BackfillConfig? _parseArgs(List<String> args) {
   return BackfillConfig(
     dbPath: dbPath,
     years: years,
-    finMindToken: finMindToken,
     symbolsWhitelist: symbolsWhitelist,
     dryRun: dryRun,
     interDayDelayMs: interDayDelayMs,
     startDateOverride: startDateOverride,
     endDateOverride: endDateOverride,
-    pricesViaFinMind: pricesViaFinMind,
     skipFundamentals: skipFundamentals,
     skipDayTrading: skipDayTrading,
     onlyDayTrading: onlyDayTrading,
@@ -1652,7 +1515,7 @@ BackfillConfig? _parseArgs(List<String> args) {
 void _printUsage(IOSink sink) {
   sink.writeln(
     'Usage: dart run tool/backfill.dart '
-    '[--db <path>] [--years <N>] [--finmind-token <token>] '
+    '[--db <path>] [--years <N>] '
     '[--symbols <csv>] [--dry-run] '
     '[--skip-day-trading | --only-day-trading] [--day-trading-max-days <N>]',
   );
@@ -1669,15 +1532,6 @@ void _printUsage(IOSink sink) {
   );
   sink.writeln(
     '  --end-date <date>     Explicit end YYYY-MM-DD (default: now)',
-  );
-  sink.writeln(
-    '  --prices-via-finmind  Historical prices via FinMind per-symbol '
-    '(required\n'
-    '                        for history; STOCK_DAY_ALL batch no longer serves\n'
-    '                        historical dates)',
-  );
-  sink.writeln(
-    '  --finmind-token       FinMind API token (or set FINMIND_TOKEN env var)',
   );
   sink.writeln(
     '  --symbols <csv>       Whitelist symbols, e.g. "2330,2317,2454"',

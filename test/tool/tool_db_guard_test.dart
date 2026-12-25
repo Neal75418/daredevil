@@ -50,8 +50,7 @@ void main() {
   });
 
   test('🚨 只有 app DB 的兩支 CLI 可以 opt-in allowSchemaReset', () {
-    // 校準鏈的 calibration.db 是唯一副本、重抓要數十小時且 FinMind 配額
-    // 根本不夠——那裡 reset 不是「可接受的代價」,是資料毀損。
+    // 校準鏈的 calibration.db 是唯一副本、重抓要數十小時——那裡 reset 不是「可接受的代價」,是資料毀損。
     const appDbClis = {'daily_update.dart', 'intraday_alert_check.dart'};
     final offenders = <String>[];
     for (final f in Directory(

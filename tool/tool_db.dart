@@ -38,8 +38,7 @@ AppDatabase openToolDatabase(String path, {bool allowSchemaReset = false}) {
 /// fingerprint 不符時，會把所有**非 user-input whitelist** 的 Drift 表
 /// `DROP` 後重建。對 app 而言這是可接受的——那些都是 derived data，隔天
 /// syncer 重抓即可。對 `tool/calibration.db` 卻是**九年歷史當場歸零**：
-/// 310 萬筆價格 + 250 萬筆法人，重抓要數十小時而且 FinMind 免費配額根本
-/// 不夠。
+/// 310 萬筆價格 + 250 萬筆法人，重抓要數十小時。
 ///
 /// 2026-07-18 實測（在副本上）：`calibration.db` 存的 fingerprint 是
 /// `stage5b-dual-horizon-2026-04-11`、code 已是

@@ -63,7 +63,6 @@ void main() {
     final read = {
       for (final f in envSourceFiles) ...envVarsRead(f),
       // 由 shell 自己消費、不經 Dart CLI
-      'FINMIND_TOKEN',
       'MAX_RETRIES',
       'SLEEP_BETWEEN_RETRIES',
       'CALIBRATE_LOG',

@@ -14,14 +14,11 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
 
 class MockAppDatabase extends Mock implements AppDatabase {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 class MockTwseClient extends Mock implements TwseClient {}
 
@@ -35,7 +32,6 @@ void main() {
     mockDb = MockAppDatabase();
     repo = InstitutionalRepository(
       database: mockDb,
-      finMindClient: MockFinMindClient(),
       twseClient: MockTwseClient(),
       tpexClient: MockTpexClient(),
     );

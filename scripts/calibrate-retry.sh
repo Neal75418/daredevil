@@ -8,7 +8,6 @@
 #
 # ## 使用
 #
-#     export FINMIND_TOKEN=eyJ...
 #     ./scripts/calibrate-retry.sh                # 預設 30 retry × 15min
 #
 #     # 可選 env vars（會傳給 calibrate.sh）
@@ -70,14 +69,6 @@ cd "$REPO_ROOT" || { echo "❌ 無法切換到 repo root: $REPO_ROOT" >&2; exit 
 # Prerequisites
 # ============================================================================
 
-if [ -z "${FINMIND_TOKEN:-}" ]; then
-  echo "❌ FINMIND_TOKEN 環境變數未設定" >&2
-  echo "" >&2
-  echo "請先設定：" >&2
-  echo "  export FINMIND_TOKEN=<你的 token>" >&2
-  exit 1
-fi
-
 if [ ! -x "scripts/calibrate.sh" ]; then
   echo "❌ scripts/calibrate.sh 不存在或不可執行" >&2
   exit 1
@@ -97,6 +88,7 @@ echo "  Start:                 $(date)"
 echo "=========================================================="
 echo ""
 
+network_errors=0
 for i in $(seq 1 "$MAX_RETRIES"); do
   echo "[$(date)] attempt $i/$MAX_RETRIES: starting calibrate.sh"
 
@@ -146,13 +138,21 @@ for i in $(seq 1 "$MAX_RETRIES"); do
   # Transient failures：rate limit + network error 都 retry
   # - rate limit: TWSE 短期 IP cooldown (~15min)
   # - network error: TPEx server 偶爾主動斷線（HttpException: Connection closed）
-  #                  → 短 sleep 60s 即可（不是 rate limit）
+  #                  → 短 sleep 60s 即可
+  #   觀測站與財務比較的限流也回報成 network error，所以連續第二輪起改等
+  #   跟 rate limit 一樣久
   if echo "$new_lines" | grep -q "API rate limit exceeded"; then
+    network_errors=0
     echo "[$(date)] attempt $i: rate limit，sleep ${SLEEP_BETWEEN_RETRIES}s"
     sleep "$SLEEP_BETWEEN_RETRIES"
   elif echo "$new_lines" | grep -q "Network error"; then
-    echo "[$(date)] attempt $i: network error，sleep 60s"
-    sleep 60
+    network_errors=$((network_errors + 1))
+    wait_seconds=60
+    if [ "$network_errors" -gt 1 ]; then
+      wait_seconds="$SLEEP_BETWEEN_RETRIES"
+    fi
+    echo "[$(date)] attempt $i: network error，sleep ${wait_seconds}s"
+    sleep "$wait_seconds"
   else
     echo "[$(date)] attempt $i: non-transient failure (exit $exit_code)，aborting" >&2
     echo "Last 50 lines of this round:" >&2

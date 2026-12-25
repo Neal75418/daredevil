@@ -199,37 +199,15 @@ mixin RevenueDaoMixin on $AppDatabase {
     return result;
   }
 
-  /// 批次新增月營收資料
-  /// growth 欄位 coalesce(新值, 舊值)：逐檔回補（`tool/backfill`）抓固定窗口，窗口
-  /// 舊端月份在批次內沒有前一年基期 → 成長率算出 null；整列 REPLACE 會把
-  /// 先前寬窗口算好的非空 YoY/MoM 靜默降級成 null（表格已顯示的年增率變
-  /// 回「-」）。營收本身一律取新值（官方數字，重抓即修正）。
+  /// 批次寫入月營收，同一檔同一個月整列換成新的
+  ///
+  /// 每個來源都帶齊所有欄位，空的也是新值（官方沒有這個數字，或存檔前刻意
+  /// 留空，見 `FundamentalRepository._toRevenueCompanion`），不可以留著舊值。
   Future<void> insertMonthlyRevenue(
     List<MonthlyRevenueCompanion> entries,
   ) async {
     await batch((b) {
-      for (final entry in entries) {
-        b.insert(
-          monthlyRevenue,
-          entry,
-          onConflict:
-              DoUpdate<$MonthlyRevenueTable, MonthlyRevenueEntry>.withExcluded(
-                (old, excluded) => MonthlyRevenueCompanion.custom(
-                  revenue: excluded.revenue,
-                  momGrowth: coalesce([excluded.momGrowth, old.momGrowth]),
-                  yoyGrowth: coalesce([excluded.yoyGrowth, old.yoyGrowth]),
-                  // coalesce 而非直接覆蓋(2026-08-13 審查 Critical 1):
-                  // FinMind 歷史路徑的 companion 不帶本欄,excluded 為 NULL
-                  // ——直接覆蓋會把 openapi/MOPS 已寫入的好值洗掉;漏列則
-                  // FinMind 先到的列**永遠 NULL**
-                  ytdYoyGrowth: coalesce([
-                    excluded.ytdYoyGrowth,
-                    old.ytdYoyGrowth,
-                  ]),
-                ),
-              ),
-        );
-      }
+      b.insertAll(monthlyRevenue, entries, mode: InsertMode.insertOrReplace);
     });
   }
 

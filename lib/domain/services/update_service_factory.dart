@@ -35,8 +35,7 @@ import 'package:daredevil/domain/services/update_service_deps.dart';
 ///
 /// - `analysisRepository` foreground 帶 `clock: appClockProvider`，
 ///   background 不帶（使用 default `SystemClock`）
-/// - `fundamentalRepository` foreground 一度只給 finMindClient（修正後也
-///   帶 twse/tpex），background 給齊
+/// - `fundamentalRepository` foreground 一度少給 twse/tpex，background 給齊
 ///
 /// 抽出此 factory 後，新增/變動 repo 只需動一處。
 ///
@@ -83,7 +82,6 @@ class UpdateServiceFactory {
     final analysisRepo = AnalysisRepository(database: database, clock: clock);
     final institutionalRepo = InstitutionalRepository(
       database: database,
-      finMindClient: finMindClient,
       twseClient: twseClient,
       tpexClient: tpexClient,
       clock: clock,
@@ -109,7 +107,6 @@ class UpdateServiceFactory {
     final fundamentalRepo = FundamentalRepository(
       mops: mopsClient,
       db: database,
-      finMind: finMindClient,
       twse: twseClient,
       tpex: tpexClient,
       clock: clock,

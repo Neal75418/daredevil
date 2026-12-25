@@ -447,6 +447,78 @@ class TpexClient {
     });
   }
 
+  /// 指定日期的上櫃估值（`afterTrading/peQryDate`；校準工具用）
+  ///
+  /// 休市日回空清單；回應的狀態、日期、筆數或欄位不對時拋 [ParseException]。
+  Future<List<TpexValuation>> getValuationForDate(DateTime date) {
+    return MarketClientMixin.executeRequest(_tag, '歷史估值', () async {
+      final response = await _dio.get(
+        ApiEndpoints.tpexValuationByDate,
+        queryParameters: {
+          'date': TwParseUtils.formatDateSlash(date),
+          'response': 'json',
+        },
+      );
+      if (response.statusCode != 200) {
+        throw ApiException(
+          '$_tag API error: ${response.statusCode}',
+          response.statusCode,
+        );
+      }
+      final data = MarketClientMixin.decodeResponseData(
+        response.data,
+        _tag,
+        '歷史估值',
+      );
+      final results = data == null ? null : _parseValuationForDate(data, date);
+      if (results == null) {
+        throw ParseException('上櫃 ${TwParseUtils.formatDateYmd(date)} 估值的回應不可信');
+      }
+      return results;
+    });
+  }
+
+  static List<TpexValuation>? _parseValuationForDate(
+    Map<dynamic, dynamic> json,
+    DateTime date,
+  ) {
+    if (json['stat']?.toString().toLowerCase() != 'ok') return null;
+    if (json['date']?.toString() != TwParseUtils.formatDateCompact(date)) {
+      return null;
+    }
+    final tables = json['tables'];
+    if (tables is! List || tables.isEmpty || tables.first is! Map) return null;
+    final table = tables.first as Map<dynamic, dynamic>;
+    final rawFields = table['fields'];
+    final rows = table['data'];
+    if (rawFields is! List || rows is! List) return null;
+    if (int.tryParse(table['totalCount']?.toString() ?? '') != rows.length) {
+      return null;
+    }
+    final fields = rawFields.map((f) => f.toString().trim()).toList();
+    final [code, per, yieldRate, pbr] = [
+      for (final name in const ['股票代號', '本益比', '殖利率(%)', '股價淨值比'])
+        fields.indexOf(name),
+    ];
+    if ([code, per, yieldRate, pbr].any((i) => i < 0)) return null;
+    // 整批都短時略過會變成 0 筆，跟休市日分不出來
+    if (rows.any((r) => r is! List || r.length < fields.length)) return null;
+
+    final day = DateContext.normalize(date);
+    return [
+      for (final row in rows)
+        TpexValuation(
+          date: day,
+          code: row[code].toString().trim(),
+          name: '',
+          // 沒有本益比時是 N/A
+          per: TwParseUtils.parseFormattedDouble(row[per]),
+          pbr: TwParseUtils.parseFormattedDouble(row[pbr]),
+          dividendYield: TwParseUtils.parseFormattedDouble(row[yieldRate]),
+        ),
+    ];
+  }
+
   /// 解析估值資料項目
   ///
   /// JSON 格式:
@@ -1449,7 +1521,7 @@ class TpexClient {
 
   /// 上櫃現股當沖交易統計（逐檔）
   ///
-  /// 帶 `date=YYYY/MM/DD` 回指定日（2026-09-26 實測回到 2024-01）；不帶時回
+  /// 帶 `date=YYYY/MM/DD` 回指定日（實測回到 2017-01）；不帶時回
   /// 最新交易日。
   ///
   /// 回應含兩張表：第一張是全市場彙總，**逐檔在第二張**——不可重用只取

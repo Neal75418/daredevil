@@ -158,7 +158,7 @@ abstract final class ApiEndpoints {
   /// 上櫃現股當沖交易統計（逐檔）
   ///
   /// 新站路徑（舊的 `/web/stock/.../intraday_trading_list.php` 已 302）。
-  /// 帶 `date=YYYY/MM/DD` 可取歷史（2026-09-26 實測回到 2024-01）；不帶時回
+  /// 帶 `date=YYYY/MM/DD` 可取歷史（實測回到 2017-01）；不帶時回
   /// 最新交易日。寫入日期一律取回應的 `date`（即使有帶 `date` 也要比對回應與
   /// 請求是否相符，見 `TpexClient.getAllDayTradingData`）。
   /// 回應含兩張表：第一張是全市場彙總，**逐檔資料在第二張**。
@@ -194,6 +194,9 @@ abstract final class ApiEndpoints {
   /// 回傳 JSON 陣列，每筆含 SecuritiesCompanyCode, PriceEarningRatio, PriceBookRatio, YieldRatio
   static const String tpexValuation =
       '$tpexOpenApiBaseUrl/v1/tpex_mainboard_peratio_analysis';
+
+  /// 指定日期的估值，`date=YYYY/MM/DD`；2017/5/11 有資料，更早沒查過
+  static const String tpexValuationByDate = '/www/zh-tw/afterTrading/peQryDate';
 
   /// 上櫃注意股票 - OpenAPI（免費、無限制）
   /// 回傳交易量異常、價格異常波動的股票清單

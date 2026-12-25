@@ -15,7 +15,6 @@
 #
 # ## 使用方式
 #
-#     export FINMIND_TOKEN=eyJ...          # FinMind API token，必填
 #     ./scripts/calibrate.sh                # 用預設值跑完整 pipeline
 #
 #     # 可選環境變數 —— 由 run_backfill／run_replay wrapper 與 tool/backfill、
@@ -34,7 +33,6 @@
 #     export BACKFILL_SKIP_DAY_TRADING=1    # 跳過當沖
 #     export BACKFILL_ONLY_DAY_TRADING=1    # 只補當沖（既有 DB 已有價格時）
 #     export BACKFILL_DAY_TRADING_MAX_DAYS=60  # 當沖單輪上限
-#     export BACKFILL_PRICES_VIA_FINMIND=1  # 價格改走 FinMind（TWSE 不可用時）
 #     export BACKFILL_DRY_RUN=1             # dry run，不實際抓取
 #     export BACKFILL_INTER_DAY_DELAY_MS=5000  # per-day 批次間隔（避 TWSE 限流）
 #
@@ -50,12 +48,12 @@
 #     export REPLAY_SYMBOLS=2330,2317       # 限定 symbol
 #     export REPLAY_DRY_RUN=1               # 只印計畫不執行
 #
-# ## 🚨 BACKFILL_SKIP_FUNDAMENTALS 的實務意義（2026-08-22 實測）
+# ## BACKFILL_SKIP_FUNDAMENTALS
 #
-# 基本面的 revenue／valuation 需 symbols×2 次 FinMind 呼叫、額度 600/hr → 單次
-# 跑不完（約 8.5 小時），而撞限流會 **abort 整個 backfill**。所以預設為 1（跳過）；
-# 要補基本面時明確設
-# `BACKFILL_SKIP_FUNDAMENTALS=0`，並建議走 calibrate-retry.sh。
+# 預設為 1（跳過）。估值要逐個交易日抓兩個市場（2 年約 1,000 次請求、每次隔
+# 5 秒，約 90 分鐘），月營收第一次要抓約 330 個檔案（約 10 分鐘），而它們對
+# 校準的幫助不大。要補時明確設 `BACKFILL_SKIP_FUNDAMENTALS=0`，並建議走
+# calibrate-retry.sh：撞限流會 abort 整個 backfill，重跑會跳過抓過的日子與檔案。
 #
 # ## Pipeline 失敗怎麼辦
 #
@@ -87,16 +85,6 @@ set -euo pipefail
 # ============================================================================
 # Prerequisites
 # ============================================================================
-
-if [ -z "${FINMIND_TOKEN:-}" ]; then
-  echo "❌ FINMIND_TOKEN 環境變數未設定"
-  echo ""
-  echo "請先設定："
-  echo "  export FINMIND_TOKEN=<你的 token>"
-  echo ""
-  echo "或寫進 ~/.zshrc / ~/.bashrc 讓每次開 shell 自動載入。"
-  exit 1
-fi
 
 # 自動切到 repo root（script 可能從任何目錄呼叫）
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -139,14 +127,9 @@ trap 'rm -rf "$LOCKDIR"' EXIT INT TERM
 : "${BACKFILL_SYMBOLS:=}"
 : "${BACKFILL_DRY_RUN:=0}"
 
-# 🚨 基本面預設跳過(2026-08-22 改)。原本預設抓,但其中 revenue 與
-# valuation 需 symbols×2 次 FinMind 呼叫、額度 600/hr,單次跑不完
-# (約 8.5 小時),而撞限流會 abort 整個 backfill。2026-08-22 實測連續兩次
-# 因此整條管線報廢。
-# 這也吻合 2026-07-13 的既有判斷:「FinMind 額度成本高、對校準邊際低,
-# 刻意停損」(docs/plans/2026-07-13-gapfill-recalibration-report.md)。
-# 要補基本面時明確 opt-in:BACKFILL_SKIP_FUNDAMENTALS=0 且建議走
-# calibrate-retry.sh(它會自動處理限流重試)。
+# 基本面預設跳過：要多花約 1.5–2 小時，對校準的幫助不大。要補時明確 opt-in:
+# BACKFILL_SKIP_FUNDAMENTALS=0 且建議走 calibrate-retry.sh(它會自動處理
+# 限流重試)。
 : "${BACKFILL_SKIP_FUNDAMENTALS:=1}"
 
 export BACKFILL_YEARS
@@ -174,7 +157,7 @@ echo ""
 
 # 過大年數警告
 if [ "$BACKFILL_YEARS" -gt 5 ]; then
-  echo "⚠️  BACKFILL_YEARS=$BACKFILL_YEARS 很大，FinMind 可能回傳不完整歷史且耗時數天"
+  echo "⚠️  BACKFILL_YEARS=$BACKFILL_YEARS 很大，逐交易日抓會很久、也容易撞限流"
   echo ""
 fi
 
@@ -183,7 +166,7 @@ fi
 # ============================================================================
 
 echo "▶️  Stage 1 — Historical backfill"
-echo "   （可能跑 ~9 小時，建議 overnight 配 tmux/nohup）"
+echo "   （從零開始抓 2 年估約 2.5–4 小時，只補缺口約 20 分鐘；撞限流會中止、可重跑續傳）"
 echo ""
 
 flutter test test/tool/run_backfill.dart --reporter=expanded

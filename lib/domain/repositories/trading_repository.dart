@@ -28,7 +28,7 @@ abstract class ITradingRepository {
 
   /// 同步上櫃當沖（TPEx `/www/zh-tw/intraday/stat`，免費無額度）
   ///
-  /// 帶 [date] 可指定歷史日（2026-09-26 實測回到 2024-01）；不傳日期時取
+  /// 帶 [date] 可指定歷史日（實測回到 2017-01）；不傳日期時取
   /// 最新交易日。寫入日期一律取自回應的 `date`。
   Future<int> syncAllDayTradingFromTpex({
     DateTime? date,

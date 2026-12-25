@@ -217,8 +217,7 @@ abstract final class RuleScores {
   /// ✅ **市場不對稱已消除（2026-08-23）**。先前本規則僅對上市生效——專案沒有
   /// TPEx 當沖來源、`day_trading` 表全期 0 筆上櫃列，900+ 檔上櫃股結構性吃不到
   /// 這 −5。現已接上兩條路徑：每日走櫃買 `/www/zh-tw/intraday/stat`（免費、
-  /// 842 檔），歷史走 FinMind `TaiwanStockDayTrading`（一次性 CLI
-  /// `tool/backfill_tpex_day_trading.dart`）。app DB 已回補 2025-06-10 起
+  /// 842 檔），歷史用 `tool/refetch_market_days.dart` 走同一個端點。app DB 已回補 2025-06-10 起
   /// 59,098 列 / 295 個交易日 / 748 檔。兩市場現在競爭在同一個評分尺度上。
   ///
   /// **上櫃樣本的初步觀察（2026-08-23，295 天，粗略統計非正式回測）**：

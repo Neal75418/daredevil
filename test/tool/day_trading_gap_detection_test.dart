@@ -8,11 +8,7 @@
 //
 // 40 天窗內、追蹤起始日以後未定案的日子由 `MarketDayRefetcher` 每輪重抓；
 // 窗外只記 warning，需手動跑 `tool/refetch_market_days.dart --dataset
-// dayTrading --market TPEx`（同一套官方端點，免額度）。官方端點實測可
-// 回溯到 2024-01（更早未驗證，不是驗證過涵蓋不到）；2024-01 以前可先用
-// 同一支工具試，不行再走 FinMind CLI（`tool/backfill_tpex_day_trading.dart`），
-// 其成本與缺口大小無關——逐檔計費、單次可拉整段區間，補 3 天和補 6 年都
-// 是 220 次呼叫。所以偵測要便宜（純 DB 查詢、零額度），補救要批次。
+// dayTrading --market TPEx`（同一套官方端點，實測可回溯到 2017-01）。
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 

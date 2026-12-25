@@ -10,6 +10,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 
 class MockDio extends Mock implements Dio {}
@@ -154,5 +155,40 @@ void main() {
         });
       },
     );
+
+    Future<List<TwseValuation>> fetch(Object data) {
+      final dio = MockDio();
+      when(
+        () => dio.get<dynamic>(
+          any(),
+          queryParameters: any(named: 'queryParameters'),
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => Response<dynamic>(
+          requestOptions: RequestOptions(path: '/x'),
+          statusCode: 200,
+          data: data,
+        ),
+      );
+      return TwseClient(
+        dio: dio,
+      ).getStockValuationForDate(DateTime(2026, 9, 24));
+    }
+
+    test('休市日（沒有符合條件的資料）→ 空的', () async {
+      expect(await fetch({'stat': '很抱歉，沒有符合條件的資料!'}), isEmpty);
+    });
+
+    // 不能跟休市日混在一起：回空的話那天會被當成沒有資料，沒有人知道漏了
+    for (final (label, data) in [
+      ('回的是別天', body('20260923')),
+      ('格式變了、讀不到任何一列', {'stat': 'OK', 'date': '20260924'}),
+      ('不是物件', <Object>[]),
+    ]) {
+      test('$label → 拋 ParseException', () async {
+        await expectLater(fetch(data), throwsA(isA<ParseException>()));
+      });
+    }
   });
 }

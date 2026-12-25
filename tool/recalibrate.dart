@@ -795,7 +795,7 @@ void _printReplayContext(Database db) {
         .toList();
     // 三群而非兩群(2026-08-23 code review):既不是「抓不到」也不是「要基本
     // 面」→ 資料都在,只是這條規則比上次 replay 新。解是重跑 Stage 2,不是
-    // 燒好幾個小時的 FinMind 額度。2026-08 的 BREAK_MA20 / RECLAIM_MA20 正是如此。
+    // 花一兩個小時補基本面。2026-08 的 BREAK_MA20 / RECLAIM_MA20 正是如此。
     final needsReplay = coverage.uncalibrated
         .where((id) => !notBackfillable(id) && !needsFundamentalData(id))
         .toList();
@@ -803,7 +803,7 @@ void _printReplayContext(Database db) {
     if (needsReplay.isNotEmpty) {
       print('   ⚠️  ${needsReplay.length} 條無 replay 樣本,但所需資料都在:');
       print('      ${_previewIds(needsReplay)}');
-      print('      → 多半是規則比上次 replay 新。重跑 Stage 2 即可,不需 FinMind:');
+      print('      → 多半是規則比上次 replay 新。重跑 Stage 2 即可,不必補基本面:');
       print(
         '        CALIBRATION_DB=<db> flutter test test/tool/run_replay.dart',
       );
@@ -811,8 +811,7 @@ void _printReplayContext(Database db) {
     if (needsFundamentals.isNotEmpty) {
       print('   ⚠️  ${needsFundamentals.length} 條需要基本面資料:');
       print('      ${_previewIds(needsFundamentals)}');
-      print('      → 補得到但很貴(額度 600/hr;實際次數跑 BACKFILL_DRY_RUN=1');
-      print('        看 FinMind calls total):');
+      print('      → 補得到,只是比較久(加 BACKFILL_DRY_RUN=1 先看次數):');
       print(
         '        BACKFILL_SKIP_FUNDAMENTALS=0 ./scripts/calibrate-retry.sh',
       );

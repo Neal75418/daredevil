@@ -17,8 +17,8 @@ class _SecureKeys {
 /// Token 來源優先順序（fallback chain）：
 /// 1. **[FlutterSecureStorage]** 加密儲存 — iOS/Android/macOS release
 ///    的正式路徑。有值即採用
-/// 2. **`FINMIND_TOKEN` 環境變數**（dev fallback，與 `tool/backfill.dart`
-///    CLI 共用同一個 env var）— 當 SecureStorage 不可用或無值時採用
+/// 2. **`FINMIND_TOKEN` 環境變數**（dev fallback，與 `tool/daily_update.dart`
+///    共用同一個 env var）— 當 SecureStorage 不可用或無值時採用
 /// 3. **記憶體暫存** — Secure Storage 不可用且 env var 未設時的最終
 ///    fallback；app 重啟後遺失，但不會寫入未加密的 SharedPreferences
 ///
@@ -51,7 +51,7 @@ class SettingsRepository {
   /// 僅影響 macOS debug build（無 Keychain 權限）的開發體驗。
   String? _inMemoryToken;
 
-  /// 環境變數 key — 與 `tool/backfill.dart` 等 CLI 工具共用。
+  /// 環境變數 key — 與 `tool/daily_update.dart` 共用。
   static const _envTokenKey = 'FINMIND_TOKEN';
 
   /// 從 `FINMIND_TOKEN` 環境變數讀取 token

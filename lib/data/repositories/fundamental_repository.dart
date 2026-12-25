@@ -8,7 +8,6 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -21,7 +20,6 @@ typedef _RevenueFile = ({DateTime month, MopsMarket market});
 class FundamentalRepository implements IFundamentalRepository {
   FundamentalRepository({
     required AppDatabase db,
-    required FinMindClient finMind,
     required TwseClient twse,
     required TpexClient tpex,
     required MopsClient mops,
@@ -30,7 +28,6 @@ class FundamentalRepository implements IFundamentalRepository {
       milliseconds: ApiConfig.mopsRequestDelayMs,
     ),
   }) : _db = db,
-       _finMind = finMind,
        _twse = twse,
        _tpex = tpex,
        _mops = mops,
@@ -38,132 +35,12 @@ class FundamentalRepository implements IFundamentalRepository {
        _mopsRequestDelay = mopsRequestDelay;
 
   final AppDatabase _db;
-  final FinMindClient _finMind;
   final TwseClient _twse;
   final TpexClient _tpex;
 
   final MopsClient _mops;
   final AppClock _clock;
   final Duration _mopsRequestDelay;
-
-  /// 同步 API 資料的通用模板方法
-  ///
-  /// 自動處理：
-  /// - 空資料檢查
-  /// - RateLimitException 重拋
-  /// - 一般異常記錄
-  ///
-  /// 範例：
-  /// ```dart
-  /// return _syncDataTemplate(
-  ///   operationName: '月營收',
-  ///   symbol: symbol,
-  ///   fetchData: () => _finMind.getMonthlyRevenue(...),
-  ///   mapToCompanion: (data) => data.map(...).toList(),
-  ///   persistData: (entries) => _db.insertMonthlyRevenue(entries),
-  /// );
-  /// ```
-  Future<int> _syncDataTemplate<T, C>({
-    required String operationName,
-    String? symbol,
-    required Future<List<T>> Function() fetchData,
-    required List<C> Function(List<T>) mapToCompanion,
-    required Future<void> Function(List<C>) persistData,
-  }) async {
-    try {
-      final data = await fetchData();
-      if (data.isEmpty) return 0;
-
-      final entries = mapToCompanion(data);
-      await persistData(entries);
-      return entries.length;
-    } on RateLimitException {
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      // 之前 return 0 會讓 caller 把「DB/parse 失敗」當成「同步 0 筆」，
-      // FundamentalSyncer 把錯誤降級為 info log 而不上報 ctx.result.errors，
-      // 下游 EPS/ROE/dividend rule 靜默退化。改 throw DatabaseException 讓
-      // upstream catch (e) 仍可優雅降級但保留 cause + 真實 stack。
-      final symbolInfo = symbol != null ? ': $symbol' : '';
-      throw DatabaseException('Failed to sync $operationName$symbolInfo', e);
-    }
-  }
-
-  /// 同步單檔股票的月營收資料
-  ///
-  /// 回傳同步筆數
-  @override
-  Future<int> syncMonthlyRevenue({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  }) {
-    return _syncDataTemplate(
-      operationName: '月營收',
-      symbol: symbol,
-      fetchData: () => _finMind.getMonthlyRevenue(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: DateContext.formatYmd(endDate),
-      ),
-      mapToCompanion: (data) {
-        // 計算成長率
-        final withGrowth = FinMindRevenue.calculateGrowthRates(data);
-
-        // 轉換為 Database 資料
-        return withGrowth.map((r) {
-          final date = DateTime(r.revenueYear, r.revenueMonth);
-          return MonthlyRevenueCompanion.insert(
-            symbol: symbol,
-            date: date,
-            revenueYear: r.revenueYear,
-            revenueMonth: r.revenueMonth,
-            revenue: r.revenue,
-            momGrowth: Value(r.momGrowth),
-            yoyGrowth: Value(r.yoyGrowth),
-          );
-        }).toList();
-      },
-      persistData: (entries) => _db.insertMonthlyRevenue(entries),
-    );
-  }
-
-  /// 同步單檔股票的估值資料（本益比/股價淨值比/殖利率）
-  ///
-  /// 回傳同步筆數
-  @override
-  Future<int> syncValuationData({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  }) {
-    return _syncDataTemplate(
-      operationName: '估值資料',
-      symbol: symbol,
-      fetchData: () => _finMind.getPERData(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: DateContext.formatYmd(endDate),
-      ),
-      mapToCompanion: (data) => data.map((r) {
-        // 正規化到當日 00:00：r.date 解析失敗時 fallback 的 _clock.now() 含時間戳，
-        // 會讓 PK (symbol,date) 每次不同、無法去重（同 valuation 重複膨脹根因）。
-        final parsedDate = DateContext.normalize(
-          DateTime.tryParse(r.date) ?? _clock.now(),
-        );
-        return StockValuationCompanion.insert(
-          symbol: symbol,
-          date: parsedDate,
-          per: Value(r.per),
-          pbr: Value(r.pbr),
-          dividendYield: Value(r.dividendYield),
-        );
-      }).toList(),
-      persistData: (entries) => _db.insertValuationData(entries),
-    );
-  }
 
   /// 上市全市場估值（TWSE OpenAPI BWIBBU_ALL）：最新一個交易日，日期取自
   /// 回應每列的 `Date`。沒有資料時拋 [ParseException]：端點平常一律有最新
@@ -193,32 +70,59 @@ class FundamentalRepository implements IFundamentalRepository {
     }
   }
 
-  /// 用 BWIBBU_d 寫入指定日期的上市估值（修復工具用）
-  Future<int> syncTwseValuationForDate(DateTime date) async {
+  /// 用 BWIBBU_d 寫入指定日期的上市估值（修復與校準工具用）
+  @override
+  Future<int> syncTwseValuationForDate(DateTime date) =>
+      _syncValuationForDate('TWSE', date, () async {
+        final data = await _twse.getStockValuationForDate(date);
+        return data.map(_toValuationCompanion).toList();
+      });
+
+  /// 寫入指定日期的上櫃估值（校準工具用）
+  @override
+  Future<int> syncTpexValuationForDate(DateTime date) =>
+      _syncValuationForDate('TPEX', date, () async {
+        final data = await _tpex.getValuationForDate(date);
+        return data.map(_toOtcValuationCompanion).toList();
+      });
+
+  /// 只寫在市公司：來源可能有 stock_master 沒有的代碼，直接寫會因外鍵約束
+  /// 整批失敗。那天沒有資料回 0。
+  Future<int> _syncValuationForDate(
+    String market,
+    DateTime date,
+    Future<List<StockValuationCompanion>> Function() fetch,
+  ) async {
     try {
-      final data = await _twse.getStockValuationForDate(date);
-      if (data.isEmpty) return 0;
-      // FK 過濾：BWIBBU_d 可能含 stock_master 尚未同步到的代碼，直接寫入
-      // 會因外鍵約束整批失敗（一檔未知代碼拖垮整天，同 shareholding_repository
-      // 的作法）
-      final known = await _activeSymbols();
-      final filtered = data.where((r) => known.contains(r.code)).toList();
-      if (filtered.isEmpty) return 0;
-      await _db.insertValuationData(
-        filtered.map(_toValuationCompanion).toList(),
-      );
-      return filtered.length;
+      final rows = await fetch();
+      if (rows.isEmpty) return 0;
+      final active = await _activeSymbols();
+      final entries = rows
+          .where((r) => active.contains(r.symbol.value))
+          .toList();
+      if (entries.isEmpty) return 0;
+      await _db.insertValuationData(entries);
+      return entries.length;
     } on RateLimitException {
       rethrow;
     } on NetworkException {
       rethrow;
     } catch (e) {
       throw DatabaseException(
-        'Failed to sync TWSE valuation for ${DateContext.formatYmd(date)}',
+        'Failed to sync $market valuation for ${DateContext.formatYmd(date)}',
         e,
       );
     }
   }
+
+  static StockValuationCompanion _toOtcValuationCompanion(TpexValuation r) =>
+      StockValuationCompanion.insert(
+        symbol: r.code,
+        date: r.date,
+        per: Value(r.per),
+        pbr: Value(r.pbr),
+        dividendYield: Value(r.dividendYield),
+      );
 
   /// [TwseValuation] → [StockValuationCompanion]，供
   /// [syncAllMarketValuation]／[syncTwseValuationForDate] 共用。
@@ -240,14 +144,7 @@ class FundamentalRepository implements IFundamentalRepository {
       final active = await _activeSymbols();
       final entries = [
         for (final r in data)
-          if (active.contains(r.code))
-            StockValuationCompanion.insert(
-              symbol: r.code,
-              date: r.date,
-              per: Value(r.per),
-              pbr: Value(r.pbr),
-              dividendYield: Value(r.dividendYield),
-            ),
+          if (active.contains(r.code)) _toOtcValuationCompanion(r),
       ];
       if (entries.isEmpty) throw const ParseException('上櫃估值沒有資料');
       await _db.insertValuationData(entries);
@@ -352,14 +249,17 @@ class FundamentalRepository implements IFundamentalRepository {
   /// 內容不對或沒有任何在市公司的檔案跳過、不算抓過，其餘照抓，最後拋第一個
   /// [ParseException]。只有最新月在申報期限（[ApiConfig.mopsRevenueDeadlineDay]）
   /// 以前例外：可能還沒有人申報，空的不算失敗。
-  Future<int> syncRevenueFiles() async {
+  ///
+  /// [catchUp]：沒抓過的不分輪、一次抓完（校準工具用）。
+  @override
+  Future<int> syncRevenueFiles({bool catchUp = false}) async {
     final now = _clock.now();
     final latest = DateTime(now.year, now.month - 1);
     final latestIsDue = now.day > ApiConfig.mopsRevenueDeadlineDay;
     final List<_RevenueFile> plan;
     final Set<String> active;
     try {
-      plan = await _planRevenueFiles(latest);
+      plan = await _planRevenueFiles(latest, catchUp: catchUp);
       active = await _activeSymbols();
     } catch (e) {
       throw DatabaseException('Failed to plan monthly revenue files', e);
@@ -408,7 +308,10 @@ class FundamentalRepository implements IFundamentalRepository {
   }
 
   /// 這一輪要抓哪些檔案，見 [syncRevenueFiles]
-  Future<List<_RevenueFile>> _planRevenueFiles(DateTime latest) async {
+  Future<List<_RevenueFile>> _planRevenueFiles(
+    DateTime latest, {
+    required bool catchUp,
+  }) async {
     final first = DateTime(ApiConfig.mopsRevenueFirstYear);
     final fetchedAt = {
       for (final f in await _db.getMarketDayFetchesSince(first))
@@ -433,7 +336,7 @@ class FundamentalRepository implements IFundamentalRepository {
       ..sort((a, b) => at(a)!.compareTo(at(b)!));
     return [
       ...bothMarkets(latest),
-      ...missing.take(ApiConfig.mopsRevenueMissingPerRun),
+      ...catchUp ? missing : missing.take(ApiConfig.mopsRevenueMissingPerRun),
       ...fetched.take(ApiConfig.mopsRevenueRefreshPerRun),
     ];
   }

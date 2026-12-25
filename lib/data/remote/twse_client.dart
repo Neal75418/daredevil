@@ -909,8 +909,14 @@ class TwseClient {
         _tag,
         '歷史估值',
       );
-      if (data == null) return <TwseValuation>[];
-      return parseBwibbuDaily(data, date);
+      final results = data == null
+          ? const <TwseValuation>[]
+          : parseBwibbuDaily(data, date);
+      // 休市日的 stat 是「沒有符合條件的資料」
+      if (results.isEmpty && (data == null || data['stat'] == 'OK')) {
+        throw ParseException('上市 ${TwParseUtils.formatDateYmd(date)} 估值的回應不可信');
+      }
+      return results;
     });
   }
 

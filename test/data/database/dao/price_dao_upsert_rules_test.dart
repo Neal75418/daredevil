@@ -5,7 +5,7 @@
 //   0. 新收盤 null → null
 //   1. 合併後的平盤價非 null → ROUND(收盤 − 平盤價, 2)
 //   2. 否則 entry 有帶漲跌欄（含明確空值）→ 用它
-//   3. 否則（FinMind 這類沒帶漲跌欄）→ 收盤沒變保留舊漲跌，變了存 null
+//   3. 否則（沒帶漲跌欄）→ 收盤沒變保留舊漲跌，變了存 null
 // insert 分支（沒有舊列）同樣套規則——SQLite 的 ON CONFLICT DO UPDATE 只在
 // 衝突時生效，15:30 第一次寫入走的正是 insert 分支。
 import 'package:drift/drift.dart' show Value;
@@ -130,8 +130,7 @@ void main() {
       () async {
         // 帶漲跌欄的寫入在 Dart 端（_withInsertPriceChange）就已把收盤 null 的漲跌設成 null；
         // SQL 第 0 條擋的是這個情境：第 3 條的 `old.close IS excluded.close` 對 NULL IS NULL 為真，會把舊的 0 留下來。
-        // 目前 lib 裡沒有寫入端會送「不帶漲跌欄＋收盤 null」（不帶漲跌欄的只有 tool/backfill 的 FinMind 路徑，
-        // FinMindDailyPrice.fromJson 遇收盤 null／0 會拋），這條是給日後新寫入端的防線
+        // 目前沒有寫入端會送不帶漲跌欄的列，這條是給日後新寫入端的防線
         await db.insertPrices([row(close: 10, change: const Value(0.0))]);
         await db.customStatement(
           'UPDATE daily_price SET close = NULL',
@@ -141,13 +140,13 @@ void main() {
       },
     );
 
-    test('FinMind（沒帶漲跌欄）收盤沒變 → 保留舊漲跌', () async {
+    test('沒帶漲跌欄、收盤沒變 → 保留舊漲跌', () async {
       await db.insertPrices([row(close: 10, change: const Value(0.5))]);
       await db.insertPrices([row(close: 10)]);
       expect((await get()).priceChange, 0.5);
     });
 
-    test('FinMind 收盤變了 → 空值', () async {
+    test('沒帶漲跌欄、收盤變了 → 空值', () async {
       await db.insertPrices([row(close: 10, change: const Value(0.5))]);
       await db.insertPrices([row(close: 10.5)]);
       expect((await get()).priceChange, isNull);

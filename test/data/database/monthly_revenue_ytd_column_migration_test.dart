@@ -1,7 +1,7 @@
 // monthly_revenue.ytd_yoy_growth 的 ALTER 升級路徑(2026-08-13)
 //
 // monthly_revenue 不在 fingerprint 白名單——但 bump 指紋會 wipe 全部
-// 非白名單表(含 58.7 萬列價格,重抓要燒掉數天 FinMind 配額),所以加欄
+// 非白名單表(含 58.7 萬列價格),所以加欄
 // 一律走 beforeOpen 的 idempotent ALTER(前例:daily_institutional 的
 // dealer_self_net)。這條測試模擬真實升級:帶舊 schema+資料的 DB 被
 // 新版 app 開啟。

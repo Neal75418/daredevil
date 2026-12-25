@@ -11,8 +11,6 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/safe_execution.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/models/extensions/dto_extensions.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
@@ -22,18 +20,15 @@ import 'package:daredevil/domain/repositories/institutional_repository.dart';
 class InstitutionalRepository implements IInstitutionalRepository {
   InstitutionalRepository({
     required AppDatabase database,
-    required FinMindClient finMindClient,
     required TwseClient twseClient,
     required TpexClient tpexClient,
     AppClock clock = const SystemClock(),
   }) : _db = database,
-       _client = finMindClient,
        _twseClient = twseClient,
        _tpexClient = tpexClient,
        _clock = clock;
 
   final AppDatabase _db;
-  final FinMindClient _client;
   final TwseClient _twseClient;
   final TpexClient _tpexClient;
   final AppClock _clock;
@@ -50,52 +45,6 @@ class InstitutionalRepository implements IInstitutionalRepository {
     final startDate = _clock.now().subtract(Duration(days: lookback + 30));
 
     return _db.getInstitutionalHistory(symbol, startDate: startDate);
-  }
-
-  /// 同步單檔股票的法人資料（FinMind per-symbol 路徑）
-  ///
-  /// ⚠️ landmine：此路徑**目前未接入 daily 更新流程**（daily 走
-  /// [syncAllMarketInstitutional] 的 TWSE/TPEx 整批）。它經 FinMind 的
-  /// FinMindInstitutionalExt.toDatabaseCompanion
-  /// (dto_extensions.dart) 寫入，而該 companion **不寫
-  /// dealer_self_net（會留 NULL）**，且 FinMind 的 dealer_net 是
-  /// 「自行+避險」buy−sell 衍生、與 TWSE row[11] 口徑不完全等價。
-  /// **若日後要把它重新接到 daily_institutional 寫入流程，必須先補
-  /// dealer_self_net + 對齊口徑**，否則會製造 NULL self_net + 異口徑髒資料。
-  @override
-  Future<int> syncInstitutionalData(
-    String symbol, {
-    required DateTime startDate,
-    DateTime? endDate,
-  }) async {
-    try {
-      final data = await _client.getInstitutionalData(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: endDate != null ? DateContext.formatYmd(endDate) : null,
-      );
-
-      final entries = data.map((item) {
-        // 正規化日期，確保時間部分為 00:00:00（避免同日重複）
-        final parsed = DateTime.parse(item.date);
-        final normalizedDate = DateContext.normalize(parsed);
-        return item.toDatabaseCompanion(normalizedDate);
-      }).toList();
-
-      await _db.insertInstitutionalData(entries);
-
-      return entries.length;
-    } on RateLimitException catch (e) {
-      AppLogger.warning('InstitutionalRepo', '$symbol: 法人資料同步觸發 API 速率限制', e);
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      throw DatabaseException(
-        'Failed to sync institutional data for $symbol',
-        e,
-      );
-    }
   }
 
   /// 同步指定日期的全市場法人資料
