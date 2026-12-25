@@ -7,6 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
+import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 
@@ -513,6 +514,103 @@ void main() {
           endDate: null,
         ),
       ).called(1);
+    });
+  });
+
+  // ==========================================
+  // 摘要的營收年增率
+  // ==========================================
+
+  group('摘要的營收年增率', () {
+    final t = DateTime(2026, 2, 13);
+
+    MonthlyRevenueEntry revenue(int month, double yoyGrowth) =>
+        MonthlyRevenueEntry(
+          symbol: '2330',
+          date: DateTime(2025, month),
+          revenueYear: 2025,
+          revenueMonth: month,
+          revenue: 1000,
+          yoyGrowth: yoyGrowth,
+        );
+
+    setUpAll(() {
+      registerFallbackValue(<String>[]);
+    });
+
+    test('用最新一個月，不是載入的月份裡最舊的', () async {
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => t);
+      when(
+        () => mockCachedDb.loadStockListData(
+          symbols: any(named: 'symbols'),
+          analysisDate: any(named: 'analysisDate'),
+          historyStart: any(named: 'historyStart'),
+          historyEnd: any(named: 'historyEnd'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          stocks: <String, StockMasterEntry>{},
+          latestPrices: <String, DailyPriceEntry>{},
+          // 有分析才產生摘要
+          analyses: {
+            '2330': DailyAnalysisEntry(
+              symbol: '2330',
+              date: t,
+              trendState: 'UP',
+              reversalState: 'NONE',
+              scoreShort: 0,
+              scoreLong: 0,
+              computedAt: t,
+            ),
+          },
+          reasons: <String, List<DailyReasonEntry>>{},
+          priceHistories: <String, List<DailyPriceEntry>>{},
+        ),
+      );
+      when(
+        () => mockDb.getLatestValuationsBatch(any(), asOf: any(named: 'asOf')),
+      ).thenAnswer((_) async => <String, StockValuationEntry>{});
+      when(
+        () => mockDb.getInstitutionalHistoryBatch(
+          any(),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <String, List<DailyInstitutionalEntry>>{});
+      when(
+        () => mockDb.getInstitutionalMarketDates(
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <String, Set<DateTime>>{});
+      when(
+        () => mockDb.getEPSHistoryBatch(any()),
+      ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});
+      // 批次查詢是新到舊
+      when(
+        () => mockDb.getRecentMonthlyRevenueBatch(
+          any(),
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer(
+        (_) async => {
+          '2330': [revenue(11, 60), revenue(10, 5), revenue(9, -45)],
+        },
+      );
+
+      await container.read(comparisonProvider.notifier).addStocks(['2330']);
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      final summary = state.summariesMap['2330']!;
+      expect(
+        summary.supportingData.single,
+        contains('summary.revenueYoySurge'),
+      );
+      // 畫面顯示的是這個標籤；取成最舊的 -45% 會變成明顯偏空
+      expect(summary.sentiment, SummarySentiment.neutral);
+      // 比較表與雷達圖取第一筆當最新月，順序不能被摘要動到
+      expect(state.revenueMap['2330']!.map((r) => r.revenueMonth), [11, 10, 9]);
     });
   });
 }

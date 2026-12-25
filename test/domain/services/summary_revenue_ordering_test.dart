@@ -132,6 +132,23 @@ void main() {
     );
   });
 
+  test('清單是新到舊（比較頁）時也取最新月，不看順序', () {
+    final ascending = ascendingRevenue(
+      oldestYoy: AnalysisParams.revenueSignificantDeclineThreshold - 10,
+      latestYoy: AnalysisParams.revenueStrongGrowthThreshold + 50,
+    );
+
+    final fromAscending = summaryWith(ascending);
+    final fromDescending = summaryWith(ascending.reversed.toList());
+
+    final revenueLine = fromDescending.supportingData.singleWhere(
+      (d) => d.key.startsWith('summary.revenueYoy'),
+    );
+    expect(revenueLine.key, 'summary.revenueYoySurge');
+    expect(revenueLine.namedArgs['growth'], '80.0');
+    expect(fromDescending.sentiment, fromAscending.sentiment);
+  });
+
   test('對照組：只有一筆時 first == last，行為不變', () {
     final single = [
       FinMindRevenue(

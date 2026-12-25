@@ -552,26 +552,24 @@ class AnalysisSummaryService {
       );
     }
 
-    if (revenueHistory.isNotEmpty) {
-      // **`.last` 才是最新月**：`getMonthlyRevenueHistory` 是
-      // `OrderingTerm.asc(t.date)`（升冪），而取數窗是兩年
-      // （`StockFundamentalsLoader.loadAll`），所以 `.first` 取到的是**兩年前**。
-      // 實機 2425 承啟：同卡並列「營收年增率達 375.6%」（規則 evidence，
-      // 2026/6）與「營收年增率為 -40.1%」（此處誤取 2024/7）。
-      // 本函式上方的法人那段早有註解點出這個升冪陷阱，此處漏了。
-      final latest = revenueHistory.last;
-      final yoy = latest.yoyGrowth;
-      if (yoy != null &&
-          yoy.abs() >= AnalysisParams.revenueYoySignificantThreshold) {
-        final key = yoy > 0
-            ? 'summary.revenueYoySurge'
-            : 'summary.revenueYoyDecline';
-        data.add(LocalizableString(key, {'growth': yoy.toStringAsFixed(1)}));
-      }
+    final yoy = _latestRevenue(revenueHistory)?.yoyGrowth;
+    if (yoy != null &&
+        yoy.abs() >= AnalysisParams.revenueYoySignificantThreshold) {
+      final key = yoy > 0
+          ? 'summary.revenueYoySurge'
+          : 'summary.revenueYoyDecline';
+      data.add(LocalizableString(key, {'growth': yoy.toStringAsFixed(1)}));
     }
 
     return data;
   }
+
+  /// 最新一個月的營收。依日期找、不看清單順序：個股頁傳進來的是舊到新，
+  /// 比較頁是新到舊
+  static FinMindRevenue? _latestRevenue(List<FinMindRevenue> history) =>
+      history.isEmpty
+      ? null
+      : history.reduce((a, b) => b.date.compareTo(a.date) > 0 ? b : a);
 
   // ==================================================
   // 加權 Sentiment（含衝突偵測 + 基本面修正）
@@ -606,18 +604,13 @@ class AnalysisSummaryService {
     if (yield_ != null && yield_ >= AnalysisParams.highYieldBiasThreshold) {
       fundamentalBias += AnalysisParams.fundamentalBiasPoints;
     }
-    if (revenueHistory.isNotEmpty) {
-      // 同上：升冪清單取 `.last`。此處影響的不只顯示——它進 fundamentalBias，
-      // 直接左右情緒標籤（偏多／中性／偏空），取錯等於用兩年前的營收
-      // 決定今天的多空傾向。
-      final yoy = revenueHistory.last.yoyGrowth;
-      if (yoy != null && yoy > AnalysisParams.revenueStrongGrowthThreshold) {
-        fundamentalBias += AnalysisParams.fundamentalBiasPoints;
-      }
-      if (yoy != null &&
-          yoy < AnalysisParams.revenueSignificantDeclineThreshold) {
-        fundamentalBias -= AnalysisParams.fundamentalBiasPoints;
-      }
+    final yoy = _latestRevenue(revenueHistory)?.yoyGrowth;
+    if (yoy != null && yoy > AnalysisParams.revenueStrongGrowthThreshold) {
+      fundamentalBias += AnalysisParams.fundamentalBiasPoints;
+    }
+    if (yoy != null &&
+        yoy < AnalysisParams.revenueSignificantDeclineThreshold) {
+      fundamentalBias -= AnalysisParams.fundamentalBiasPoints;
     }
 
     final adjustedPositive =
