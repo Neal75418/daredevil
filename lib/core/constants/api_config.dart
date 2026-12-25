@@ -401,6 +401,12 @@ abstract final class ApiConfig {
   static const int keepAliveMin = 3;
 }
 
+/// 資料庫設定常數
+abstract final class DatabaseConfig {
+  /// App 結束前等資料庫關好的上限（平常幾毫秒就關好；資料庫正在忙時才會等）
+  static const Duration exitShutdownTimeout = Duration(seconds: 2);
+}
+
 /// 快取設定常數
 abstract final class CacheConfig {
   /// 批次查詢快取最大容量

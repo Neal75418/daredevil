@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -22,6 +23,7 @@ import 'package:daredevil/core/constants/reason_type.dart';
 import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/data/database/database_exit_shutdown.dart';
 import 'package:daredevil/presentation/providers/app_visibility_provider.dart';
 import 'package:daredevil/presentation/providers/intraday_monitor_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
@@ -229,6 +231,7 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
     },
     stopIntraday: () => ref.read(intradayMonitorProvider.notifier).stop(),
     startIntraday: () => ref.read(intradayMonitorProvider.notifier).start(),
+    closeDatabase: () => shutDownDatabaseForExit(ref.read(databaseProvider)),
     onAppVisibilityChanged: (visible) {
       ref.read(liveQuoteCenterProvider.notifier).setAppVisible(visible);
       ref.read(appVisibilityProvider.notifier).set(visible);
@@ -264,6 +267,9 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
       _lifecycle.onStateChanged(state, DeviceTime.now());
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() => _lifecycle.onExitRequested();
 
   @override
   Widget build(BuildContext context) {

@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +21,7 @@ void main() {
       reload: () => calls.add('reload'),
       stopIntraday: () => calls.add('stop'),
       startIntraday: () => calls.add('start'),
+      closeDatabase: () async => calls.add('close'),
     );
   });
 
@@ -72,6 +77,7 @@ void main() {
         reload: () {},
         stopIntraday: () {},
         startIntraday: () {},
+        closeDatabase: () async {},
         onAppVisibilityChanged: visible.add,
       );
     });
@@ -122,6 +128,53 @@ void main() {
           reason: state.name,
         );
       }
+    });
+  });
+
+  group('結束 App', () {
+    test('🚨 資料庫關好才回覆可以結束', () async {
+      final closing = Completer<void>();
+      c = AppLifecycleCoordinator(
+        staleAfter: const Duration(minutes: 30),
+        reload: () {},
+        stopIntraday: () {},
+        startIntraday: () {},
+        closeDatabase: () => closing.future,
+      );
+
+      AppExitResponse? answer;
+      final pending = c.onExitRequested().then((r) => answer = r);
+      await pumpEventQueue();
+      expect(answer, isNull, reason: '資料庫還沒關好就回覆了');
+
+      closing.complete();
+      await pending;
+      expect(answer, AppExitResponse.exit);
+    });
+
+    test('只有要結束時才關資料庫', () {
+      for (final state in AppLifecycleState.values) {
+        go(state);
+      }
+      expect(calls, isNot(contains('close')));
+    });
+
+    test('main.dart 把結束要求接到這裡，並關掉 App 用的那個資料庫', () {
+      // DaredevilApp 依賴整套外掛，測試裡跑不起來；改讀原始碼確認接線還在
+      final source = File('lib/main.dart').readAsStringSync();
+      expect(
+        source,
+        contains(
+          'Future<AppExitResponse> didRequestAppExit() => '
+          '_lifecycle.onExitRequested();',
+        ),
+      );
+      expect(
+        source,
+        contains(
+          'closeDatabase: () => shutDownDatabaseForExit(ref.read(databaseProvider)),',
+        ),
+      );
     });
   });
 }
