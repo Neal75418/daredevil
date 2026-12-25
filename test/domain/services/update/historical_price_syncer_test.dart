@@ -3,9 +3,11 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/price_repository.dart';
 import 'package:daredevil/domain/services/update/historical_price_syncer.dart';
+import 'package:daredevil/domain/services/update/history_coverage.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
 import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -726,15 +728,6 @@ void main() {
         ).thenAnswer((_) async => _backfilled(rowsPerDay));
       }
 
-      void setupTpexBackfill(int rowsPerDay) {
-        when(
-          () => mockPriceRepo.backfillTpexPricesByDate(
-            date: any(named: 'date'),
-            targetSymbols: any(named: 'targetSymbols'),
-          ),
-        ).thenAnswer((_) async => _backfilled(rowsPerDay));
-      }
-
       setUp(() {
         fastSyncer = HistoricalPriceSyncer(
           database: mockDb,
@@ -815,7 +808,7 @@ void main() {
         expect(captured.first, tue, reason: '最近的缺漏交易日優先');
       });
 
-      test('連續零筆中止（端點失效防護），且 phase 1 照常執行', () async {
+      test('上櫃已經齊、上市每天都回空 → 三天就停，且 phase 1 照常執行', () async {
         setupDayCounts(
           missingTwseDays: {
             for (var i = 1; i <= 750; i++) testDate.subtract(Duration(days: i)),
@@ -855,34 +848,74 @@ void main() {
         ).called(1);
       });
 
-      for (final error in const [
-        RateLimitException('限流'),
-        NetworkException('斷線'),
-      ]) {
-        test('${error.runtimeType} 中止 phase 0：不外拋、帶出原因、phase 1 照常執行', () async {
-          setupDayCounts(missingTwseDays: {tue, mon});
-          when(
-            () => mockPriceRepo.backfillTwsePricesByDate(
-              date: any(named: 'date'),
-              targetSymbols: any(named: 'targetSymbols'),
-            ),
-          ).thenAnswer((_) async => throw error);
+      /// 照 [fetch] 回列數（null＝拋 DatabaseException），記下每次呼叫的日子
+      Map<String, List<DateTime>> recordBackfills(
+        int? Function(String market, DateTime day) fetch,
+      ) {
+        final called = <String, List<DateTime>>{'TWSE': [], 'TPEx': []};
+        Future<MarketDayBackfillResult> run(
+          String market,
+          Invocation inv,
+        ) async {
+          final day = inv.namedArguments[#date] as DateTime;
+          called[market]!.add(day);
+          final rows = fetch(market, day);
+          if (rows == null) throw const DatabaseException('單日失敗');
+          return _backfilled(rows);
+        }
 
-          final result = await fastSyncer.syncHistoricalPrices(
+        when(
+          () => mockPriceRepo.backfillTwsePricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).thenAnswer((inv) => run('TWSE', inv));
+        when(
+          () => mockPriceRepo.backfillTpexPricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).thenAnswer((inv) => run('TPEx', inv));
+        return called;
+      }
+
+      Future<HistoricalPriceSyncResult> run() =>
+          fastSyncer.syncHistoricalPrices(
             date: testDate,
             watchlistSymbols: [],
             popularStocks: [],
             marketCandidates: [],
           );
 
-          verify(
-            () => mockPriceRepo.backfillTwsePricesByDate(
-              date: any(named: 'date'),
-              targetSymbols: any(named: 'targetSymbols'),
-            ),
-          ).called(1);
-          expect(result.marketDayRows, 0);
-          expect(result.marketDayError, same(error));
+      /// testDate 前 [n] 個日曆天
+      Set<DateTime> daysBefore(int n) => {
+        for (var i = 1; i <= n; i++) DateTime(2025, 1, 15 - i),
+      };
+
+      // 上市與上櫃是兩個不同的主機，一邊被擋或連不上不代表另一邊也不行
+      for (final (error, label) in const [
+        (RateLimitException('r'), '限流'),
+        (NetworkException('n'), '連不上'),
+      ]) {
+        test('上市$label → 只停上市、上櫃照補，phase 1 照常執行', () async {
+          setupDayCounts(
+            missingTwseDays: {tue, mon},
+            missingTpexDays: {tue, mon},
+          );
+          final called = recordBackfills(
+            (market, _) => market == 'TWSE' ? throw error : 10,
+          );
+
+          final result = await run();
+
+          expect(called['TWSE'], [tue]);
+          expect(called['TPEx'], [tue, mon]);
+          expect(result.marketDayRows, 20);
+          expect(result.marketDayError.runtimeType, error.runtimeType);
+          final message = (result.marketDayError! as AppException).message;
+          expect(message, allOf(contains('上市'), contains(label)));
+          expect(message, isNot(contains('上櫃')));
+          expect(isRateLimitError(message), error is RateLimitException);
           // 不混進逐檔那段的限流：那會讓呼叫端中止整輪
           expect(result.rateLimited, isFalse);
           verify(
@@ -893,124 +926,290 @@ void main() {
             ),
           ).called(1);
         });
+
+        test('兩個市場都$label → 各問一次就停', () async {
+          setupDayCounts(
+            missingTwseDays: daysBefore(20),
+            missingTpexDays: daysBefore(20),
+          );
+          final called = recordBackfills((_, _) => throw error);
+
+          final result = await run();
+
+          expect(called['TWSE'], [tue]);
+          expect(called['TPEx'], [tue]);
+          expect(
+            (result.marketDayError! as AppException).message,
+            allOf(contains('上市'), contains('上櫃')),
+          );
+        });
       }
 
-      test('上櫃端點每天都回空、上市正常 → 斷路器沒跳也要帶出原因', () async {
-        final days = [
-          for (var i = 1; i <= 20; i++) testDate.subtract(Duration(days: i)),
-        ];
+      test('兩個市場停的原因不同 → 都寫進訊息，有限流就算限流、其次連不上', () async {
         setupDayCounts(
-          missingTwseDays: days.toSet(),
-          missingTpexDays: days.toSet(),
-        );
-        setupTwseBackfill(800);
-        setupTpexBackfill(0);
-
-        final result = await fastSyncer.syncHistoricalPrices(
-          date: testDate,
-          watchlistSymbols: [],
-          popularStocks: [],
-          marketCandidates: [],
+          missingTwseDays: daysBefore(20),
+          missingTpexDays: daysBefore(20),
         );
 
-        expect(result.marketDayRows, greaterThan(800 * 5));
+        recordBackfills(
+          (market, _) => throw market == 'TWSE'
+              ? const NetworkException('n')
+              : const RateLimitException('r'),
+        );
+        expect(
+          (await run()).marketDayError,
+          isA<RateLimitException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('上市連不上'), contains('上櫃被限流')),
+          ),
+        );
+
+        recordBackfills(
+          (market, _) =>
+              market == 'TWSE' ? null : throw const NetworkException('n'),
+        );
+        expect(
+          (await run()).marketDayError,
+          isA<NetworkException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('上市連續 3 天'), contains('上櫃連不上')),
+          ),
+        );
+      });
+
+      test('上櫃每天都回空、上市正常 → 只停上櫃，並帶出原因', () async {
+        setupDayCounts(
+          missingTwseDays: daysBefore(20),
+          missingTpexDays: daysBefore(20),
+        );
+        final called = recordBackfills(
+          (market, _) => market == 'TWSE' ? 10 : 0,
+        );
+
+        final result = await run();
+
+        expect(
+          called['TPEx'],
+          hasLength(ApiConfig.historicalMarketDayMaxConsecutiveZeroDays),
+        );
+        expect(
+          called['TWSE'],
+          daysBefore(20).where(TaiwanCalendar.isTradingDay),
+          reason: '上市要補到完',
+        );
         final message = (result.marketDayError! as ParseException).message;
         expect(message, contains('上櫃'));
         expect(message, isNot(contains('上市')));
         expect(isRateLimitError(message), isFalse);
       });
 
-      test('前兩天是空的、第三天被限流 → 帶出的是限流', () async {
-        setupDayCounts(missingTwseDays: {tue, mon, DateTime(2025, 1, 10)});
-        var calls = 0;
-        when(
-          () => mockPriceRepo.backfillTwsePricesByDate(
-            date: any(named: 'date'),
-            targetSymbols: any(named: 'targetSymbols'),
+      test('上櫃已經齊、上市每天都拋錯 → 三天就停，並帶出原因', () async {
+        setupDayCounts(missingTwseDays: daysBefore(20));
+        final called = recordBackfills((_, _) => null);
+
+        final result = await run();
+
+        expect(
+          called['TWSE'],
+          hasLength(ApiConfig.historicalMarketDayMaxConsecutiveZeroDays),
+        );
+        expect(
+          result.marketDayError,
+          isA<ParseException>().having(
+            (e) => e.message,
+            'message',
+            contains('上市'),
           ),
-        ).thenAnswer(
-          (_) async => ++calls < 3
-              ? _backfilled(0)
-              : throw const RateLimitException('限流'),
         );
-
-        final result = await fastSyncer.syncHistoricalPrices(
-          date: testDate,
-          watchlistSymbols: [],
-          popularStocks: [],
-          marketCandidates: [],
-        );
-
-        expect(calls, 3);
-        expect(result.marketDayError, isA<RateLimitException>());
       });
 
-      test('上櫃只有前幾天是空的、後面有資料 → 不算錯', () async {
-        final days = {
-          for (var i = 1; i <= 20; i++) testDate.subtract(Duration(days: i)),
-        };
-        setupDayCounts(missingTwseDays: days, missingTpexDays: days);
-        setupTwseBackfill(800);
-        var calls = 0;
-        when(
-          () => mockPriceRepo.backfillTpexPricesByDate(
-            date: any(named: 'date'),
-            targetSymbols: any(named: 'targetSymbols'),
-          ),
-        ).thenAnswer((_) async => _backfilled(++calls <= 4 ? 0 : 700));
-
-        final result = await fastSyncer.syncHistoricalPrices(
-          date: testDate,
-          watchlistSymbols: [],
-          popularStocks: [],
-          marketCandidates: [],
+      test('上櫃空兩天、有一天補到、又空兩天 → 沒有連續三天，不停', () async {
+        setupDayCounts(
+          missingTwseDays: daysBefore(7),
+          missingTpexDays: daysBefore(7),
+        );
+        final called = recordBackfills(
+          (market, day) => market == 'TPEx' && day.day != 10 ? 0 : 10,
         );
 
-        expect(calls, greaterThan(4));
+        final result = await run();
+
+        // 1/14、1/13、1/10、1/9、1/8
+        expect(called['TPEx'], hasLength(5));
         expect(result.marketDayError, isNull);
       });
 
-      // 日曆漏標的休市日兩個市場都沒有資料、每輪都會重試，記錯會讓每輪都是
-      // 部分失敗
-      for (final (label, days) in [
-        ('1 天', [tue]),
-        ('相鄰 2 天', [tue, mon]),
-        (
-          '分散 4 天',
-          [
-            tue,
-            DateTime(2025, 1, 8),
-            DateTime(2024, 12, 18),
-            DateTime(2024, 11, 20),
-          ],
-        ),
-      ]) {
-        test('日曆漏標 $label → 不算錯', () async {
+      test('上櫃停掉之後上市被限流 → 帶出的是限流', () async {
+        setupDayCounts(
+          missingTwseDays: daysBefore(20),
+          missingTpexDays: daysBefore(20),
+        );
+        var twseCalls = 0;
+        final called = recordBackfills((market, _) {
+          if (market == 'TPEx') return 0;
+          if (++twseCalls > 4) throw const RateLimitException('限流');
+          return 10;
+        });
+
+        final result = await run();
+
+        expect(called['TPEx'], hasLength(3));
+        expect(called['TWSE'], hasLength(5));
+        expect(
+          result.marketDayError,
+          isA<RateLimitException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('上市'), contains('上櫃')),
+          ),
+        );
+      });
+
+      group('上市已經停掉、上櫃又每天回空', () {
+        int? fetch(String market, DateTime _) =>
+            market == 'TWSE' ? throw const RateLimitException('r') : 0;
+
+        test('那天只缺上櫃 → 照樣算上櫃失敗，三天就停', () async {
           setupDayCounts(
-            missingTwseDays: days.toSet(),
-            missingTpexDays: days.toSet(),
+            missingTwseDays: {tue},
+            missingTpexDays: daysBefore(20),
           );
-          setupTwseBackfill(0);
-          setupTpexBackfill(0);
+          final called = recordBackfills(fetch);
 
-          final result = await fastSyncer.syncHistoricalPrices(
-            date: testDate,
-            watchlistSymbols: [],
-            popularStocks: [],
-            marketCandidates: [],
+          final result = await run();
+
+          // 1/14 兩個市場都缺，看不出有沒有開盤、不算
+          expect(called['TPEx'], hasLength(4));
+          expect(
+            (result.marketDayError! as AppException).message,
+            allOf(contains('上市被限流'), contains('上櫃連續 3 天')),
           );
+        });
 
-          verify(
-            () => mockPriceRepo.backfillTwsePricesByDate(
-              date: any(named: 'date'),
-              targetSymbols: any(named: 'targetSymbols'),
-            ),
-          ).called(days.length.clamp(1, 2));
+        test('每天都缺兩個市場 → 看不出有沒有開盤，到上限才停', () async {
+          setupDayCounts(
+            missingTwseDays: daysBefore(60),
+            missingTpexDays: daysBefore(60),
+          );
+          final called = recordBackfills(fetch);
+
+          await run();
+
+          expect(
+            called['TPEx'],
+            hasLength(ApiConfig.historicalMarketDayMaxClosedDays),
+          );
+        });
+      });
+
+      // 日曆漏標的休市日（颱風停市）兩個市場都沒有資料、每輪都會重試：不能擋住
+      // 更舊的缺漏，也不能記錯（每輪都會是部分失敗）
+      group('日曆漏標的休市日', () {
+        final unlisted = {
+          tue,
+          mon,
+          DateTime(2025, 1, 8),
+          DateTime(2024, 12, 18),
+          DateTime(2024, 11, 20),
+        };
+
+        test('都試過、不記錯', () async {
+          setupDayCounts(missingTwseDays: unlisted, missingTpexDays: unlisted);
+          final called = recordBackfills((_, _) => 0);
+
+          final result = await run();
+
+          expect(called['TWSE'], unlisted);
+          expect(called['TPEx'], unlisted);
           expect(result.marketDayError, isNull);
         });
-      }
 
-      test('phase 0 中止、phase 1 有檔要補 → 兩段的結果都帶出', () async {
+        test('全新安裝 → 一輪一輪補到只剩漏標的日子', () async {
+          final counts = <String, Map<String, int>>{'TWSE': {}, 'TPEx': {}};
+          when(
+            () => mockDb.getPriceCountsByDayAndMarket(
+              startDate: any(named: 'startDate'),
+              endDate: any(named: 'endDate'),
+            ),
+          ).thenAnswer((_) async => counts);
+          recordBackfills((market, day) {
+            if (unlisted.contains(day)) return 0;
+            return counts[market]![DateContext.formatYmd(day)] = 10;
+          });
+          List<(DateTime, String)> missing() => findMissingMarketDays(
+            endDay: testDate,
+            thresholds: const {'TWSE': 5, 'TPEx': 4},
+            dayCounts: counts,
+          );
+
+          var runs = 0;
+          while (missing().length > unlisted.length * 2 && runs < 40) {
+            final before = missing().length;
+            expect((await run()).marketDayError, isNull);
+            expect(missing().length, lessThan(before), reason: '第 ${++runs} 輪');
+          }
+
+          expect(missing().map((m) => m.$1).toSet(), unlisted);
+        });
+
+        test('上櫃端點壞掉 → 只有上櫃算失敗，漏標的日子不算上市的', () async {
+          setupDayCounts(
+            // 上櫃停掉之後還有三個漏標的日子，只剩上市可以問
+            missingTwseDays: {...unlisted, DateTime(2024, 12, 4)},
+            missingTpexDays: daysBefore(60),
+          );
+          recordBackfills((_, _) => 0);
+
+          final message =
+              ((await run()).marketDayError! as ParseException).message;
+
+          expect(message, contains('上櫃'));
+          expect(message, isNot(contains('上市')));
+        });
+
+        test('兩個市場都空太多天 → 停下並記錯（兩邊的端點都壞了）', () async {
+          setupDayCounts(
+            missingTwseDays: daysBefore(60),
+            missingTpexDays: daysBefore(60),
+          );
+          final called = recordBackfills((_, _) => 0);
+
+          final result = await run();
+
+          expect(
+            called['TWSE'],
+            hasLength(ApiConfig.historicalMarketDayMaxClosedDays),
+          );
+          // 日曆整年沒更新時也會到這裡
+          expect(
+            result.marketDayError,
+            isA<ParseException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('端點'), contains('交易日曆')),
+            ),
+          );
+        });
+      });
+
+      test('剩下的次數不夠問完一天 → 那天整天留給下一輪', () async {
+        setupDayCounts(
+          missingTwseDays: daysBefore(60),
+          missingTpexDays: daysBefore(60)..remove(tue),
+        );
+        final called = recordBackfills((_, _) => 10);
+
+        await run();
+
+        // 1/14 只缺上市，之後每天兩個
+        expect(called['TWSE'], hasLength(15));
+        expect(called['TPEx'], hasLength(14));
+        expect(called['TWSE']!.skip(1), called['TPEx']);
+      });
+
+      test('上市連不上、phase 1 有檔要補 → 兩段的結果都帶出', () async {
         setupDayCounts(missingTwseDays: {tue});
         setupPriceHistoryBatch({'2330': createPrices('2330', 5)});
         setupSyncSuccess('2330', count: 9);
@@ -1094,8 +1293,11 @@ void main() {
         expect(result.marketDayError, isNull);
       });
 
-      test('Phase 0：平盤價限流 → 中止 phase 0、不外拋、phase 1 照常', () async {
-        setupDayCounts(missingTwseDays: {tue, mon});
+      test('Phase 0：平盤價限流 → 只停那個市場、不外拋、phase 1 照常', () async {
+        setupDayCounts(
+          missingTwseDays: {tue, mon},
+          missingTpexDays: {tue, mon},
+        );
         when(
           () => mockPriceRepo.backfillTwsePricesByDate(
             date: any(named: 'date'),
@@ -1113,6 +1315,12 @@ void main() {
             ),
           ),
         );
+        when(
+          () => mockPriceRepo.backfillTpexPricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).thenAnswer((_) async => _backfilled(10));
 
         final result = await fastSyncer.syncHistoricalPrices(
           date: testDate,
@@ -1127,7 +1335,13 @@ void main() {
             targetSymbols: any(named: 'targetSymbols'),
           ),
         ).called(1);
-        expect(result.marketDayRows, 700);
+        verify(
+          () => mockPriceRepo.backfillTpexPricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).called(2);
+        expect(result.marketDayRows, 720);
         expect(result.marketDayError, isA<RateLimitException>());
         verify(
           () => mockDb.getSymbolsWithSufficientData(

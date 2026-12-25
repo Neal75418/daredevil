@@ -64,17 +64,6 @@ void main() {
       expect(missing.last.$1, days.last);
     });
 
-    test('limit 只取最新的 N 個（回補單次上限）', () {
-      final missing = findMissingMarketDays(
-        endDay: endDay,
-        thresholds: thresholds,
-        dayCounts: const {},
-        limit: ApiConfig.historicalMarketDayMaxCallsPerRun,
-      );
-      expect(missing.length, ApiConfig.historicalMarketDayMaxCallsPerRun);
-      expect(missing.first.$1, tradingDaysInWindow().first);
-    });
-
     test('筆數未達門檻才算缺漏；當天（endDay）不算', () {
       final days = tradingDaysInWindow();
       final counts = countsFor(days);

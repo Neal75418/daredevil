@@ -17,12 +17,11 @@ int coverageThreshold(int marketStockCount) =>
 /// 才算補齊。市場日回補（決定要補哪些）與今日頁的建置進度共用這一份，
 /// 兩邊才不會一個說補齊了、另一個還在補。
 ///
-/// [dayCounts]：市場 → `yyyy-MM-dd` → 筆數。[limit] 為回補單次上限。
+/// [dayCounts]：市場 → `yyyy-MM-dd` → 筆數。
 List<(DateTime, String)> findMissingMarketDays({
   required DateTime endDay,
   required Map<String, int> thresholds,
   required Map<String, Map<String, int>> dayCounts,
-  int? limit,
 }) {
   final end = DateTime(endDay.year, endDay.month, endDay.day);
   final windowStart = end.subtract(
@@ -37,7 +36,6 @@ List<(DateTime, String)> findMissingMarketDays({
     if (!TaiwanCalendar.isTradingDay(day)) continue;
     final dayKey = DateContext.formatYmd(day);
     for (final MapEntry(key: market, value: threshold) in thresholds.entries) {
-      if (limit != null && missing.length >= limit) return missing;
       final count = dayCounts[market]?[dayKey] ?? 0;
       if (count < threshold) missing.add((day, market));
     }

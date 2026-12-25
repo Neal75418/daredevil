@@ -61,17 +61,21 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 **`HistoricalPriceSyncer`** — 三道閘，缺一都會讓「該補的沒補」看起來像正常結束
 
 - **Phase 0 市場日快照**：lookback 窗內整市場缺漏的交易日，1 次呼叫補該市場全部股票一天
-  （TWSE MI_INDEX／TPEx afterTrading/dailyQuotes 歷史端點）。單次上限與連續零筆斷路器見
+  （TWSE MI_INDEX／TPEx afterTrading/dailyQuotes 歷史端點）。單次上限與停止條件見
   `ApiConfig.historicalMarketDay*`
 - **「缺漏」的定義與今日頁共用**：`history_coverage.dart` 的 `findMissingMarketDays`
   同時決定 Phase 0 要補哪些、今日頁「歷史資料建置中 N%」顯示多少——改門檻或窗口兩邊一起變。
   ⚠️ 日曆漏標的休市日（颱風停市、新增國定假日、預估錯的農曆假日）在官方端點回 0 筆，
   **永遠算缺漏**；畫面端以 `HistoryCoverage.isBuilding`（缺漏 > 一輪上限才顯示）容忍，
-  回補端則每輪仍會把它排進名額（各 1 次呼叫回 0 筆，並計入連續零筆斷路器）。
-  斷路器以（日, 市場）計數：**窗口內有兩個漏標日**（中間的日子補齊後，它們在缺漏清單裡就相鄰）
-  ＝連續 3 筆零 → 每輪 Phase 0 都停在同一處，
-  比它們更舊的缺漏補不到（上櫃沒有別的路）、今日頁的「約再 N 次」也不會收斂，直到漏標日滑出窗口。
-  反方向同樣有害：**多列的休市日會被跳過、那天的缺漏永遠不回補**（2025-10-07 曾因此只剩
+  回補端則每輪仍會重試（兩個市場各 1 次呼叫回 0 筆，佔掉名額）
+- **有沒有開盤要兩個市場一起看**：同一天兩邊都沒有資料＝漏標的休市日，跳過、繼續往舊的補；只有一邊
+  沒有（另一邊補到了、或本來就有）才算那個市場失敗，連續
+  `ApiConfig.historicalMarketDayMaxConsecutiveZeroDays` 天就只停那個市場。⚠️ 別改回兩個市場共用一個
+  「連續零筆」：漏標兩天就會每輪停在同一處、比它們更舊的永遠補不到，一個市場的端點壞掉也會拖住另一個。
+  兩邊都空累計 `historicalMarketDayMaxClosedDays` 天才停下記錯：兩邊的端點都壞了，或日曆整年沒更新
+- **被限流或連不上也只停那個市場**：兩個市場是不同的主機，而端點下架時常回 404 或 HTML 頁（後者會被當成
+  限流）。為此中止整段的話，另一個市場也會跟著補不到
+- **日曆多列休市日也有害**：那天會被跳過、缺漏永遠不回補（2025-10-07 曾因此只剩
   55 檔價格）。日曆每年核對：`dart run tool/check_twse_holidays.dart <年>`（年度公告）；
   颱風停市不在公告內，以證交所 FMTQIK 每日成交資訊確認。需更新時每日更新摘要會附「交易日曆待更新」
 - **Phase 1 per-symbol**：只有上市，補個股殘缺（`TwsePriceSource.fetchMonthlyPrices` 逐月打 TWSE）。
@@ -83,10 +87,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   天並跳過——**「是 needy」不等於「這輪會被同步」**
 - Phase 1 限流中止把原始例外放進 `HistoricalPriceSyncResult.rateLimitError`（**不 rethrow**，
   已抓到的資料要保留），caller 據此設 `rateLimitedAbort`
-- Phase 0 沒補齊的原因放進 `marketDayError`，caller 只記錯（本輪 PARTIAL）、不中止整輪：限流或連不上，
-  或一個市場試了 3 天以上、一天都沒補到（端點改版時回的是空資料，不會拋錯）。斷路器本身的中止只記
-  warning：漏標的休市日兩個市場都沒有資料，中間沒有別的日子補到時，斷路器停下來前一個市場最多試 2 天，
-  不會被當成錯誤
+- Phase 0 沒補齊的原因（哪個市場、為什麼停）放進 `marketDayError`，caller 只記錯（本輪 PARTIAL）、不中止
+  整輪。連續沒補到、兩邊都空也要記：端點改版時回的是空資料，不會拋錯
 
 **`FundamentalSyncer`** — 步驟 4.6 的全市場估值與月營收，加上步驟 4.7 的最新一季全市場資產負債表
 
@@ -243,7 +245,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   `rateLimitAbort`，`stoppedAt` 只在這天沒定案時設成這天（已定案時由價格迴圈設
   成清單上下一個要抓的日子——`days` 新→舊，即前一個交易日；沒有就留 null）；
   Phase 0 → warning 計
-  「平盤價缺」天數、限流中止
+  「平盤價缺」天數、限流時那個市場這一輪不再補
 - **每輪摘要計數**（`PriceDaoMixin.getBasePriceGap`，post-update fail-safe）：上市
   「收盤非空、漲跌空值」、上櫃「配發表有這檔這天、收盤非空、漲跌空值」的列數與
   日期範圍（exDailyQ 清單不全而配發表也沒有的上櫃列不計，只在寫入當下的 warning

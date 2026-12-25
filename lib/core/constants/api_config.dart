@@ -175,12 +175,17 @@ abstract final class ApiConfig {
   /// 放寬到過半市場，需同步調高此值。
   static const double historicalMarketDayMinCoverageRatio = 0.5;
 
-  /// 市場日快照回補：連續零筆中止閾值（端點失效防護）
+  /// 市場日快照回補：一個市場連續幾個開盤日沒補到，這一輪就不再補它
   ///
-  /// 交易日回 0 筆代表端點回應日期 ≠ 請求日期（repository 過濾後全數
-  /// 丟棄）或日曆未知的臨時休市。連續達此值即中止本次回補，
-  /// 避免燒光單次上限。
+  /// 開盤日回 0 筆代表端點失效（回應日期 ≠ 請求日期，repository 過濾後全數
+  /// 丟棄）。兩個市場都沒有資料的日子當成沒開盤、不算。
   static const int historicalMarketDayMaxConsecutiveZeroDays = 3;
+
+  /// 市場日快照回補：一輪遇到幾天「兩個市場都沒有資料」就停
+  ///
+  /// 平常是日曆漏標的休市日（颱風停市，最多的 2024 年有 5 天）；到這個天數
+  /// 比較可能是兩邊的端點都失效，或日曆整年沒更新。
+  static const int historicalMarketDayMaxClosedDays = 10;
 
   // ==================================================
   // 當沖 / 融資融券缺漏日回補
@@ -214,7 +219,7 @@ abstract final class ApiConfig {
   /// 補完目前的積欠，之後穩態每次僅 0-1 天。
   static const int tradingBackfillMaxDaysPerRun = 5;
 
-  /// 連續零筆中止閾值（端點失效防護，同市場日快照回補）
+  /// 一個來源連續幾天沒有進度，這一輪就不再補它（端點失效防護）
   static const int tradingBackfillMaxConsecutiveZeroDays = 3;
 
   // ==================================================

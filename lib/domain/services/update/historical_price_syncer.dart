@@ -5,6 +5,7 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -191,10 +192,13 @@ class HistoricalPriceSyncer {
   ///
   /// 防護：
   /// - 單次上限 [ApiConfig.historicalMarketDayMaxCallsPerRun]
-  /// - 連續零筆 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays]
-  ///   中止（端點失效 / 日曆未知休市）
-  /// - RateLimit / Network 中止 phase 0 但不外拋（原因放進回傳值），phase 1
-  ///   照跑——但它與 phase 0 同樣打 TWSE，限流時不見得躲得過
+  /// - 一個市場連續 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays] 個
+  ///   開盤日沒補到 → 只停那個市場（端點失效）
+  /// - 兩個市場都沒有資料的日子當成沒開盤（日曆漏標的颱風停市），跳過、繼續往
+  ///   舊的補；累計 [ApiConfig.historicalMarketDayMaxClosedDays] 天才停
+  /// - 一個市場被限流或連不上 → 立刻只停那個市場（兩個市場是不同的主機），
+  ///   不外拋、原因放進回傳值；phase 1 照跑——但它與上市的 phase 0 同樣打
+  ///   TWSE，上市被限流時不見得躲得過
   /// - 股票主檔為空（fresh DB 首次更新，尚未同步股票清單）→ 跳過
   ///
   /// 回傳實際寫入的價格列數，與沒補齊的原因（見
@@ -228,106 +232,135 @@ class HistoricalPriceSyncer {
       endDate: endDay,
     );
     // 與今日頁建置進度共用同一份「補齊」定義（history_coverage.dart）
-    final tasks = findMissingMarketDays(
+    final missing = findMissingMarketDays(
       endDay: endDay,
       thresholds: thresholds,
       dayCounts: dayCounts,
-      limit: ApiConfig.historicalMarketDayMaxCallsPerRun,
     );
-    if (tasks.isEmpty) return (rows: 0, error: null);
+    if (missing.isEmpty) return (rows: 0, error: null);
+    final marketsByDay = <DateTime, List<String>>{};
+    for (final (day, market) in missing) {
+      (marketsByDay[day] ??= []).add(market);
+    }
 
     AppLogger.info(
       'HistoricalPriceSyncer',
-      '市場日快照回補: ${tasks.length} 個(日,市場)缺漏，開始逐日回補',
+      '市場日快照回補: ${missing.length} 個(日,市場)缺漏，開始逐日回補',
     );
 
+    const maxCalls = ApiConfig.historicalMarketDayMaxCallsPerRun;
+    final total = missing.length < maxCalls ? missing.length : maxCalls;
     var totalRows = 0;
-    Object? error;
-    var consecutiveZero = 0;
     var processed = 0;
     var missingBaseDays = 0;
-    final attempts = <String, int>{};
-    final marketsWithRows = <String>{};
-    for (final (day, market) in tasks) {
-      if (processed > 0) await Future.delayed(marketDayCallDelay);
-      processed++;
-      attempts[market] = (attempts[market] ?? 0) + 1;
-      onProgress?.call('市場日回補 ($processed/${tasks.length})');
-      try {
-        final backfilled = market == MarketCode.twse
-            ? await _priceRepo.backfillTwsePricesByDate(
-                date: day,
-                targetSymbols: targets[market]!,
-                ledger: ledger,
-              )
-            : await _priceRepo.backfillTpexPricesByDate(
-                date: day,
-                targetSymbols: targets[market]!,
-                ledger: ledger,
-              );
-        final added = backfilled.rows;
-        if (added > 0) {
-          totalRows += added;
-          consecutiveZero = 0;
-          marketsWithRows.add(market);
-        } else {
-          consecutiveZero++;
-        }
-        // 平盤價狀態（除權息漲跌修正 spec 第 3 節呼叫端表）：限流同價格限流
-        // 中止 phase 0；缺只記 warning、不進 errors（同其他單日失敗），之後由
-        // 每輪摘要計數追蹤（這些日子多在追蹤起始日前，步驟 5.5 不重抓）
-        final basePrice = backfilled.basePrice;
-        if (basePrice.rateLimited) {
+    // 各市場連續幾個開盤日沒補到
+    final failedDays = <String, int>{};
+    // 這一輪不再補的市場 → 原因
+    const limited = '被限流';
+    const unreachable = '連不上';
+    final stopped = <String, String>{};
+    var closedDays = 0;
+    for (final MapEntry(key: day, value: markets) in marketsByDay.entries) {
+      final todo = [
+        for (final market in markets)
+          if (!stopped.containsKey(market)) market,
+      ];
+      // 有沒有開盤要兩個市場一起看，剩下的次數不夠問完就留給下一輪
+      if (processed + todo.length > maxCalls) break;
+
+      // 另一個市場已經有那天的資料 → 有開盤
+      var isOpen = markets.length < targets.length;
+      final empty = <String>[];
+      final failed = <String>[];
+      for (final market in todo) {
+        if (processed > 0) await Future.delayed(marketDayCallDelay);
+        processed++;
+        onProgress?.call('市場日回補 ($processed/$total)');
+        try {
+          final backfilled = market == MarketCode.twse
+              ? await _priceRepo.backfillTwsePricesByDate(
+                  date: day,
+                  targetSymbols: targets[market]!,
+                  ledger: ledger,
+                )
+              : await _priceRepo.backfillTpexPricesByDate(
+                  date: day,
+                  targetSymbols: targets[market]!,
+                  ledger: ledger,
+                );
+          if (backfilled.rows > 0) {
+            totalRows += backfilled.rows;
+            isOpen = true;
+            failedDays.remove(market);
+          } else {
+            empty.add(market);
+          }
+          // 平盤價狀態：限流同價格限流、停掉這個市場；缺只記 warning、不進
+          // errors（同其他單日失敗），之後由每輪摘要計數追蹤（這些日子多在追蹤
+          // 起始日前，步驟 5.5 不重抓）
+          final basePrice = backfilled.basePrice;
+          if (basePrice.rateLimited) {
+            stopped[market] = limited;
+            AppLogger.warning(
+              'HistoricalPriceSyncer',
+              '市場日回補平盤價限流，$market 這一輪不再補',
+              basePrice.error,
+            );
+          } else if (basePrice.shouldRecordError) {
+            missingBaseDays++;
+          }
+        } on RateLimitException catch (e) {
+          stopped[market] = limited;
           AppLogger.warning(
             'HistoricalPriceSyncer',
-            '市場日回補平盤價限流，中止 phase 0（phase 1 照常）',
-            basePrice.error,
+            '市場日回補被限流，$market 這一輪不再補',
+            e,
           );
-          error = basePrice.error;
-          break;
+        } on NetworkException catch (e) {
+          stopped[market] = unreachable;
+          AppLogger.warning(
+            'HistoricalPriceSyncer',
+            '市場日回補連不上，$market 這一輪不再補',
+            e,
+          );
+        } on Exception catch (e) {
+          failed.add(market);
+          AppLogger.warning(
+            'HistoricalPriceSyncer',
+            '市場日回補失敗 $market ${DateContext.formatYmd(day)}: $e',
+          );
         }
-        if (basePrice.shouldRecordError) missingBaseDays++;
-      } on RateLimitException catch (e) {
-        AppLogger.warning(
-          'HistoricalPriceSyncer',
-          '市場日回補 API 限流，中止 phase 0（phase 1 照常）',
-        );
-        error = e;
-        break;
-      } on NetworkException catch (e) {
-        AppLogger.warning(
-          'HistoricalPriceSyncer',
-          '市場日回補網路異常，中止 phase 0（phase 1 照常）',
-        );
-        error = e;
-        break;
-      } on Exception catch (e) {
-        // 單日失敗（如 DatabaseException）：計入零筆 streak 後續行，
-        // 連續失敗同樣觸發中止
-        consecutiveZero++;
-        AppLogger.warning(
-          'HistoricalPriceSyncer',
-          '市場日回補失敗 $market ${day.year}-${day.month}-${day.day}: $e',
-        );
       }
-      if (consecutiveZero >=
-          ApiConfig.historicalMarketDayMaxConsecutiveZeroDays) {
-        AppLogger.warning(
-          'HistoricalPriceSyncer',
-          '市場日回補連續 $consecutiveZero 日零筆，推測端點異常，中止 phase 0',
-        );
-        break;
+
+      if (isOpen) {
+        failed.addAll(empty);
+      } else if (empty.isNotEmpty) {
+        closedDays++;
       }
+      for (final market in failed) {
+        final days = failedDays[market] = (failedDays[market] ?? 0) + 1;
+        if (days >= ApiConfig.historicalMarketDayMaxConsecutiveZeroDays) {
+          stopped[market] = '連續 $days 天沒有補到';
+        }
+      }
+      if (closedDays >= ApiConfig.historicalMarketDayMaxClosedDays) break;
     }
 
-    final emptyMarkets = [
-      for (final MapEntry(key: market, value: days) in attempts.entries)
-        if (days >= ApiConfig.historicalMarketDayMaxConsecutiveZeroDays &&
-            !marketsWithRows.contains(market))
-          '${market == MarketCode.twse ? '上市' : '上櫃'}試了 $days 天都沒有補到',
+    final problems = [
+      for (final MapEntry(key: market, value: reason) in stopped.entries)
+        '${market == MarketCode.twse ? '上市' : '上櫃'}$reason',
+      if (closedDays >= ApiConfig.historicalMarketDayMaxClosedDays)
+        '有 $closedDays 天查不到任何資料（端點異常，或交易日曆沒更新）',
     ];
-    if (emptyMarkets.isNotEmpty) {
-      error ??= ParseException(emptyMarkets.join('、'));
+    Object? error;
+    if (problems.isNotEmpty) {
+      final message = problems.join('、');
+      AppLogger.warning('HistoricalPriceSyncer', '市場日回補沒補齊：$message');
+      error = stopped.containsValue(limited)
+          ? RateLimitException(message)
+          : stopped.containsValue(unreachable)
+          ? NetworkException(message)
+          : ParseException(message);
     }
     if (missingBaseDays > 0) {
       AppLogger.warning(
@@ -337,7 +370,7 @@ class HistoricalPriceSyncer {
     }
     AppLogger.info(
       'HistoricalPriceSyncer',
-      '市場日快照回補完成: +$totalRows 列（$processed/${tasks.length} 日）',
+      '市場日快照回補完成: +$totalRows 列（$processed/$total 日）',
     );
     return (rows: totalRows, error: error);
   }
@@ -866,13 +899,13 @@ class HistoricalPriceSyncResult {
   /// Phase 0（市場日快照回補）寫入的價格列數
   final int marketDayRows;
 
-  /// Phase 0 沒補齊的原因，否則為 null：限流或連不上時是原始例外；一個市場
-  /// 試了 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays] 天以上、一天都
-  /// 沒補到時是 [ParseException]（端點改版時回的是空資料，不會拋錯）。
+  /// Phase 0 沒補齊的原因，否則為 null。訊息寫明哪個市場、為什麼停；型別依
+  /// 序是有市場被限流 [RateLimitException]、連不上 [NetworkException]、其餘
+  /// [ParseException]（連續幾個開盤日沒補到、太多天查不到任何資料：端點改版時
+  /// 回的是空資料，不會拋錯）。
   ///
   /// 上櫃的歷史只有 Phase 0 這一條路，caller 要記錯；不必中止整輪，沒補到的
-  /// 下一輪接著補。日曆漏標的休市日不算：兩個市場都沒有資料，中間沒有別的日子
-  /// 補到時斷路器會先停，一個市場最多試 2 天。
+  /// 下一輪接著補。
   final Object? marketDayError;
 
   /// 因 API 限流而提前中止時保留的原始例外，否則為 null。
