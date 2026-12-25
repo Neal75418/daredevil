@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/search_text.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/news/news_dedup.dart';
@@ -109,6 +110,9 @@ class NewsState {
   final NewsFilter filter;
   final String searchQuery;
 
+  /// 有沒有輸入搜尋的字；只打空白不算，跟篩選同一個標準
+  bool get hasSearchQuery => SearchText.normalize(searchQuery).isNotEmpty;
+
   /// 依篩選與搜尋關鍵字過濾的新聞（同日同標題去重後）
   List<NewsItemEntry> get filteredNews {
     var result = switch (filter) {
@@ -116,10 +120,11 @@ class NewsState {
       SourceNewsFilter(:final source) =>
         _dedupedBySource[source] ?? const <NewsItemEntry>[],
     };
-    if (searchQuery.isNotEmpty) {
-      final query = searchQuery.toLowerCase();
+    final query = SearchText.normalize(searchQuery);
+    if (query.isNotEmpty) {
+      // 標題本身也有全形的英數與 ％，兩邊都要正規化
       result = result
-          .where((n) => n.title.toLowerCase().contains(query))
+          .where((n) => SearchText.normalize(n.title).contains(query))
           .toList();
     }
     return result;

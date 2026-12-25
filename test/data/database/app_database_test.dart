@@ -117,6 +117,41 @@ void main() {
         expect(byName.length, 1);
         expect(byName.first.symbol, '2330');
       });
+
+      group('搜尋股票：輸入法打出來的字', () {
+        setUp(
+          () => db.upsertStocks([
+            for (final (symbol, name) in [
+              ('2330', '台積電'),
+              ('00981A', '主動統一台股增長'),
+              ('4966', '譜瑞-KY'),
+            ])
+              StockMasterCompanion.insert(
+                symbol: symbol,
+                name: name,
+                market: 'TWSE',
+              ),
+          ]),
+        );
+
+        for (final (typed, found) in [
+          ('２３３０', ['2330']),
+          ('２３', ['2330']),
+          ('９８１ａ', ['00981A']),
+          ('ＫＹ', ['4966']),
+          ('　2330 ', ['2330']),
+          // % 與 _ 當一般文字比，不是萬用字元
+          ('％', <String>[]),
+          ('2_30', <String>[]),
+          // 只打空白不算搜尋
+          ('　', <String>[]),
+        ]) {
+          test('「$typed」找到 $found', () async {
+            final result = await db.searchStocks(typed);
+            expect(result.map((s) => s.symbol), found);
+          });
+        }
+      });
     });
 
     group('DailyPrice Operations', () {

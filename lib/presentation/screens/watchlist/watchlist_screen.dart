@@ -546,7 +546,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        if (state.searchQuery.isNotEmpty) ...[
+                        if (state.hasSearchQuery) ...[
                           const SizedBox(width: DesignTokens.spacing8),
                           Container(
                             padding: const EdgeInsets.symmetric(

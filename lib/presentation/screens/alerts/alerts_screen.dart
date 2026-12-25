@@ -8,6 +8,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/responsive_helper.dart';
+import 'package:daredevil/core/utils/search_text.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/widgets/alert_type_icon.dart';
 import 'package:daredevil/presentation/widgets/pinned_thesis_section.dart';
@@ -665,7 +666,7 @@ class _StockSymbolInputDialogState extends State<_StockSymbolInputDialog> {
   }
 
   Future<void> _search() async {
-    final input = _controller.text.trim().toUpperCase();
+    final input = SearchText.normalize(_controller.text).toUpperCase();
     if (input.isEmpty) return;
 
     setState(() {

@@ -113,6 +113,25 @@ void main() {
         expect(state.filteredItems.length, equals(1));
       });
 
+      test('全形的代號與英文、前後的空白照樣找得到', () {
+        final items = [
+          createItem(symbol: '2330', stockName: '台積電'),
+          createItem(symbol: '4966', stockName: '譜瑞-KY'),
+        ];
+        List<String> search(String query) => [
+          for (final i in WatchlistState(
+            items: items,
+            searchQuery: query,
+          ).filteredItems)
+            i.symbol,
+        ];
+
+        expect(search('２３３０'), ['2330']);
+        expect(search('ＫＹ'), ['4966']);
+        expect(search('台積　'), ['2330']);
+        expect(search('　'), ['2330', '4966'], reason: '只打空白＝沒有篩選');
+      });
+
       test('returns empty list when no matches', () {
         final items = [createItem(symbol: '2330', stockName: '台積電')];
         final state = WatchlistState(items: items, searchQuery: 'xyz');

@@ -455,6 +455,30 @@ void main() {
       expect(find.text('news.mineEmptyNoStocks'), findsOneWidget);
     });
 
+    testWidgets('自選篩選、沒有結果：只打空白跟沒有搜尋一樣，有搜尋時不說沒有自選', (tester) async {
+      widenViewport(tester);
+      for (final (query, noStocks) in [('　 ', 1), ('台積', 0)]) {
+        final state = NewsState(
+          allNews: [
+            createNewsItem(id: 'a', publishedAt: DateTime(2026, 12, 25)),
+          ],
+          filter: NewsFilter.mine,
+          searchQuery: query,
+        );
+        await tester.pumpWidget(buildTestWidget(newsState: state));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.byType(EmptyState), findsOneWidget, reason: '「$query」');
+        expect(
+          find.text('news.mineEmptyNoStocks'),
+          findsNWidgets(noStocks),
+          reason: '「$query」',
+        );
+        // 換一組 provider 覆寫要從頭建起
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('自選篩選、有自選但沒新聞：顯示近 7 天沒有相關新聞', (tester) async {
       widenViewport(tester);
       final state = NewsState(

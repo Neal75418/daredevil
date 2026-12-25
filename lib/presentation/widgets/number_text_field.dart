@@ -4,9 +4,10 @@ import 'package:flutter/services.dart';
 
 /// 只能填數字的輸入欄：預設到小數第 2 位，[integerOnly] 時只收整數。
 ///
-/// 電腦上開著注音輸入法時，數字鍵打出來的是注音符號，會被濾掉、看起來像按了
-/// 沒反應，所以收到注音或中文時在欄位下方提示切換輸入法。不把注音換算成數字：
-/// 組字中的文字會整段重送，換算可能多出位數，存成錯的金額或股數。
+/// 電腦上開著注音輸入法時，數字鍵打出來的是注音符號、數字鍵盤打出來的可能是
+/// 全形數字，都會被濾掉、看起來像按了沒反應，所以收到注音、中文或全形字時在
+/// 欄位下方提示切換輸入法。不換算成數字：組字中的文字會整段重送，換算可能多出
+/// 位數，存成錯的金額或股數。
 class NumberTextField extends StatefulWidget {
   const NumberTextField({
     super.key,
@@ -26,7 +27,9 @@ class NumberTextField extends StatefulWidget {
 }
 
 class _NumberTextFieldState extends State<NumberTextField> {
-  static final _chineseInput = RegExp('[ㄅ-ㄯˇˋˊ˙一-鿿]');
+  static final _chineseInput = RegExp(
+    r'[ㄅ-ㄯˇˋˊ˙一-鿿\u3000-\u303f\uff01-\uff5e]',
+  );
 
   /// 先濾掉數字與小數點以外的字：[_twoDecimals] 只留開頭符合的那一段，在數字
   /// 中間打到別的字時，後面的數字會一起不見

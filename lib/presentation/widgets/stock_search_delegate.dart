@@ -77,7 +77,7 @@ class StockSearchDelegate extends SearchDelegate<String?> {
 }
 
 /// 內部 debounced 結果列表 —— 300ms 對齊 `add_stock_dialog` 既有慣例，
-/// 避免每個 keystroke 都打 DB（`stockMaster` LIKE scan 無 index）。
+/// 避免每個 keystroke 都打 DB（`stockMaster` 全表掃描，用不到 index）。
 class _DebouncedResults extends StatefulWidget {
   const _DebouncedResults({
     required this.query,

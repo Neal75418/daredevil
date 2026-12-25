@@ -430,6 +430,26 @@ void main() {
       expect(state.filteredNews.map((n) => n.id), ['b']);
     });
 
+    test('搜尋不分全形半形，標題與搜尋的字都算', () {
+      List<String> search(String query) => [
+        for (final n in NewsState(
+          allNews: [
+            createNewsEntry(id: 'full', title: '甲乙Ｑ４營收　年增５％'),
+            createNewsEntry(id: 'half', title: '丙丁Q4營收 年增5%'),
+            createNewsEntry(id: 'none', title: '大盤收高'),
+          ],
+          searchQuery: query,
+        ).filteredNews)
+          n.id,
+      ];
+
+      expect(search('q4'), unorderedEquals(['full', 'half']));
+      expect(search('Ｑ４'), unorderedEquals(['full', 'half']));
+      expect(search('營收 年增5%'), unorderedEquals(['full', 'half']));
+      expect(search(' 大盤　'), ['none']);
+      expect(search('　'), hasLength(3), reason: '只打空白＝沒有搜尋');
+    });
+
     test('自選篩選下自選與持股的標籤排前，其他篩選維持原順序', () {
       const related = {
         'a': ['9902', '9903', '9901'],

@@ -617,6 +617,7 @@ void main() {
     Future<_LiveCenter> enterSymbol(
       WidgetTester tester, {
       required bool listed,
+      String typed = symbol,
     }) async {
       widenViewport(tester);
       final center = _LiveCenter(const LiveQuoteState());
@@ -658,7 +659,7 @@ void main() {
       // 頁面有持續的動畫，pumpAndSettle 等不到靜止：用固定時間推進
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pump(const Duration(seconds: 1));
-      await tester.enterText(find.byType(TextField), symbol);
+      await tester.enterText(find.byType(TextField), typed);
       await tester.tap(find.text('common.next'));
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
@@ -684,6 +685,18 @@ void main() {
             .first,
       );
       expect(field.controller!.text, '50.00');
+    });
+
+    testWidgets('輸入全形代號照樣找得到，帶進下一步的是半形', (tester) async {
+      final fullWidth = String.fromCharCodes(
+        symbol.codeUnits.map((c) => c + 0xFEE0),
+      );
+      await enterSymbol(tester, listed: true, typed: fullWidth);
+
+      final dialog = tester.widget<CreatePriceAlertDialog>(
+        find.byType(CreatePriceAlertDialog),
+      );
+      expect(dialog.symbol, symbol);
     });
 
     testWidgets('🚨 已下市：輸入代號那步就擋下（不會再有價格，提醒不會觸發）', (tester) async {

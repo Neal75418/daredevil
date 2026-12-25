@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/utils/search_text.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/stock_master.drift.dart';
 
@@ -33,15 +34,20 @@ mixin StockDaoMixin on $AppDatabase {
   }
 
   /// 依代碼或名稱搜尋股票（Database 層級過濾）
-  Future<List<StockMasterEntry>> searchStocks(String query) {
-    final lowerQuery = '%${query.toLowerCase()}%';
+  ///
+  /// 主檔的代碼與名稱都是半形，只要正規化搜尋的字。
+  Future<List<StockMasterEntry>> searchStocks(String query) async {
+    final keyword = SearchText.normalize(query);
+    if (keyword.isEmpty) return [];
+    // 不用 LIKE：打進來的 % 與 _ 會被當成萬用字元
+    Expression<bool> containsKeyword(Expression<String> column) =>
+        FunctionCallExpression<int>('instr', [
+          column.lower(),
+          Variable(keyword),
+        ]).isBiggerThanValue(0);
     return (select(stockMaster)
           ..where((t) => t.isActive.equals(true))
-          ..where(
-            (t) =>
-                t.symbol.lower().like(lowerQuery) |
-                t.name.lower().like(lowerQuery),
-          ))
+          ..where((t) => containsKeyword(t.symbol) | containsKeyword(t.name)))
         .get();
   }
 

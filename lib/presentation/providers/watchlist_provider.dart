@@ -9,6 +9,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/search_text.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -92,6 +93,9 @@ class WatchlistState {
   final WatchlistGroup group;
   final String searchQuery;
 
+  /// 有沒有輸入搜尋的字；只打空白不算，跟篩選同一個標準
+  bool get hasSearchQuery => SearchText.normalize(searchQuery).isNotEmpty;
+
   /// 是否正在載入更多（無限滾動）
   final bool isLoadingMore;
 
@@ -151,8 +155,8 @@ class WatchlistState {
     List<WatchlistItemData> items,
     String searchQuery,
   ) {
-    if (searchQuery.isEmpty) return items;
-    final query = searchQuery.toLowerCase();
+    final query = SearchText.normalize(searchQuery);
+    if (query.isEmpty) return items;
     return items.where((item) {
       return item.symbol.toLowerCase().contains(query) ||
           (item.stockName?.toLowerCase().contains(query) ?? false);

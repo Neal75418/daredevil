@@ -177,7 +177,7 @@ class _AllNewsTabState extends ConsumerState<_AllNewsTab> {
       );
 
   Widget _emptyState(NewsState state) {
-    if (state.filter is MineNewsFilter && state.searchQuery.isEmpty) {
+    if (state.filter is MineNewsFilter && !state.hasSearchQuery) {
       return state.mySymbols.isEmpty
           ? EmptyState(icon: Icons.star_outline, title: S.newsMineEmptyNoStocks)
           : EmptyState(

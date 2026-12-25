@@ -59,7 +59,10 @@ void main() {
     });
   }
 
-  for (final typed in ['ㄅ', 'ˇ', 'ˋ', 'ˊ', '˙', 'ㄢ', '大']) {
+  for (final typed in [
+    ...['ㄅ', 'ˇ', 'ˋ', 'ˊ', '˙', 'ㄢ', '大'],
+    ...['２', '．', '，', '。', '　'],
+  ]) {
     testWidgets('輸入「$typed」：不留下，並提示切換輸入法', (tester) async {
       await pumpField(tester);
       await type(tester, typed);

@@ -344,6 +344,29 @@ void main() {
       expect(find.byType(EmptyState), findsNothing);
     });
 
+    testWidgets('有在搜尋才標「搜尋中」，只打空白不算', (tester) async {
+      widenViewport(tester);
+      for (final (query, tagged) in [('', 0), ('２３', 1), ('　 ', 0)]) {
+        await tester.pumpWidget(
+          buildTestWidget(
+            watchlistState: WatchlistState(
+              items: [createItem(symbol: '2330')],
+              searchQuery: query,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text('watchlist.searching'),
+          findsNWidgets(tagged),
+          reason: '「$query」',
+        );
+        // 換一組 provider 覆寫要從頭建起
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('compare is accessible via more menu when 2+ stocks', (
       tester,
     ) async {
