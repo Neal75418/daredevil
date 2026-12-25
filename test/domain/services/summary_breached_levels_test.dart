@@ -70,11 +70,14 @@ void main() {
         reason: '價格已在壓力之上，不能跟「上方還有空間」寫成同一句',
       );
       expect(resistanceLine(result).namedArgs, {
-        'level': '253.0',
+        'level': '253.00',
         'dist': '3.6',
       });
       expect(supportLine(result).key, 'summary.overallSupport');
-      expect(supportLine(result).namedArgs, {'level': '224.2', 'dist': '14.4'});
+      expect(supportLine(result).namedArgs, {
+        'level': '224.20',
+        'dist': '14.4',
+      });
     });
 
     test('🚨 支撐已被跌破（close 66.2／支撐 67.0）：支撐那行換寫法，壓力那行照常', () {
@@ -85,12 +88,24 @@ void main() {
         'summary.overallSupportBroken',
         reason: '把「已破線」講成「離支撐還有 1.2%」，方向相反',
       );
-      expect(supportLine(result).namedArgs, {'level': '67.0', 'dist': '1.2'});
+      expect(supportLine(result).namedArgs, {'level': '67.00', 'dist': '1.2'});
       expect(resistanceLine(result).key, 'summary.overallResistance');
       expect(resistanceLine(result).namedArgs, {
-        'level': '74.9',
+        'level': '74.90',
         'dist': '13.1',
       });
+    });
+
+    test('🚨 關卡寫兩位小數：剛跨過關卡時，不會捨入到收盤的另一邊', () {
+      // 寫一位小數會變成「收盤 23.48、壓力 23.5（已站上）」與
+      // 「收盤 23.43、支撐 23.4（已跌破）」
+      final cleared = summaryFor(close: 23.48, support: 20, resistance: 23.46);
+      expect(resistanceLine(cleared).key, 'summary.overallResistanceCleared');
+      expect(resistanceLine(cleared).namedArgs['level'], '23.46');
+
+      final broken = summaryFor(close: 23.43, support: 23.44, resistance: 30);
+      expect(supportLine(broken).key, 'summary.overallSupportBroken');
+      expect(supportLine(broken).namedArgs['level'], '23.44');
     });
 
     test('🚨 已跨越的幅度除以關卡價，還沒到的距離除以收盤價', () {
@@ -126,10 +141,10 @@ void main() {
       );
 
       expect(supportLine(result).key, 'summary.overallSupport');
-      expect(supportLine(result).namedArgs, {'level': '139.5', 'dist': '4.8'});
+      expect(supportLine(result).namedArgs, {'level': '139.50', 'dist': '4.8'});
       expect(resistanceLine(result).key, 'summary.overallResistance');
       expect(resistanceLine(result).namedArgs, {
-        'level': '153.0',
+        'level': '153.00',
         'dist': '4.4',
       });
     });

@@ -93,8 +93,8 @@ void main() {
       'Market: TAIEX close < 20MA < 60MA',
       'Trend: sideways, close 55.20 (+7.4% on the day)',
       'Reversal: weak to strong',
-      'Support: 41.9 (24.1% away)',
-      'Resistance: 60.6 (9.8% away)',
+      'Support: 41.90 (24.1% away)',
+      'Resistance: 60.60 (9.8% away)',
       'Upside room is ~0.4× the downside',
       'Score: 57 (max 80)',
     ]);

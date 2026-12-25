@@ -86,6 +86,21 @@ void main() {
       expect(find.byType(PositionCard), findsOneWidget);
     });
 
+    testWidgets('平均成本與現價寫兩位小數', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestApp(
+          PositionCard(
+            position: createPosition(avgCost: 23.45, currentPrice: 27.85),
+            onTap: () {},
+          ),
+        ),
+      );
+
+      expect(find.text('portfolio.avgCost: NT\$23.45'), findsOneWidget);
+      expect(find.text('portfolio.currentPrice: NT\$27.85'), findsOneWidget);
+    });
+
     testWidgets('平盤未實現損益顯示中性、無 +0 與 (+0.0%)', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(

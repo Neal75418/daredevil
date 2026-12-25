@@ -151,8 +151,8 @@ void main() {
   });
 
   for (final (type, text) in [
-    ('BUY', '1000 @ NT\$500.5'),
-    ('SELL', '1000 @ NT\$500.5'),
+    ('BUY', '1000 @ NT\$23.45'),
+    ('SELL', '1000 @ NT\$23.45'),
     ('DIVIDEND_CASH', '+NT\$1,000'),
     ('DIVIDEND_STOCK', '+1000 shares'),
   ]) {
@@ -162,7 +162,7 @@ void main() {
           symbol: '2330',
           txType: type,
           quantity: 1000,
-          price: 500.5,
+          price: 23.45,
         ),
       ]);
 

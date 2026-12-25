@@ -177,18 +177,18 @@ void main() {
       expect(find.text('半導體'), findsOneWidget);
     });
 
-    testWidgets('shows support and resistance levels', (tester) async {
+    testWidgets('支撐、壓力寫兩位小數', (tester) async {
       widenViewport(tester);
       final state = createHeaderData(
-        analysis: createAnalysis(supportLevel: 580.0, resistanceLevel: 620.0),
+        analysis: createAnalysis(supportLevel: 23.45, resistanceLevel: 27.85),
       );
 
       await tester.pumpWidget(
         buildTestApp(StockDetailHeader(data: state, symbol: '2330')),
       );
 
-      expect(find.textContaining('580.0'), findsOneWidget);
-      expect(find.textContaining('620.0'), findsOneWidget);
+      expect(find.text('stockDetail.support 23.45'), findsOneWidget);
+      expect(find.text('stockDetail.resistance 27.85'), findsOneWidget);
     });
 
     testWidgets('renders in dark mode', (tester) async {

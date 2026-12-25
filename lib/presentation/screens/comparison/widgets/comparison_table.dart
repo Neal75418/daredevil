@@ -130,14 +130,17 @@ class ComparisonTable extends StatelessWidget {
                       : null,
                   borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
                 ),
-                child: Text(
-                  row.values[i],
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: i == winnerIndex
-                        ? FontWeight.w700
-                        : FontWeight.normal,
-                    color: row.valueColors?[i],
+                child: _buildValue(
+                  row,
+                  Text(
+                    row.values[i],
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: i == winnerIndex
+                          ? FontWeight.w700
+                          : FontWeight.normal,
+                      color: row.valueColors?[i],
+                    ),
                   ),
                 ),
               ),
@@ -146,6 +149,9 @@ class ComparisonTable extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildValue(_MetricRow row, Text text) =>
+      row.shrinkToFit ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
 
   Widget _buildVerdict(ThemeData theme, Map<String, int> winCounts) {
     // 找出整體優勝者
@@ -256,8 +262,9 @@ class ComparisonTable extends StatelessWidget {
           label: 'comparison.metricClose'.tr(),
           values: state.symbols.map((s) {
             final close = state.latestPricesMap[s]?.close;
-            return close != null ? close.toStringAsFixed(1) : '-';
+            return close != null ? close.toStringAsFixed(2) : '-';
           }).toList(),
+          shrinkToFit: true,
         ),
         _buildPriceChangeRow(brightness),
         _buildReturnRow('comparison.metricReturn1M'.tr(), 20, brightness),
@@ -570,6 +577,7 @@ class _MetricRow {
     this.numericValues = const [],
     this.higherIsBetter,
     this.valueColors,
+    this.shrinkToFit = false,
   });
 
   final String label;
@@ -577,4 +585,8 @@ class _MetricRow {
   final List<double?> numericValues;
   final bool? higherIsBetter;
   final List<Color?>? valueColors;
+
+  /// 放不下時等比縮小、不折行：多檔並排的手機寬度下，股價會從數字中間折斷。
+  /// 目前只有收盤那一列用；有空白的文字（英文的情緒標籤）靠折行，不要開
+  final bool shrinkToFit;
 }

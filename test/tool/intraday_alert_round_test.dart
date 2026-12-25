@@ -135,6 +135,18 @@ void main() {
     expect(code, 0);
   });
 
+  test('沒寫備註的提醒：通知標題的目標價寫兩位小數', () async {
+    await db.createPriceAlert(
+      symbol: '1101',
+      alertType: AlertParams.typeAbove,
+      targetValue: 123.5,
+    );
+
+    await round({...all(101), '1101': 124});
+
+    expect(notified, ['1101 測試1101 突破 123.50']);
+  });
+
   test('都拿到、沒有到價 → 不通知、結束碼 0', () async {
     final code = await round(all(101));
 

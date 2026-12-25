@@ -178,6 +178,18 @@ void main() {
       expect(find.byType(ListView), findsOneWidget);
     });
 
+    testWidgets('平均成本與現價寫兩位小數', (tester) async {
+      widenViewport(tester);
+      final positions = [createPosition(avgCost: 23.45, currentPrice: 27.85)];
+      await tester.pumpWidget(
+        buildTestWidget(portfolioState: PortfolioState(positions: positions)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('NT\$23.45'), findsOneWidget);
+      expect(find.text('NT\$27.85'), findsOneWidget);
+    });
+
     testWidgets('shows FAB with add icon', (tester) async {
       widenViewport(tester);
       final positions = [createPosition()];

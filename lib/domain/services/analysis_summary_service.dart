@@ -341,7 +341,9 @@ class AnalysisSummaryService {
     required String crossedKey,
     required String noDistKey,
   }) {
-    final levelText = level.toStringAsFixed(1);
+    // 小數位數跟收盤相同：少一位時，收盤離關卡很近的那幾檔，兩個數字的大小
+    // 可能跟「距／已跌破／已站上」相反
+    final levelText = level.toStringAsFixed(2);
     if (close == null) {
       return LocalizableString(noDistKey, {'level': levelText});
     }

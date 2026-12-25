@@ -194,14 +194,14 @@ class PositionDetailScreen extends ConsumerWidget {
               ),
               _InfoTile(
                 label: 'portfolio.avgCost'.tr(),
-                value: AppNumberFormat.currency(pos.avgCost, decimals: 1),
+                value: AppNumberFormat.currency(pos.avgCost, decimals: 2),
                 theme: theme,
               ),
               _InfoTile(
                 label: 'portfolio.currentPrice'.tr(),
                 value: AppNumberFormat.currency(
                   pos.currentPrice ?? 0,
-                  decimals: 1,
+                  decimals: 2,
                 ),
                 theme: theme,
                 flash: flash,
@@ -477,7 +477,7 @@ class _TransactionRow extends StatelessWidget {
   String _amountText(TransactionType txType) => switch (txType) {
     TransactionType.buy || TransactionType.sell =>
       '${tx.quantity.toStringAsFixed(0)} @ '
-          '${AppNumberFormat.currency(tx.price, decimals: 1)}',
+          '${AppNumberFormat.currency(tx.price, decimals: 2)}',
     TransactionType.dividendCash => AppNumberFormat.signedCurrency(tx.quantity),
     TransactionType.dividendStock =>
       '+${'portfolio.sharesDisplay'.tr(namedArgs: {'count': tx.quantity.toStringAsFixed(0)})}',

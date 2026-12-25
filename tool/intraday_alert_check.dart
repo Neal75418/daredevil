@@ -276,7 +276,8 @@ Future<int> checkOnce({
   var unrecorded = 0;
   for (final f in fired) {
     final direction = f.alert.alertType == 'ABOVE' ? '突破' : '跌破';
-    final label = f.alert.note ?? '$direction ${f.alert.targetValue}';
+    final label =
+        f.alert.note ?? '$direction ${f.alert.targetValue.toStringAsFixed(2)}';
     final delivery = await deliverClaimedAlert(
       database: database,
       alert: f.alert,

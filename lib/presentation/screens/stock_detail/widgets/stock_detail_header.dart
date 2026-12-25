@@ -840,7 +840,7 @@ class _LevelChip extends StatelessWidget {
           ),
           const SizedBox(width: DesignTokens.spacing6),
           Text(
-            '$label ${value.toStringAsFixed(1)}',
+            '$label ${value.toStringAsFixed(2)}',
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w500,
             ),

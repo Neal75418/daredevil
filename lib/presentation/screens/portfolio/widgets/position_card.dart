@@ -94,7 +94,7 @@ class PositionCard extends StatelessWidget {
                     spacing: DesignTokens.spacing8,
                     children: [
                       Text(
-                        '${'portfolio.avgCost'.tr()}: ${AppNumberFormat.currency(position.avgCost, decimals: 1)}',
+                        '${'portfolio.avgCost'.tr()}: ${AppNumberFormat.currency(position.avgCost, decimals: 2)}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.outline,
                         ),
@@ -104,7 +104,7 @@ class PositionCard extends StatelessWidget {
                         flash: live?.flash,
                         enabled: live?.flashEnabled ?? true,
                         child: Text(
-                          '${'portfolio.currentPrice'.tr()}: ${AppNumberFormat.currency(position.currentPrice ?? 0, decimals: 1)}',
+                          '${'portfolio.currentPrice'.tr()}: ${AppNumberFormat.currency(position.currentPrice ?? 0, decimals: 2)}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurface,
                           ),

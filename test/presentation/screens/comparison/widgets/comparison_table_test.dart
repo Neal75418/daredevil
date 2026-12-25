@@ -6,6 +6,7 @@ import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/screens/comparison/widgets/comparison_table.dart';
 
+import '../../../../helpers/provider_test_helpers.dart';
 import '../../../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -197,6 +198,68 @@ void main() {
       expect(find.text('10.0'), findsOneWidget);
       expect(find.text('2.5%'), findsOneWidget);
       expect(find.text('4.0%'), findsOneWidget);
+    });
+
+    testWidgets('收盤寫兩位小數', (tester) async {
+      widenViewport(tester);
+      final state = ComparisonState(
+        symbols: const ['2330', '2317'],
+        latestPricesMap: {
+          '2330': createPrice('2330', 23.45),
+          '2317': createPrice('2317', 1080),
+        },
+      );
+
+      await tester.pumpWidget(
+        buildTestApp(scrollable(ComparisonTable(state: state))),
+      );
+
+      expect(find.text('23.45'), findsOneWidget);
+      expect(find.text('1080.00'), findsOneWidget);
+      expect(
+        tester.getRect(find.text('23.45')).height,
+        moreOrLessEquals(tester.getSize(find.text('23.45')).height),
+        reason: '放得下時是原本的大小，不放大',
+      );
+      expect(
+        find.byType(FittedBox),
+        findsNWidgets(2),
+        reason: '只有收盤那一列會縮；英文的情緒標籤靠空白折行',
+      );
+    });
+
+    testWidgets('手機寬度比較 4 檔：收盤放不下時縮小，不從數字中間折行', (tester) async {
+      tester.view.physicalSize = const Size(360, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const symbols = ['1', '2', '3', '4'];
+      final state = ComparisonState(
+        symbols: symbols,
+        latestPricesMap: {
+          for (final s in symbols) s: createPrice(s, 1080.0 + int.parse(s)),
+        },
+      );
+
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          scrollable(ComparisonTable(state: state)),
+          zhTranslations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final oneLine = tester.getSize(find.text('-').first).height;
+      final prices = [for (final s in symbols) find.text('108$s.00')];
+      for (final price in prices) {
+        expect(tester.getSize(price).height, oneLine);
+      }
+      for (var i = 1; i < prices.length; i++) {
+        expect(
+          tester.getRect(prices[i - 1]).right,
+          lessThanOrEqualTo(tester.getRect(prices[i]).left),
+          reason: '不壓到隔壁那一檔',
+        );
+      }
     });
 
     testWidgets('renders in dark mode', (tester) async {

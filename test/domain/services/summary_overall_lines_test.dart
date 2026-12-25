@@ -282,11 +282,11 @@ void main() {
         lessThan(keys.indexOf('summary.overallResistance')),
       );
       expect(lineOf(result, 'summary.overallSupport').namedArgs, {
-        'level': '90.0',
+        'level': '90.00',
         'dist': '10.0',
       });
       expect(lineOf(result, 'summary.overallResistance').namedArgs, {
-        'level': '120.0',
+        'level': '120.00',
         'dist': '20.0',
       });
     });
@@ -295,7 +295,7 @@ void main() {
       final result = withLevels(support: 90.0);
 
       expect(lineOf(result, 'summary.overallSupport').namedArgs, {
-        'level': '90.0',
+        'level': '90.00',
         'dist': '10.0',
       });
       expect(hasLine(result, 'summary.overallResistance'), isFalse);
@@ -306,7 +306,7 @@ void main() {
       final result = withLevels(resistance: 120.0);
 
       expect(lineOf(result, 'summary.overallResistance').namedArgs, {
-        'level': '120.0',
+        'level': '120.00',
         'dist': '20.0',
       });
       expect(hasLine(result, 'summary.overallSupport'), isFalse);
@@ -333,14 +333,14 @@ void main() {
           'summary.overallSupportNoDist',
         );
         expect(lineOf(result, 'summary.overallSupport').namedArgs, {
-          'level': '90.0',
+          'level': '90.00',
         });
         expect(
           lineOf(result, 'summary.overallResistance').key,
           'summary.overallResistanceNoDist',
         );
         expect(lineOf(result, 'summary.overallResistance').namedArgs, {
-          'level': '120.0',
+          'level': '120.00',
         });
         expect(hasLine(result, 'summary.overallRiskReward'), isFalse);
       }
