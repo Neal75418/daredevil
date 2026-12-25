@@ -37,14 +37,14 @@ void main() {
   StockMasterCompanion stock(String symbol) =>
       StockMasterCompanion.insert(symbol: symbol, name: '測試', market: 'TWSE');
 
-  /// 在資料庫 isolate 裡佔住 [steps] 步的查詢（不碰資料表）
-  Future<void> busyQuery(AppDatabase db, int steps) => db
+  /// 在資料庫 isolate 裡佔住 [steps] 步的查詢（不碰資料表）；回傳有沒有跑完
+  Future<bool> busyQuery(AppDatabase db, int steps) => db
       .customSelect(
         'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c '
         'WHERE x < $steps) SELECT count(*) AS n FROM c',
       )
       .get()
-      .then((_) {}, onError: (_) {});
+      .then((_) => true, onError: (_) => false);
 
   Future<List<String>> symbolsOnDisk() async {
     final db = AppDatabase.forToolFile(dbPath());
@@ -63,6 +63,24 @@ void main() {
 
     expect(walExists(), isFalse, reason: '回來時背景 isolate 還沒關好');
     await running;
+    expect(await symbolsOnDisk(), ['2330']);
+  });
+
+  test('🚨 結束時還排著好幾秒的查詢 → 等整排跑完、真的關好才回來', () async {
+    final db = AppDatabase(openDriftFlutterConnection());
+    await db.upsertStocks([stock('2330')]);
+
+    // 剛開 App 時一次排進一百多個查詢，關閉要等排在前面的全部跑完；
+    // 照這台機器的速度排滿約 3 秒
+    const steps = 1000000;
+    final one = Stopwatch()..start();
+    await busyQuery(db, steps);
+    final count = (3000 / one.elapsedMilliseconds).ceil();
+    final running = [for (var i = 0; i < count; i++) busyQuery(db, steps)];
+    await shutDownDatabaseForExit(db);
+
+    expect(walExists(), isFalse, reason: '回來時背景 isolate 還沒關好');
+    expect(await Future.wait(running), everyElement(isTrue));
     expect(await symbolsOnDisk(), ['2330']);
   });
 

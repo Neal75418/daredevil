@@ -176,5 +176,18 @@ void main() {
         ),
       );
     });
+
+    test('macOS：先把視窗收起來，再照 Flutter 原本的流程結束', () {
+      final source = File('macos/Runner/AppDelegate.swift').readAsStringSync();
+      final start = source.indexOf('override func applicationShouldTerminate(');
+      expect(start, isNot(-1));
+      final body = source.substring(start, source.indexOf('\n  }', start));
+      final hide = body.indexOf('sender.hide(nil)');
+      final quit = body.indexOf(
+        'return super.applicationShouldTerminate(sender)',
+      );
+      expect(hide, isNot(-1), reason: '沒有收起視窗');
+      expect(quit, greaterThan(hide), reason: '要先收視窗，再交給 Flutter 結束');
+    });
   });
 }

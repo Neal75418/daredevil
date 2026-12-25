@@ -403,8 +403,9 @@ abstract final class ApiConfig {
 
 /// 資料庫設定常數
 abstract final class DatabaseConfig {
-  /// App 結束前等資料庫關好的上限（平常幾毫秒就關好；資料庫正在忙時才會等）
-  static const Duration exitShutdownTimeout = Duration(seconds: 2);
+  /// App 結束前等資料庫關好的上限。平常幾毫秒就關好；剛開 App 時一次排進
+  /// 一百多個查詢，要等排在前面的跑完，用近 1 GB 的資料庫量到最長 6 秒多
+  static const Duration exitShutdownTimeout = Duration(seconds: 15);
 }
 
 /// 快取設定常數

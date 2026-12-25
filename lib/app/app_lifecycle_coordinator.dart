@@ -55,7 +55,8 @@ class AppLifecycleCoordinator {
   }
 
   /// 使用者要結束 App（桌面版關視窗、Cmd+Q）：資料庫關好才回覆可以結束。
-  /// 強制結束或當機不會經過這裡；還在等的時候再按一次 Cmd+Q，引擎會直接結束。
+  /// 強制結束或當機不會經過這裡；還在等的時候又收到一次結束要求（例如 Dock
+  /// 選單的「結束」），引擎會直接結束。
   Future<AppExitResponse> onExitRequested() async {
     await closeDatabase();
     return AppExitResponse.exit;
