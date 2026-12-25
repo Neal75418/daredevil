@@ -379,6 +379,17 @@ class MarketOverviewNotifier extends Notifier<MarketOverviewState> {
   TwseClient get _twse => ref.read(twseClientProvider);
   TpexClient get _tpex => ref.read(tpexClientProvider);
 
+  /// 先標成載入中，等 [ready] 完成才 [loadData]。
+  ///
+  /// 等待期間別處已經重新載入過（下拉、更新完成）就不再載入一次。
+  Future<void> loadDataAfter(Future<void> ready) async {
+    final myGen = ++_loadGeneration;
+    state = state.copyWith(isLoading: true, error: null);
+    await ready;
+    if (!_active || _loadGeneration != myGen) return;
+    await loadData();
+  }
+
   /// 載入大盤總覽資料
   ///
   /// 平行執行 API 呼叫與 DB 彙總查詢，任一失敗不影響其他。

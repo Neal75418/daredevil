@@ -11,6 +11,7 @@ import 'package:daredevil/domain/models/market_regime.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/scoring_mode.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/presentation/providers/industry_ranking_provider.dart';
 import 'package:daredevil/domain/models/industry_ranking.dart';
 import 'package:daredevil/data/models/twse/twse_market_index.dart';
@@ -33,12 +34,15 @@ import 'package:daredevil/presentation/providers/providers.dart';
 
 import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
+import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
 import 'package:daredevil/presentation/providers/selected_mode_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/screens/today/today_screen.dart';
 import 'package:daredevil/presentation/screens/today/widgets/data_stale_banner.dart';
+import 'package:daredevil/presentation/screens/today/widgets/quarterly_filing_entry.dart';
+import 'package:daredevil/presentation/screens/today/widgets/revenue_filing_entry.dart';
 import 'package:daredevil/presentation/widgets/score_tier_badge.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/widgets/stock_preview_sheet.dart';
@@ -86,6 +90,10 @@ class FakeTodayNotifier extends TodayNotifier {
     runUpdateCalls++;
     return UpdateResult(date: DateTime(2026, 9, 18))..success = true;
   }
+}
+
+class _SettableTodayNotifier extends FakeTodayNotifier {
+  void set(TodayState next) => state = next;
 }
 
 class _PullbackModeNotifier extends SelectedModeNotifier {
@@ -148,6 +156,27 @@ class FakeMarketOverviewNotifier extends MarketOverviewNotifier {
     loadCalls++;
     await hold?.future;
   }
+
+  /// 不改 state：真的會先標成載入中，而這裡的 loadData 不會把它改回來
+  @override
+  Future<void> loadDataAfter(Future<void> ready) async {
+    await ready;
+    await loadData();
+  }
+}
+
+class _NoPinnedThesis extends PinnedThesisNotifier {
+  @override
+  Future<PinnedThesisState> build() =>
+      SynchronousFuture(const PinnedThesisState());
+}
+
+/// 等待那段用真的實作，只有實際載入換成計數
+class _WaitingMarketNotifier extends MarketOverviewNotifier {
+  int loads = 0;
+
+  @override
+  Future<void> loadData() async => loads++;
 }
 
 class FakeSettingsNotifier extends SettingsNotifier {
@@ -202,6 +231,7 @@ void main() {
     modeRecommendations,
     AppClock? clock,
     FakeTodayNotifier? todayNotifier,
+    MarketOverviewNotifier? marketNotifier,
     HistoryCoverage? coverage,
     Future<HistoryCoverage> Function(Ref)? coverageFn,
     GoRouter? router,
@@ -209,6 +239,7 @@ void main() {
     Widget Function(Widget screen)? wrap,
     _LiveCenter? liveCenter,
     CloseSummary? closeSummary,
+    Future<CloseSummary?> Function()? closeSummaryFn,
     MarketRegimeReading? pullbackPause,
     Set<String> institutionalPending = const {},
   }) {
@@ -240,6 +271,7 @@ void main() {
           return n;
         }),
         marketOverviewProvider.overrideWith(() {
+          if (marketNotifier != null) return marketNotifier;
           final n = FakeMarketOverviewNotifier();
           n.initialState = market;
           return n;
@@ -255,6 +287,14 @@ void main() {
         modeRecommendationsProvider.overrideWith(
           modeRecommendations ?? (ref, mode) => SynchronousFuture(const []),
         ),
+        // 跟著上面那份假清單走，不讓今日頁測試去讀共用的 in-memory DB
+        modeRecommendationsReadyProvider.overrideWith((ref) {
+          final list = ref.watch(
+            modeRecommendationsProvider(ScoringMode.momentumEntry),
+          );
+          return !list.isLoading || list.hasError;
+        }),
+        pinnedThesisProvider.overrideWith(_NoPinnedThesis.new),
         // 預設沒有回檔暫停，不讓今日頁測試去讀共用的 in-memory DB
         pullbackPauseProvider.overrideWithValue(pullbackPause),
         // 預設法人都到了，同樣不去讀共用的 in-memory DB
@@ -264,7 +304,7 @@ void main() {
         // 收盤摘要預設沒有資料（入口卡不顯示），不讓今日頁測試去讀共用的
         // in-memory DB
         closeSummaryProvider.overrideWith(
-          (ref) => SynchronousFuture(closeSummary),
+          (ref) => closeSummaryFn?.call() ?? SynchronousFuture(closeSummary),
         ),
       ],
       brightness: brightness,
@@ -604,6 +644,218 @@ void main() {
     });
   });
 
+  // 所有查詢在同一條資料庫連線上排隊：慢的先送出，訊號就排在它們後面才出來。
+  // 要等哪些區塊、失敗與自動重試怎麼算見 today_first_screen_provider_test。
+  group('剛開啟時先載入訊號與它上方的區塊，再載入其他慢的', () {
+    late _WaitingMarketNotifier market;
+    setUp(() => market = _WaitingMarketNotifier());
+
+    // 這三個區塊一掛上就各自查資料庫
+    const lowerSections = [
+      IndustryRankingSection,
+      RevenueFilingEntrySection,
+      QuarterlyFilingEntrySection,
+    ];
+
+    void expectLowerSections(Matcher matcher) {
+      for (final type in lowerSections) {
+        // 沒有資料時高度是 0，預設會被當成畫面外而略過
+        expect(
+          find.byType(type, skipOffstage: false),
+          matcher,
+          reason: '$type',
+        );
+      }
+    }
+
+    testWidgets('訊號還在算 → 大盤、族群排行、財報入口都還沒開始載入', (tester) async {
+      widenViewport(tester);
+      final signals = Completer<List<ModeRecommendation>>();
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) => signals.future,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(market.loads, 0);
+      expectLowerSections(findsNothing);
+      // 摘要條先佔好位置，大盤開始載入時才不會把剛出現的清單往下推
+      expect(
+        find.descendant(
+          of: find.byType(MarketSummaryStrip),
+          matching: find.byType(ShimmerContainer),
+        ),
+        findsNWidgets(2),
+      );
+    });
+
+    testWidgets('訊號算完 → 其他區塊開始載入，大盤只載入一次', (tester) async {
+      widenViewport(tester);
+      final signals = Completer<List<ModeRecommendation>>();
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) => signals.future,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      signals.complete([rec('2330', trend: 'UP')]);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('2330'), findsOneWidget);
+      expect(market.loads, 1);
+      expectLowerSections(findsOneWidget);
+      // 卡片進場動畫計時器推完
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('🚨 訊號失敗 → 其他區塊照樣載入', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) async =>
+              throw const DatabaseException('讀取失敗'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(market.loads, 1);
+      expectLowerSections(findsOneWidget);
+    });
+
+    testWidgets('🚨 清單上方的收盤摘要還沒算完 → 訊號先顯示，其他慢的繼續等', (tester) async {
+      widenViewport(tester);
+      final summary = Completer<CloseSummary?>();
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) =>
+              SynchronousFuture([rec('2330', trend: 'UP')]),
+          closeSummaryFn: () => summary.future,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('2330'), findsOneWidget);
+      expect(market.loads, 0);
+      expectLowerSections(findsNothing);
+
+      summary.complete(null);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(market.loads, 1);
+      expectLowerSections(findsOneWidget);
+      // 卡片進場動畫計時器推完
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('首次載入時整頁換成骨架再換回來 → 收盤摘要不重算', (tester) async {
+      widenViewport(tester);
+      final signals = Completer<List<ModeRecommendation>>();
+      final today = _SettableTodayNotifier();
+      var calls = 0;
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          todayNotifier: today,
+          modeRecommendations: (ref, mode) => signals.future,
+          closeSummaryFn: () async {
+            calls++;
+            return null;
+          },
+        ),
+      );
+      today.set(const TodayState(isLoading: true));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(StockListShimmer), findsOneWidget, reason: '前提');
+      today.set(TodayState(dataDate: DateTime(2026, 9, 24)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.byType(CloseSummaryEntryCard, skipOffstage: false),
+        findsOneWidget,
+        reason: '前提：換回內容',
+      );
+
+      expect(calls, 1);
+      // 標題進場動畫計時器推完
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('🚨 載完後切到別的分頁 → 資料更新時不在背景重算訊號', (tester) async {
+      widenViewport(tester);
+      var calls = 0;
+      Widget build({required bool visible}) => buildTestWidget(
+        marketNotifier: market,
+        modeRecommendations: (ref, mode) {
+          ref.watch(dataUpdateEpochProvider);
+          calls++;
+          return SynchronousFuture(const []);
+        },
+        wrap: (screen) => TickerMode(enabled: visible, child: screen),
+      );
+      await tester.pumpWidget(build(visible: true));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(build(visible: false));
+      await tester.pump(const Duration(seconds: 1));
+      final before = calls;
+
+      ProviderScope.containerOf(
+        tester.element(find.byType(TodayScreen)),
+      ).read(dataUpdateEpochProvider.notifier).bump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls, before);
+
+      await tester.pumpWidget(build(visible: true));
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls, before + 1, reason: '回到這一頁才重算');
+    });
+
+    testWidgets('🚨 失敗後重試成功 → 不再重複載入大盤', (tester) async {
+      widenViewport(tester);
+      var calls = 0;
+      await tester.pumpWidget(
+        buildTestWidget(
+          marketNotifier: market,
+          modeRecommendations: (ref, mode) async {
+            if (++calls == 1) throw StateError('第一次失敗');
+            return [rec('2330', trend: 'UP')];
+          },
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text(S.retry));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('2330'), findsOneWidget, reason: '前提：重試成功');
+      expect(tester.takeException(), isNull);
+      expect(market.loads, 1);
+      // 卡片進場動畫計時器推完
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('🚨 訊號還沒算完就切到別的分頁 → 算完後大盤仍會載入', (tester) async {
+      widenViewport(tester);
+      final signals = Completer<List<ModeRecommendation>>();
+      Widget build({required bool visible}) => buildTestWidget(
+        marketNotifier: market,
+        modeRecommendations: (ref, mode) => signals.future,
+        wrap: (screen) => TickerMode(enabled: visible, child: screen),
+      );
+      await tester.pumpWidget(build(visible: true));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(build(visible: false));
+      signals.complete(const []);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(market.loads, 1);
+    });
+  });
+
   // 訊號是這個 App 的核心；原本大盤儀表板約佔 4.5 屏、訊號在第 6 屏
   group('資訊層次', () {
     MarketOverviewState marketWithData() => const MarketOverviewState(
@@ -900,6 +1152,9 @@ void main() {
           ),
         );
         await tester.pump(const Duration(seconds: 1));
+        // 族群排行等清單與它上方的區塊都載完（失敗也算）才掛上，它的資料
+        // 再下一幀才到
+        await tester.pump();
         // 測試字型會高估文字高度、CI 也沒有中文字型，「第一屏看得到」無法
         // 在這裡精確判斷。這裡驗修法的本質：空狀態是精簡版、不被撐滿，
         // 族群排行緊接在後

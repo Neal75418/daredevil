@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
@@ -230,6 +232,52 @@ void main() {
       const ad = AdvanceDecline(advance: 500, decline: 300, unchanged: 200);
 
       expect(ad.total, 1000);
+    });
+  });
+
+  group('loadDataAfter（等別的先算完再載入）', () {
+    test('等待時就標成載入中、還沒查資料庫；等到才開始查', () async {
+      setupEmptyDefaults();
+      final ready = Completer<void>();
+      final load = container
+          .read(marketOverviewProvider.notifier)
+          .loadDataAfter(ready.future);
+      await pumpEventQueue();
+
+      expect(container.read(marketOverviewProvider).isLoading, isTrue);
+      verifyNever(() => mockDb.getLatestDataDate());
+
+      ready.complete();
+      await load;
+      expect(container.read(marketOverviewProvider).isLoading, isFalse);
+      expect(container.read(marketOverviewProvider).dataDate, testDate);
+      verify(() => mockDb.getLatestDataDate()).called(1);
+    });
+
+    test('🚨 等待時別處已重新載入 → 不再查第二次', () async {
+      setupEmptyDefaults();
+      final ready = Completer<void>();
+      final notifier = container.read(marketOverviewProvider.notifier);
+      final waiting = notifier.loadDataAfter(ready.future);
+      await notifier.loadData();
+      ready.complete();
+      await waiting;
+
+      expect(container.read(marketOverviewProvider).isLoading, isFalse);
+      verify(() => mockDb.getLatestDataDate()).called(1);
+    });
+
+    test('🚨 等待時整個 App 已收掉 → 不查、不拋錯', () async {
+      setupEmptyDefaults();
+      final ready = Completer<void>();
+      final waiting = container
+          .read(marketOverviewProvider.notifier)
+          .loadDataAfter(ready.future);
+      container.dispose();
+      ready.complete();
+      await waiting;
+
+      verifyNever(() => mockDb.getLatestDataDate());
     });
   });
 

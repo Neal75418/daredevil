@@ -15,6 +15,7 @@ import 'package:daredevil/domain/services/update/history_coverage.dart';
 import 'package:daredevil/presentation/providers/history_coverage_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
+import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
@@ -79,6 +80,16 @@ class FakeMarketOverviewNotifier extends MarketOverviewNotifier {
 
   @override
   Future<void> loadData() async {}
+
+  /// 不改 state：真的會先標成載入中，而這裡的 loadData 不會把它改回來
+  @override
+  Future<void> loadDataAfter(Future<void> ready) async {}
+}
+
+class _NoPinnedThesis extends PinnedThesisNotifier {
+  @override
+  Future<PinnedThesisState> build() =>
+      SynchronousFuture(const PinnedThesisState());
 }
 
 class FakeSettingsNotifier extends SettingsNotifier {
@@ -248,6 +259,9 @@ Widget buildTestWidget({
       modeRecommendationsProvider.overrideWith(
         (ref, mode) => SynchronousFuture(_testModeRecommendations),
       ),
+      // 訊號與釘選論點都已載完；不覆寫會去讀共用測試 DB
+      modeRecommendationsReadyProvider.overrideWithValue(true),
+      pinnedThesisProvider.overrideWith(_NoPinnedThesis.new),
       // 法人都到了；不覆寫會去讀共用測試 DB
       institutionalPendingMarketsProvider.overrideWithValue(const {}),
       // 收盤摘要沒有資料：入口卡不顯示，golden 圖不變

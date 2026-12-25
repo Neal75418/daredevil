@@ -399,15 +399,18 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
     );
   }
 
+  // 所有查詢在同一條資料庫連線上排隊，前一個查完才送下一個的話每一步都要
+  // 重新排到最後面，所以不相依的查詢一起送出（下面兩批）。
+  //
   // 大盤判定與推薦清單讀同一天：回檔分頁空白時，畫面據此說明原因
-  final regime = await _readMarketRegime(repo, analysisDate);
+  final regimeLoad = _readMarketRegime(repo, analysisDate);
   // 法人未到的提示也讀同一天：提示講的是這份清單的訊號
-  final institutionalPending = await ref
+  final institutionalPendingLoad = ref
       .read(databaseProvider)
       .getInstitutionalPendingMarkets(analysisDate);
 
   // STEP 2 — 平行查 3 個 mode 的 SUM aggregate
-  final modeScoresEntries = await Future.wait(
+  final modeScoresLoad = Future.wait(
     ScoringMode.userFacingModes.map((m) async {
       final codes = reasonCodesForMode(m);
       if (codes.isEmpty) {
@@ -418,6 +421,17 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
       return MapEntry(m, scores);
     }),
   );
+
+  // Future.wait 失敗時拋原本的例外（record 的 .wait 會包成 ParallelWaitError，
+  // 畫面只能顯示「未知錯誤」）；等它完成後，下面的 await 都是直接取值
+  await Future.wait<void>([
+    regimeLoad,
+    institutionalPendingLoad,
+    modeScoresLoad,
+  ]);
+  final regime = await regimeLoad;
+  final institutionalPending = await institutionalPendingLoad;
+  final modeScoresEntries = await modeScoresLoad;
 
   // STEP 3 — Build symbol → {mode → ModeStockScore} 矩陣
   final stockModeScores = <String, Map<ScoringMode, ModeStockScore>>{};
@@ -445,14 +459,10 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
   // commit 253f732 起一直是死的；2026-06-20 修為 50（乖離 gate）、再到 95（60D 排序）。
   final allCandidateSymbols = stockModeScores.keys.toList();
   final historyCtx = DateContext.forDate(analysisDate, historyDays: 95);
-  final data = await cachedDb.loadStockListData(
+  final dataLoad = cachedDb.loadStockListData(
     symbols: allCandidateSymbols,
     analysisDate: analysisDate,
     historyStart: historyCtx.historyStart,
-  );
-  final priceChanges = PriceCalculator.calculatePriceChangesBatch(
-    data.priceHistories,
-    data.latestPrices,
   );
 
   // STEP 4b — 批次載入警示資料（供處置股排除用）。disposalEndDate + grace
@@ -461,9 +471,17 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
   // getActiveWarningsMapBatch（trading_warning_dao.dart）只需信任
   // isActive=true 即代表目前仍生效，此處不需重算過期邏輯。ATTENTION 一併
   // 撈回但不影響 routing，只有 DISPOSAL 需要排除（見下方 STEP 5 迴圈）。
-  final activeWarnings = await ref
+  final activeWarningsLoad = ref
       .read(databaseProvider)
       .getActiveWarningsMapBatch(allCandidateSymbols);
+
+  await Future.wait<void>([dataLoad, activeWarningsLoad]);
+  final data = await dataLoad;
+  final activeWarnings = await activeWarningsLoad;
+  final priceChanges = PriceCalculator.calculatePriceChangesBatch(
+    data.priceHistories,
+    data.latestPrices,
+  );
 
   // STEP 5 — 先篩（eligibility＋qualifiesForRouting）再依 routing priority 挑
   //
@@ -777,6 +795,16 @@ final modeRecommendationsProvider =
       final all = await ref.watch(_modeAssignmentsProvider.future);
       return all.byMode[mode] ?? const [];
     });
+
+/// 推薦清單算完了沒（失敗也算）。
+///
+/// 不能看 [modeRecommendationsProvider]：查詢失敗時 Riverpod 會自動重試，
+/// 全部試完要幾十秒，這段時間它等的 future 不會完成，看起來一直是載入中。
+final modeRecommendationsReadyProvider = Provider.autoDispose<bool>(
+  (ref) => ref.watch(
+    _modeAssignmentsProvider.select((a) => !a.isLoading || a.hasError),
+  ),
+);
 
 /// 回檔訊號因大盤偏空而暫停時，那一天（推薦清單的分析日）的大盤判定讀數；
 /// 多頭、沒有讀數、沒有分析日都是 null。非多頭時回檔四條主訊號全被大盤閘門

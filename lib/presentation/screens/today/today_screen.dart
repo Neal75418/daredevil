@@ -30,6 +30,7 @@ import 'package:daredevil/presentation/providers/mode_recommendation_provider.da
 import 'package:daredevil/presentation/providers/selected_mode_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
+import 'package:daredevil/presentation/providers/today_first_screen_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/update_history_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
@@ -70,14 +71,31 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   /// 使用者的展開偏好在同一次瀏覽內保留)
   bool _showTrendGated = false;
 
+  /// 訊號清單與它上方的區塊第一次都載完時完成；大盤總覽、族群排行與財報
+  /// 入口等它完成才載入，原因見 [todayFirstScreenReadyProvider]。
+  final _firstScreenReady = Completer<void>();
+
   @override
   void initState() {
     super.initState();
+    // 不在 build 裡用 ref.watch 判斷：這一頁看不見時它會暫停，還沒載完就切到
+    // 別的分頁的話，大盤總覽要等切回來才載入
+    final subscription = ref.listenManual(todayFirstScreenReadyProvider, (
+      _,
+      ready,
+    ) {
+      if (ready) setState(_firstScreenReady.complete);
+    }, fireImmediately: true);
+    // 只看第一次。一直掛著的話，切到別的分頁時資料每更新一次，這一頁的查詢
+    // 就會在背景重算一次
+    _firstScreenReady.future.then((_) => subscription.close());
     // 首次建置時載入資料
     Future.microtask(() {
       ref.read(todayProvider.notifier).loadData();
       ref.read(watchlistProvider.notifier).loadData();
-      ref.read(marketOverviewProvider.notifier).loadData();
+      ref
+          .read(marketOverviewProvider.notifier)
+          .loadDataAfter(_firstScreenReady.future);
     });
   }
 
@@ -1096,11 +1114,14 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         // 族群排行與財報入口：原本在個股之前（「族群決定 80%」），自身約
         // 250px 會把訊號擠出第一屏，故移到訊號之後；內容不變。
         // 族群排行空資料／載入中自動收起，不佔版面。
-        const SliverToBoxAdapter(child: IndustryRankingSection()),
+        // 掛上就會查資料庫，所以晚一點才掛（見 [_firstScreenReady]）。
+        if (_firstScreenReady.isCompleted) ...const [
+          SliverToBoxAdapter(child: IndustryRankingSection()),
 
-        // 月營收／季報入口(常駐:窗口內顯示公布進度、窗口外顯示總表;無資料才收起)
-        const SliverToBoxAdapter(child: RevenueFilingEntrySection()),
-        const SliverToBoxAdapter(child: QuarterlyFilingEntrySection()),
+          // 月營收／季報入口(常駐:窗口內顯示公布進度、窗口外顯示總表;無資料才收起)
+          SliverToBoxAdapter(child: RevenueFilingEntrySection()),
+          SliverToBoxAdapter(child: QuarterlyFilingEntrySection()),
+        ],
 
         // 常駐短版免責聲明：訊號清單最容易被當成「明牌」。全文在首次
         // 同意頁與設定的「關於」；有沒有訊號都要顯示。
