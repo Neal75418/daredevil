@@ -1283,7 +1283,7 @@ void main() {
   // 修正前，syncer 內部捕捉 RateLimitException 後只設區域旗標中止迴圈、不
   // rethrow（這是對的——已抓到的歷史資料要保留），但沒把「為什麼中止」帶出去
   // （現已由 HistoricalPriceSyncResult.rateLimitError 帶出，詳見
-  // historical_price_syncer_test 的「撞 FinMind 限流時，coordinator 無從得知」段落）：
+  // historical_price_syncer_test 的「撞限流時，coordinator 無從得知」段落）：
   //   - update_service.dart 的 `on RateLimitException` 接不到 → rateLimitedAbort 恆 false
   //   - 失敗只走 `ctx.result.errors.add(...)`（不是 recordError）
   //     → UpdateResult.hasRateLimitError 恆 false
@@ -1400,6 +1400,58 @@ void main() {
 
       expect(result.hasRateLimitError, isFalse, reason: '個股資料異常不該讓整條更新進入止血模式');
     });
+  });
+
+  // 上櫃的歷史只有整市場回補這一條路：不記錯就沒有任何訊號
+  group('步驟 3.5：整市場的歷史行情沒補齊', () {
+    for (final (error, isRateLimit) in const [
+      (NetworkException('斷線'), false),
+      (RateLimitException('限流'), true),
+    ]) {
+      test('${error.runtimeType}：記錯、後面的步驟照跑', () async {
+        when(
+          () => mockTdcc.getAllHoldingDistribution(),
+        ).thenAnswer((_) async => {});
+        when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
+        when(() => mockDb.getStocksByMarket(MarketCode.tpex)).thenAnswer(
+          (_) async => [
+            StockMasterEntry(
+              symbol: '9901',
+              name: '測試',
+              market: MarketCode.tpex,
+              isActive: true,
+              updatedAt: tradingDay,
+            ),
+          ],
+        );
+        when(
+          () => mockDb.getPriceCountsByDayAndMarket(
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async => const {});
+        when(
+          () => mockDb.getPriceCoverageBatch(
+            any(),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer((_) async => const <String, PriceCoverage>{});
+        when(
+          () => mockPriceRepo.backfillTpexPricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).thenAnswer((_) async => throw error);
+
+        final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+        expect(result.errors, contains(contains('歷史行情沒補齊')));
+        expect(result.hasRateLimitError, isRateLimit);
+        verify(() => mockTdcc.getAllHoldingDistribution()).called(1);
+      });
+    }
   });
 
   group('步驟 2：股票清單抓不到', () {

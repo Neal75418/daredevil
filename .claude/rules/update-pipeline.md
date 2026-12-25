@@ -68,22 +68,25 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   ⚠️ 日曆漏標的休市日（颱風停市、新增國定假日、預估錯的農曆假日）在官方端點回 0 筆，
   **永遠算缺漏**；畫面端以 `HistoryCoverage.isBuilding`（缺漏 > 一輪上限才顯示）容忍，
   回補端則每輪仍會把它排進名額（各 1 次呼叫回 0 筆，並計入連續零筆斷路器）。
-  斷路器以（日, 市場）計數：**兩個相鄰的漏標日**＝連續 3 筆零 → 每輪 Phase 0 都停在同一處，
-  比它們更舊的缺漏補不到、今日頁的「約再 N 次」也不會收斂，直到漏標日滑出窗口。
+  斷路器以（日, 市場）計數：**窗口內有兩個漏標日**（中間的日子補齊後，它們在缺漏清單裡就相鄰）
+  ＝連續 3 筆零 → 每輪 Phase 0 都停在同一處，
+  比它們更舊的缺漏補不到（上櫃沒有別的路）、今日頁的「約再 N 次」也不會收斂，直到漏標日滑出窗口。
   反方向同樣有害：**多列的休市日會被跳過、那天的缺漏永遠不回補**（2025-10-07 曾因此只剩
   55 檔價格）。日曆每年核對：`dart run tool/check_twse_holidays.dart <年>`（年度公告）；
   颱風停市不在公告內，以證交所 FMTQIK 每日成交資訊確認。需更新時每日更新摘要會附「交易日曆待更新」
-- **Phase 1 per-symbol**：補個股殘缺。priority（自選＋熱門）追 250 天、非 priority 180 天早退
+- **Phase 1 per-symbol**：只有上市，補個股殘缺（`TwsePriceSource.fetchMonthlyPrices` 逐月打 TWSE）。
+  priority（自選＋熱門）追 250 天、非 priority 180 天早退；主檔查不到市場的照上市處理
+- **上櫃沒有逐檔的路徑**，歷史只靠 Phase 0：整個市場一天一個請求。所以剛上櫃的公司從上櫃日開始有價格
+  （上櫃前的興櫃是議價、沒有漲跌幅限制，不收）、滿 `RuleParams.swingWindow`＋1 天才分析得出趨勢；
+  全新安裝時自選的上櫃股也跟著 Phase 0 的進度補
 - **Phase 1 的第三道閘**：覆蓋天數沒長的標的凍結 `DataFreshness.historicalBackfillBackoffDays = 30`
   天並跳過——**「是 needy」不等於「這輪會被同步」**
-- **成本分市場**：上櫃燒 FinMind（`TpexPriceSource.fetchSingleStockPrices` 內部呼叫
-  `_finMind.getDailyPrices`，整段區間 **1 次**）；上市燒 TWSE
-  （`TwsePriceSource.fetchMonthlyPrices` **逐月**，該檔完全沒有 FinMind）
-- ⚠️ **類別名會騙人**：`TpexPriceSource` 的單檔歷史走的是 FinMind。真正吃 600/hr 額度的是
-  **上櫃**這條，不是上市。預算估算（`_estimateAvgMonthsNeeded`）據此分流，
-  **查不到市場者一律按上市保守計價**——高估只是回補變慢，低估會放大 `maxSyncCount` 打爆額度
-- 限流中止把原始例外放進 `HistoricalPriceSyncResult.rateLimitError`（**不 rethrow**，
+- Phase 1 限流中止把原始例外放進 `HistoricalPriceSyncResult.rateLimitError`（**不 rethrow**，
   已抓到的資料要保留），caller 據此設 `rateLimitedAbort`
+- Phase 0 沒補齊的原因放進 `marketDayError`，caller 只記錯（本輪 PARTIAL）、不中止整輪：限流或連不上，
+  或一個市場試了 3 天以上、一天都沒補到（端點改版時回的是空資料，不會拋錯）。斷路器本身的中止只記
+  warning：漏標的休市日兩個市場都沒有資料，中間沒有別的日子補到時，斷路器停下來前一個市場最多試 2 天，
+  不會被當成錯誤
 
 **`FundamentalSyncer`** — 步驟 4.6 的全市場估值與月營收，加上步驟 4.7 的最新一季全市場資產負債表
 
@@ -225,7 +228,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   （`PriceRepository._writeMarketDay`），網路請求都在 transaction 外。需要平盤價的
   列：上市 `STOCK_DAY_ALL` 漲跌 0、MI_INDEX `X`、上櫃 `noComparison`；
   `STOCK_DAY_ALL` 的 0 列沒拿到平盤價時漲跌改存空值，不暫存 0。逐檔路徑
-  （STOCK_DAY 月資料、FinMind、`tool/backfill.dart` 傳 `withBasePrices: false`）
+  （STOCK_DAY 月資料、`tool/backfill.dart` 傳 `withBasePrices: false`）
   不抓，靠 upsert 保留既有平盤價
 - **狀態放回傳值、不拋**（`BasePriceStatus`：`fetch` ∈ fetched／failed／
   rateLimited／notNeeded／skipped、`missing`＝寫入後仍缺平盤價的列數 N、

@@ -7,6 +7,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/price_repository.dart';
 import 'package:daredevil/domain/services/update/historical_price_syncer.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
+import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -122,8 +123,7 @@ void main() {
     // 市場日快照回補（phase 0）的良性預設：股票主檔為空 → phase 0
     // 直接跳過（fresh DB 防護），既有 per-symbol 測試行為不變。
     when(() => mockDb.getStocksByMarket(any())).thenAnswer((_) async => []);
-    // 預算估算的市場查詢預設回空：**全部視為市場未知 → 按上市（逐月）計價**，
-    // 與加入分市場計價之前的行為逐字相同，既有測試的期望值因此不變。
+    // 市場查詢預設回空：主檔查不到的照上市處理
     when(
       () => mockDb.getMarketsForSymbolsBatch(any()),
     ).thenAnswer((_) async => <String, String>{});
@@ -486,20 +486,6 @@ void main() {
           ),
         );
 
-        // Mock getStocksBatch for market-aware prioritization
-        when(() => mockDb.getStocksBatch(any())).thenAnswer(
-          (_) async => {
-            for (final s in allSymbols)
-              s: StockMasterEntry(
-                symbol: s,
-                name: s,
-                market: 'TWSE',
-                isActive: true,
-                updatedAt: testDate,
-              ),
-          },
-        );
-
         // Setup sync for all
         for (final symbol in allSymbols) {
           setupSyncSuccess(symbol, count: 1);
@@ -597,18 +583,6 @@ void main() {
           setupPriceHistoryBatch({
             for (final s in allSymbols) s: fragmentedPrices(s),
           });
-          when(() => mockDb.getStocksBatch(any())).thenAnswer(
-            (_) async => {
-              for (final s in allSymbols)
-                s: StockMasterEntry(
-                  symbol: s,
-                  name: s,
-                  market: 'TWSE',
-                  isActive: true,
-                  updatedAt: testDate,
-                ),
-            },
-          );
           for (final s in allSymbols) {
             setupSyncSuccess(s, count: 1);
           }
@@ -654,18 +628,6 @@ void main() {
           );
           setupSufficientDataSymbols([]);
           setupPriceHistoryBatch({for (final s in allSymbols) s: []});
-          when(() => mockDb.getStocksBatch(any())).thenAnswer(
-            (_) async => {
-              for (final s in allSymbols)
-                s: StockMasterEntry(
-                  symbol: s,
-                  name: s,
-                  market: 'TWSE',
-                  isActive: true,
-                  updatedAt: testDate,
-                ),
-            },
-          );
           for (final s in allSymbols) {
             setupSyncSuccess(s, count: 1);
           }
@@ -720,13 +682,15 @@ void main() {
         setupPriceHistoryBatch({});
       }
 
-      /// count 回應器：預設每日皆完整，[missingTwseDays] 內的日子缺漏
+      /// count 回應器：預設每日皆完整，[missingTwseDays]／[missingTpexDays]
+      /// 內的日子缺漏
       ///
       /// 以 grouped 語意 stub（market → ymd → count）：缺漏日**不出現**在
       /// Map 中（真實 GROUP BY 只會產生 COUNT>=1 的組），scanner 以 ?? 0
       /// 處理缺鍵。
       void setupDayCounts({
         Set<DateTime> missingTwseDays = const {},
+        Set<DateTime> missingTpexDays = const {},
         int twseComplete = 10,
         int tpexComplete = 8,
       }) {
@@ -747,7 +711,7 @@ void main() {
           ) {
             final key = DateContext.formatYmd(d);
             if (!missingTwseDays.contains(d)) twse[key] = twseComplete;
-            tpex[key] = tpexComplete;
+            if (!missingTpexDays.contains(d)) tpex[key] = tpexComplete;
           }
           return {'TWSE': twse, 'TPEx': tpex};
         });
@@ -756,6 +720,15 @@ void main() {
       void setupTwseBackfill(int rowsPerDay) {
         when(
           () => mockPriceRepo.backfillTwsePricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).thenAnswer((_) async => _backfilled(rowsPerDay));
+      }
+
+      void setupTpexBackfill(int rowsPerDay) {
+        when(
+          () => mockPriceRepo.backfillTpexPricesByDate(
             date: any(named: 'date'),
             targetSymbols: any(named: 'targetSymbols'),
           ),
@@ -864,6 +837,14 @@ void main() {
           ),
         ).called(ApiConfig.historicalMarketDayMaxConsecutiveZeroDays);
         expect(result.marketDayRows, 0);
+        expect(
+          result.marketDayError,
+          isA<ParseException>().having(
+            (e) => e.message,
+            'message',
+            contains('上市'),
+          ),
+        );
         // phase 1 未被 phase 0 中止
         verify(
           () => mockDb.getSymbolsWithSufficientData(
@@ -874,14 +855,56 @@ void main() {
         ).called(1);
       });
 
-      test('RateLimit 中止 phase 0、不外拋、phase 1 照常執行', () async {
-        setupDayCounts(missingTwseDays: {tue, mon});
-        when(
-          () => mockPriceRepo.backfillTwsePricesByDate(
-            date: any(named: 'date'),
-            targetSymbols: any(named: 'targetSymbols'),
-          ),
-        ).thenThrow(const RateLimitException());
+      for (final error in const [
+        RateLimitException('限流'),
+        NetworkException('斷線'),
+      ]) {
+        test('${error.runtimeType} 中止 phase 0：不外拋、帶出原因、phase 1 照常執行', () async {
+          setupDayCounts(missingTwseDays: {tue, mon});
+          when(
+            () => mockPriceRepo.backfillTwsePricesByDate(
+              date: any(named: 'date'),
+              targetSymbols: any(named: 'targetSymbols'),
+            ),
+          ).thenAnswer((_) async => throw error);
+
+          final result = await fastSyncer.syncHistoricalPrices(
+            date: testDate,
+            watchlistSymbols: [],
+            popularStocks: [],
+            marketCandidates: [],
+          );
+
+          verify(
+            () => mockPriceRepo.backfillTwsePricesByDate(
+              date: any(named: 'date'),
+              targetSymbols: any(named: 'targetSymbols'),
+            ),
+          ).called(1);
+          expect(result.marketDayRows, 0);
+          expect(result.marketDayError, same(error));
+          // 不混進逐檔那段的限流：那會讓呼叫端中止整輪
+          expect(result.rateLimited, isFalse);
+          verify(
+            () => mockDb.getSymbolsWithSufficientData(
+              minDays: any(named: 'minDays'),
+              startDate: any(named: 'startDate'),
+              endDate: any(named: 'endDate'),
+            ),
+          ).called(1);
+        });
+      }
+
+      test('上櫃端點每天都回空、上市正常 → 斷路器沒跳也要帶出原因', () async {
+        final days = [
+          for (var i = 1; i <= 20; i++) testDate.subtract(Duration(days: i)),
+        ];
+        setupDayCounts(
+          missingTwseDays: days.toSet(),
+          missingTpexDays: days.toSet(),
+        );
+        setupTwseBackfill(800);
+        setupTpexBackfill(0);
 
         final result = await fastSyncer.syncHistoricalPrices(
           date: testDate,
@@ -890,20 +913,123 @@ void main() {
           marketCandidates: [],
         );
 
-        verify(
+        expect(result.marketDayRows, greaterThan(800 * 5));
+        final message = (result.marketDayError! as ParseException).message;
+        expect(message, contains('上櫃'));
+        expect(message, isNot(contains('上市')));
+        expect(isRateLimitError(message), isFalse);
+      });
+
+      test('前兩天是空的、第三天被限流 → 帶出的是限流', () async {
+        setupDayCounts(missingTwseDays: {tue, mon, DateTime(2025, 1, 10)});
+        var calls = 0;
+        when(
           () => mockPriceRepo.backfillTwsePricesByDate(
             date: any(named: 'date'),
             targetSymbols: any(named: 'targetSymbols'),
           ),
-        ).called(1);
-        expect(result.marketDayRows, 0);
-        verify(
-          () => mockDb.getSymbolsWithSufficientData(
-            minDays: any(named: 'minDays'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
+        ).thenAnswer(
+          (_) async => ++calls < 3
+              ? _backfilled(0)
+              : throw const RateLimitException('限流'),
+        );
+
+        final result = await fastSyncer.syncHistoricalPrices(
+          date: testDate,
+          watchlistSymbols: [],
+          popularStocks: [],
+          marketCandidates: [],
+        );
+
+        expect(calls, 3);
+        expect(result.marketDayError, isA<RateLimitException>());
+      });
+
+      test('上櫃只有前幾天是空的、後面有資料 → 不算錯', () async {
+        final days = {
+          for (var i = 1; i <= 20; i++) testDate.subtract(Duration(days: i)),
+        };
+        setupDayCounts(missingTwseDays: days, missingTpexDays: days);
+        setupTwseBackfill(800);
+        var calls = 0;
+        when(
+          () => mockPriceRepo.backfillTpexPricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
           ),
-        ).called(1);
+        ).thenAnswer((_) async => _backfilled(++calls <= 4 ? 0 : 700));
+
+        final result = await fastSyncer.syncHistoricalPrices(
+          date: testDate,
+          watchlistSymbols: [],
+          popularStocks: [],
+          marketCandidates: [],
+        );
+
+        expect(calls, greaterThan(4));
+        expect(result.marketDayError, isNull);
+      });
+
+      // 日曆漏標的休市日兩個市場都沒有資料、每輪都會重試，記錯會讓每輪都是
+      // 部分失敗
+      for (final (label, days) in [
+        ('1 天', [tue]),
+        ('相鄰 2 天', [tue, mon]),
+        (
+          '分散 4 天',
+          [
+            tue,
+            DateTime(2025, 1, 8),
+            DateTime(2024, 12, 18),
+            DateTime(2024, 11, 20),
+          ],
+        ),
+      ]) {
+        test('日曆漏標 $label → 不算錯', () async {
+          setupDayCounts(
+            missingTwseDays: days.toSet(),
+            missingTpexDays: days.toSet(),
+          );
+          setupTwseBackfill(0);
+          setupTpexBackfill(0);
+
+          final result = await fastSyncer.syncHistoricalPrices(
+            date: testDate,
+            watchlistSymbols: [],
+            popularStocks: [],
+            marketCandidates: [],
+          );
+
+          verify(
+            () => mockPriceRepo.backfillTwsePricesByDate(
+              date: any(named: 'date'),
+              targetSymbols: any(named: 'targetSymbols'),
+            ),
+          ).called(days.length.clamp(1, 2));
+          expect(result.marketDayError, isNull);
+        });
+      }
+
+      test('phase 0 中止、phase 1 有檔要補 → 兩段的結果都帶出', () async {
+        setupDayCounts(missingTwseDays: {tue});
+        setupPriceHistoryBatch({'2330': createPrices('2330', 5)});
+        setupSyncSuccess('2330', count: 9);
+        when(
+          () => mockPriceRepo.backfillTwsePricesByDate(
+            date: any(named: 'date'),
+            targetSymbols: any(named: 'targetSymbols'),
+          ),
+        ).thenAnswer((_) async => throw const NetworkException('斷線'));
+
+        final result = await fastSyncer.syncHistoricalPrices(
+          date: testDate,
+          watchlistSymbols: ['2330'],
+          popularStocks: [],
+          marketCandidates: [],
+        );
+
+        expect(result.syncedCount, 9);
+        expect(result.marketDayError, isA<NetworkException>());
       });
 
       test('股票主檔為空（fresh DB）→ phase 0 全跳過', () async {
@@ -965,6 +1091,7 @@ void main() {
         ).called(2);
         expect(result.marketDayRows, 1400);
         expect(result.rateLimitError, isNull);
+        expect(result.marketDayError, isNull);
       });
 
       test('Phase 0：平盤價限流 → 中止 phase 0、不外拋、phase 1 照常', () async {
@@ -1001,6 +1128,7 @@ void main() {
           ),
         ).called(1);
         expect(result.marketDayRows, 700);
+        expect(result.marketDayError, isA<RateLimitException>());
         verify(
           () => mockDb.getSymbolsWithSufficientData(
             minDays: any(named: 'minDays'),
@@ -1042,61 +1170,56 @@ void main() {
     });
   });
 
-  // 上櫃股被當成上市股計價，動態上限被高估壓低
-  //
-  // `PriceRepository.syncStockPrices` 依市場
-  // 分流：
-  //   上櫃 → `_tpexSource.fetchSingleStockPrices(startDate, endDate)` 整段 **1 次**
-  //   上市 → `_twseSource.fetchMonthlyPrices(months: monthsToFetch)` **逐月**
-  // 但修正前 `_estimateAvgMonthsNeeded` 完全不分市場，一律以「需要幾個月＝幾次呼叫」
-  // 計價，再用 `maxSyncCount = historicalPriceMaxMonthlyApiCalls / avgMonths`
-  // 壓低每輪可同步檔數。
-  //
-  // 2026-07-27 正式日誌實證：
-  //   [HistoricalPriceSyncer] 需要歷史資料: 8291(138 天,起:6/23)
-  //   [HistoricalPriceSyncer] 每檔平均需 8.0 個月 API 呼叫，動態限制為 38 檔
-  //   [FinMind] TaiwanStockPrice(8291): 138 筆      ← **只有這一行 = 1 次呼叫**
-  // 8291 尚茂為 TPEx（DB 實查）→ 估 8 次、實際 1 次，高估 8 倍。
-  // Fresh DB（avgMonths≈14）時高估可達 14 倍。
-  //
-  // 影響面校正：穩態下節流綁不住（當日只有 1 檔需要、上限 38），只有冷啟動
-  // 或長期未開才會綁。DB 現況 TPEx 57 檔 / TWSE 62 檔不足 250 日。
-  // 故這是**回補速度**問題，不影響正確性。
-  //
-  // **估錯方向不對稱**：高估只是慢，低估會讓上限放大到打爆 FinMind 配額。
-  // 因此市場未知時一律按上市（逐月）計價。
-  group('歷史價格預算：上櫃整段 1 次呼叫，不得按月計價', () {
-    test('🚨 上櫃股每檔只算 1 次呼叫（實測 8291 估 8 次、實際 1 次）', () async {
-      final symbols = [for (var i = 0; i < 60; i++) '5${400 + i}'];
-      setupSufficientDataSymbols([]);
+  // 上櫃沒有逐檔的歷史來源：缺漏的日子由 phase 0 一次補整個市場。逐檔只剩
+  // 上市（逐月打 TWSE）
+  group('逐檔回補只做上市', () {
+    test('上櫃股不查覆蓋、不同步，也不算進需要的檔數', () async {
+      setupSufficientDataSymbols(['6488']);
       setupPriceHistoryBatch({});
-      when(
-        () => mockDb.getMarketsForSymbolsBatch(any()),
-      ).thenAnswer((_) async => {for (final s in symbols) s: MarketCode.tpex});
-      for (final sym in symbols) {
-        setupSyncSuccess(sym);
-      }
+      when(() => mockDb.getMarketsForSymbolsBatch(any())).thenAnswer(
+        (_) async => {
+          '2330': MarketCode.twse,
+          '5347': MarketCode.tpex,
+          '8069': MarketCode.tpex,
+          '3105': MarketCode.tpex,
+          '6488': MarketCode.tpex,
+        },
+      );
+      setupSyncSuccess('2330');
+      setupSyncSuccess('9999');
 
-      await syncer.syncHistoricalPrices(
+      final result = await syncer.syncHistoricalPrices(
         date: testDate,
-        watchlistSymbols: symbols,
-        popularStocks: [],
-        marketCandidates: [],
+        watchlistSymbols: ['2330', '5347'],
+        popularStocks: ['8069'],
+        // 9999 主檔查不到市場
+        marketCandidates: ['3105', '9999'],
       );
 
-      // 全上櫃 → avgMonths 應為 1 → maxSyncCount = 300 → 10 檔全部同步
-      for (final sym in symbols) {
+      expect(
         verify(
           () => mockPriceRepo.syncStockPrices(
-            sym,
+            captureAny(),
             startDate: any(named: 'startDate'),
             endDate: any(named: 'endDate'),
           ),
-        ).called(1);
-      }
+        ).captured,
+        ['2330', '9999'],
+      );
+      expect(result.totalSymbolsNeeded, 2);
+      expect(
+        verify(
+          () => mockDb.getPriceCoverageBatch(
+            captureAny(),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).captured.first,
+        ['2330', '9999'],
+      );
     });
 
-    test('🚨 市場未知時必須按上市（逐月）計價——低估會打爆配額', () async {
+    test('市場未知時按上市（逐月）計價', () async {
       final symbols = [for (var i = 0; i < 60; i++) '9${100 + i}'];
       setupSufficientDataSymbols([]);
       setupPriceHistoryBatch({});
@@ -1127,13 +1250,12 @@ void main() {
         synced,
         lessThan(symbols.length),
         reason:
-            '整個視窗（historyRequiredDays）跨約 9 個月，未知市場按逐月計價 → '
-            'maxSyncCount ≈ 300/9 ≈ 33 < 60。若把未知當成上櫃（1 次），'
-            '上限會放大到 300，冷啟動時足以打爆 FinMind 的 600/hr',
+            '整個視窗（historyRequiredDays）跨約 14 個月 → '
+            'maxSyncCount ≈ 300/14 ≈ 22 < 60',
       );
     });
 
-    test('對照組：上市股維持逐月計價，行為不變', () async {
+    test('上市股按逐月計價', () async {
       final symbols = [for (var i = 0; i < 60; i++) '2${400 + i}'];
       setupSufficientDataSymbols([]);
       setupPriceHistoryBatch({});
@@ -1159,15 +1281,11 @@ void main() {
         ),
       ).captured.length;
 
-      expect(
-        synced,
-        lessThan(symbols.length),
-        reason: '上市維持逐月計價，60 檔應被節流；不得因本次修法變寬鬆',
-      );
+      expect(synced, lessThan(symbols.length), reason: '60 檔應被節流');
     });
   });
 
-  // 撞 FinMind 限流時，coordinator 無從得知 —— 止血旗標翻不起來
+  // 撞限流時，coordinator 無從得知 —— 止血旗標翻不起來
   //
   // 修正前，phase 1 的 per-symbol 迴圈捕捉 RateLimitException，設**區域變數**
   // `rateLimited` 中止迴圈，但既不 rethrow、也不放進 [HistoricalPriceSyncResult]
@@ -1182,19 +1300,10 @@ void main() {
   //
   // **不 rethrow 是對的**：整段歷史回補不該因為配額用完就算全失敗，
   // 已抓到的資料要保留。缺的是把「為什麼中止」帶出去。
-  //
-  // 影響面校正（2026-07-27 一併查證，故非 high）：
-  //   配額用完後 finmind_client 的 checkBudget 會在發網路請求前擋下，
-  //   下游步驟不會真的送出請求、也不會多燒配額；且自 1bf5040 起步驟 4.7
-  //   會自己設起旗標。真正的損害是**歷史價格這一段的失敗被誤分類**，
-  //   日誌只寫「歷史資料同步失敗 (N 檔)」，事後追查配額問題時語意消失。
   group('限流中止必須讓 caller 分辨得出來', () {
     test('🚨 撞限流時 result 要帶出原始例外，不能只當成「N 檔失敗」', () async {
       setupSufficientDataSymbols([]);
       setupPriceHistoryBatch({'2330': createPrices('2330', 5)});
-      when(
-        () => mockDb.getStocksBatch(any()),
-      ).thenAnswer((_) async => <String, StockMasterEntry>{});
       when(
         () => mockPriceRepo.syncStockPrices(
           any(),
@@ -1224,9 +1333,6 @@ void main() {
     test('對照組：一般失敗不得被誤標成限流', () async {
       setupSufficientDataSymbols([]);
       setupPriceHistoryBatch({'2330': createPrices('2330', 5)});
-      when(
-        () => mockDb.getStocksBatch(any()),
-      ).thenAnswer((_) async => <String, StockMasterEntry>{});
       setupSyncFailure('2330');
 
       final result = await syncer.syncHistoricalPrices(
@@ -1248,9 +1354,6 @@ void main() {
     test('對照組：全部成功時不得誤報限流', () async {
       setupSufficientDataSymbols([]);
       setupPriceHistoryBatch({'2330': createPrices('2330', 5)});
-      when(
-        () => mockDb.getStocksBatch(any()),
-      ).thenAnswer((_) async => <String, StockMasterEntry>{});
       setupSyncSuccess('2330');
 
       final result = await syncer.syncHistoricalPrices(
@@ -1266,9 +1369,9 @@ void main() {
   });
 
   group('回補退避(2026-08-14 假進度收斂:8291 連日重打實錄)', () {
-    // 8291 尚茂:窗內密度 48.6% 永遠低於 50% 門檻,FinMind 已無更多資料,
-    // 每天白燒 1 個配額(2026-07-27 起)。設計=時間退避:成功抓取但覆蓋
-    // 無成長 → 記日期,退避期內跳過,期滿重試(自癒,浪費有上界)。
+    // 窗內密度 48.6% 永遠低於 50% 門檻,來源已無更多資料,沒有退避會每輪
+    // 都被重打。設計=時間退避:成功抓取但覆蓋無成長 → 記日期,退避期內
+    // 跳過,期滿重試(自癒,浪費有上界)。
     List<DailyPriceEntry> thinStock() => createPrices(
       '8291',
       139,
@@ -1402,7 +1505,7 @@ void main() {
       );
     });
 
-    test('退避期滿 → 重試一次(FinMind 可能有新資料)', () async {
+    test('退避期滿 → 重試一次(來源可能有新資料)', () async {
       when(
         () => mockDb.getSetting(DataFreshness.historicalBackfillBackoffKey),
       ).thenAnswer((_) async => '{"8291":"2024-11-01"}'); // 75 天前,期滿

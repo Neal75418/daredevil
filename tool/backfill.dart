@@ -591,9 +591,7 @@ class Backfiller {
 
   /// 依市場別把 symbol 拆成 TWSE 上市 / TPEx 上櫃兩組
   ///
-  /// stock_master 內找不到的 symbol 預設視為 TWSE（與 `PriceRepository.
-  /// syncStockPrices` 內 `isOtc = stock?.market == MarketCode.tpex` 的
-  /// 行為一致）。
+  /// stock_master 內找不到的 symbol 預設視為 TWSE。
   Future<_MarketPartition> _partitionSymbolsByMarket(
     List<String> symbols,
   ) async {
@@ -1452,7 +1450,6 @@ Future<int> runBackfillCli(List<String> args) async {
     );
     final priceRepo = PriceRepository(
       database: db,
-      finMindClient: finMind,
       twseClient: twse,
       tpexClient: tpex,
       clock: clock,

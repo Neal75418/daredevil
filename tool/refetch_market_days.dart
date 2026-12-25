@@ -412,7 +412,6 @@ Future<int> runRefetchCli(List<String> args) async {
       database: db,
       priceRepository: PriceRepository(
         database: db,
-        finMindClient: finMind,
         twseClient: twse,
         tpexClient: tpex,
       ),

@@ -300,7 +300,7 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
       final stocksMap = <String, StockMasterEntry>{};
       final currentPrices = <String, double>{};
 
-      // 交易所漲跌價差缺(例如上櫃單檔改走 FinMind 寫入)時,以前一筆收盤
+      // 交易所漲跌價差缺(例如除權息日沒拿到平盤價)時,以前一筆收盤
       // 推回價差:今日損益要「收盤 − 價差」當昨收
       final previousCloses = await _previousCloses(pricesResult);
       if (!_active) return;

@@ -3,7 +3,6 @@
 // 上櫃只在這批有文字標記（除息／除權／除權息）的列時，才抓 exDailyQ 單日的
 // 「開始交易基準價」；需要的列一列都對不上（含回空清單）視同抓取失敗
 // （例外一）。兩市場的狀態各自獨立。真 in-memory DB、mock client。
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -11,7 +10,6 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
@@ -22,13 +20,10 @@ class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
-
 void main() {
   late AppDatabase db;
   late MockTwseClient twse;
   late MockTpexClient tpex;
-  late MockFinMindClient finMind;
   late PriceRepository repo;
   late MarketDayFetchLedger ledger;
   final day = DateContext.normalize(DateTime(2026, 10, 27));
@@ -95,7 +90,6 @@ void main() {
     ]);
     twse = MockTwseClient();
     tpex = MockTpexClient();
-    finMind = MockFinMindClient();
     when(
       () => twse.getAllDailyPrices(date: any(named: 'date')),
     ).thenAnswer((_) async => []);
@@ -108,7 +102,6 @@ void main() {
     ).thenAnswer((_) async => []);
     repo = PriceRepository(
       database: db,
-      finMindClient: finMind,
       twseClient: twse,
       tpexClient: tpex,
       basePriceDelay: Duration.zero,
@@ -419,63 +412,6 @@ void main() {
       expect(s.missing, 1);
       expect(s.withheld, isFalse);
       expect(ledger.recorded.map((e) => e.market), contains(MarketCode.tpex));
-    });
-  });
-
-  group('syncStockPrices（上櫃 FinMind，沒帶漲跌欄）', () {
-    FinMindDailyPrice fm(double close) => FinMindDailyPrice(
-      stockId: '9911',
-      date: '2026-10-27',
-      open: close,
-      high: close,
-      low: close,
-      close: close,
-      volume: 1000,
-    );
-
-    Future<void> seed() => db.insertPrices([
-      DailyPriceCompanion.insert(
-        symbol: '9911',
-        date: day,
-        close: const Value(32.12),
-        basePrice: const Value(32.44),
-      ),
-    ]);
-
-    test('🚨 覆寫已有平盤價的列：收盤沒變 → 正確值不變（驗證第 4 點）', () async {
-      await seed();
-      when(
-        () => finMind.getDailyPrices(
-          stockId: '9911',
-          startDate: '2026-10-01',
-          endDate: '2026-10-31',
-        ),
-      ).thenAnswer((_) async => [fm(32.12)]);
-      await repo.syncStockPrices(
-        '9911',
-        startDate: DateTime(2026, 10, 1),
-        endDate: DateTime(2026, 10, 31),
-      );
-      final a = await price('9911');
-      expect((a.priceChange, a.basePrice), (-0.32, 32.44));
-    });
-
-    test('收盤變了 → 用保留的平盤價與新收盤重算', () async {
-      await seed();
-      when(
-        () => finMind.getDailyPrices(
-          stockId: '9911',
-          startDate: '2026-10-01',
-          endDate: '2026-10-31',
-        ),
-      ).thenAnswer((_) async => [fm(32.5)]);
-      await repo.syncStockPrices(
-        '9911',
-        startDate: DateTime(2026, 10, 1),
-        endDate: DateTime(2026, 10, 31),
-      );
-      final a = await price('9911');
-      expect((a.priceChange, a.basePrice), (0.06, 32.44));
     });
   });
 }

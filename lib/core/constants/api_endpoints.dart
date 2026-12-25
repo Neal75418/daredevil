@@ -177,6 +177,11 @@ abstract final class ApiEndpoints {
   /// 回傳近月每日指數資料，日期格式 YYYYMMDD
   static const String tpexIndex = '$tpexOpenApiBaseUrl/v1/tpex_index';
 
+  /// 櫃買指數月查詢（開高低收、漲跌）
+  ///
+  /// 帶 `date=YYYY/MM/DD` 回那一整個月；沒有資料的月份回 0 列。
+  static const String tpexIndexMonth = '/www/zh-tw/indexInfo/inx';
+
   /// TPEx 上櫃除權除息預告表——帶確定除權息交易日
   static const String tpexExRightPreannouncement =
       '$tpexOpenApiBaseUrl/v1/tpex_exright_prepost';

@@ -602,7 +602,7 @@ void main() {
   // Stage 1 TPEx-batch refactor: prices phase 拆 TWSE / TPEx
   //
   // 確保正確性的核心測試：依市場分流是否真的走對路徑、
-  // TPEx 不再呼叫 syncStockPrices（per-symbol FinMind 路徑）。
+  // TPEx 不再呼叫 syncStockPrices（逐檔的路徑）。
   // ============================================================
   group('Backfiller TPEx batch path', () {
     test(

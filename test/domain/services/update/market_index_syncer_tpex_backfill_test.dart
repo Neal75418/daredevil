@@ -1,20 +1,16 @@
-// 櫃買指數歷史一次性回補（FinMind TaiwanStockPrice data_id=TPEx）
+// 櫃買指數歷史回補（櫃買中心月查詢，一個月一個請求）
 //
-// TPEx 官方 OpenAPI 不支援日期參數、只回傳近月資料——櫃買指數位階
-// （MA60）過去只能靠每日同步自然累積（~2 個多月）。FinMind 的
-// TaiwanStockPrice 以 `TPEx` 為 data_id 可一次拉整年日線，且數值與
-// 官方 TPEx OpenAPI 分毫不差（2026-07-22 實測 368.53/381.96 逐筆吻合）。
-//
-// 配額設計：整段回補=1 次 API 呼叫；達目標深度後前置檢查短路 → 穩態
-// 零呼叫。fail-soft 由 sync() 包裹（與 backfillDeepHistory 同慣例）。
+// 每日同步的 OpenAPI 只給近月，櫃買指數位階（MA60）要靠這裡補歷史。
+// 資料夠的月份不打；失敗由 sync() 吸收，與 backfillDeepHistory 同慣例。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
+import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/services/update/market_index_syncer.dart';
 
@@ -22,7 +18,7 @@ class MockAppDatabase extends Mock implements AppDatabase {}
 
 class MockTwseClient extends Mock implements TwseClient {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
+class MockTpexClient extends Mock implements TpexClient {}
 
 class _FixedClock implements AppClock {
   _FixedClock(this._now);
@@ -34,10 +30,14 @@ class _FixedClock implements AppClock {
 void main() {
   setUpAll(() => registerFallbackValue(DateTime(2020)));
 
-  final now = DateTime(2026, 7, 22);
+  final now = DateTime(2026, 7, 22, 15, 30);
+  // 370 個日曆天前
+  final target = DateTime(2025, 7, 17);
+  // 新到舊
+  final windowMonths = [for (var i = 0; i <= 12; i++) DateTime(2026, 7 - i)];
   late MockAppDatabase mockDb;
   late MockTwseClient mockTwse;
-  late MockFinMindClient mockFinMind;
+  late MockTpexClient mockTpex;
   late MarketIndexSyncer syncer;
 
   MarketIndexEntry entry(String name, DateTime date, {double close = 380}) {
@@ -52,26 +52,35 @@ void main() {
     );
   }
 
-  FinMindDailyPrice price(String date, double close) {
-    return FinMindDailyPrice(
-      stockId: 'TPEx',
-      date: date,
-      open: close,
-      high: close,
-      low: close,
-      close: close,
-      volume: 0,
-    );
-  }
+  TwseMarketIndex index(DateTime date) => TwseMarketIndex(
+    date: date,
+    name: MarketIndexNames.tpexIndex,
+    close: 102,
+    change: 2,
+    changePercent: 2,
+  );
+
+  /// [month] 在回補窗內（到昨天為止）的交易日
+  List<DateTime> tradingDays(DateTime month) => [
+    for (
+      var d = DateTime(month.year, month.month);
+      d.month == month.month;
+      d = DateTime(d.year, d.month, d.day + 1)
+    )
+      if (!d.isBefore(target) &&
+          d.isBefore(DateTime(2026, 7, 22)) &&
+          TaiwanCalendar.isTradingDay(d))
+        d,
+  ];
 
   setUp(() {
     mockDb = MockAppDatabase();
     mockTwse = MockTwseClient();
-    mockFinMind = MockFinMindClient();
+    mockTpex = MockTpexClient();
     syncer = MarketIndexSyncer(
       database: mockDb,
       twseClient: mockTwse,
-      finMindClient: mockFinMind,
+      tpexClient: mockTpex,
       clock: _FixedClock(now),
       requestDelay: Duration.zero,
     );
@@ -79,121 +88,194 @@ void main() {
     when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer(
       (_) async => {DateTime(2026, 7, 20): 50000, DateTime(2026, 7, 21): 50100},
     );
+    when(() => mockTpex.getTpexIndexMonth(any())).thenAnswer(
+      (inv) async => [index(inv.positionalArguments.single as DateTime)],
+    );
   });
 
-  void stubTpexHistory(List<MarketIndexEntry> rows) {
+  void stubStored(Iterable<DateTime> days) {
     when(
       () => mockDb.getIndexHistoryBatch(
         [MarketIndexNames.tpexIndex],
         days: any(named: 'days'),
         now: any(named: 'now'),
       ),
-    ).thenAnswer((_) async => {MarketIndexNames.tpexIndex: rows});
+    ).thenAnswer(
+      (_) async => {
+        MarketIndexNames.tpexIndex: [
+          for (final d in days) entry(MarketIndexNames.tpexIndex, d),
+        ],
+      },
+    );
   }
 
+  List<DateTime> requested() => [
+    ...verify(
+      () => mockTpex.getTpexIndexMonth(captureAny()),
+    ).captured.cast<DateTime>(),
+  ];
+
   group('backfillTpexIndexHistory', () {
-    test('已達目標深度 → 零 API 呼叫（穩態不耗配額）', () async {
-      // 最早一筆已早於目標深度（370 日曆天前）
-      stubTpexHistory([
-        entry(
-          MarketIndexNames.tpexIndex,
-          now.subtract(const Duration(days: 380)),
-        ),
-        entry(MarketIndexNames.tpexIndex, now),
-      ]);
+    test('每個月都有資料 → 不發請求', () async {
+      stubStored(windowMonths.expand(tradingDays));
 
-      final count = await syncer.backfillTpexIndexHistory();
-
-      expect(count, 0);
-      verifyNever(
-        () => mockFinMind.getDailyPrices(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      );
+      expect(await syncer.backfillTpexIndexHistory(), 0);
+      verifyNever(() => mockTpex.getTpexIndexMonth(any()));
     });
 
-    test('深度不足 → 恰好一次 API 呼叫、首筆無基期跳過、漲跌算對', () async {
-      stubTpexHistory([
-        entry(MarketIndexNames.tpexIndex, DateTime(2026, 7, 1)),
-        entry(MarketIndexNames.tpexIndex, DateTime(2026, 7, 21)),
+    test('DB 全空 → 由新到舊一個月一次，寫入官方的收盤與漲跌', () async {
+      stubStored(const []);
+
+      expect(await syncer.backfillTpexIndexHistory(), 13);
+      expect(requested(), windowMonths);
+      final written = verify(
+        () => mockDb.upsertMarketIndices(captureAny()),
+      ).captured.cast<List<MarketIndexCompanion>>().expand((c) => c).toList();
+      expect(written.map((c) => c.date.value), windowMonths);
+      expect(written.first.name.value, MarketIndexNames.tpexIndex);
+      expect(written.first.close.value, 102);
+      expect(written.first.change.value, 2);
+    });
+
+    test('只補資料不足的月份：上次中斷的地方與中間的洞', () async {
+      stubStored(
+        windowMonths
+            .where(
+              (m) =>
+                  m != DateTime(2026, 2) &&
+                  m != DateTime(2025, 7) &&
+                  m != DateTime(2025, 8),
+            )
+            .expand(tradingDays),
+      );
+
+      await syncer.backfillTpexIndexHistory();
+
+      expect(requested(), [
+        DateTime(2026, 2),
+        DateTime(2025, 8),
+        DateTime(2025, 7),
       ]);
-      when(
-        () => mockFinMind.getDailyPrices(
-          stockId: 'TPEx',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer(
-        (_) async => [
-          price('2025-08-01', 100.0),
-          price('2025-08-04', 102.0),
-          price('2025-08-05', 101.0),
+    });
+
+    test('一個月缺 3 天以上才補', () async {
+      final march = tradingDays(DateTime(2026, 3));
+      expect(march, hasLength(22));
+      final others = windowMonths
+          .where((m) => m != DateTime(2026, 3))
+          .expand(tradingDays);
+
+      stubStored([...others, ...march.take(20)]);
+      expect(await syncer.backfillTpexIndexHistory(), 0);
+      verifyNever(() => mockTpex.getTpexIndexMonth(any()));
+
+      stubStored([...others, ...march.take(19)]);
+      await syncer.backfillTpexIndexHistory();
+      expect(requested(), [DateTime(2026, 3)]);
+    });
+
+    test('補完再跑一次不發請求（真的資料庫）', () async {
+      final db = AppDatabase.forTesting();
+      addTearDown(db.close);
+      when(() => mockTpex.getTpexIndexMonth(any())).thenAnswer(
+        (inv) async => [
+          for (final d in tradingDays(
+            inv.positionalArguments.single as DateTime,
+          ))
+            index(d),
         ],
       );
+      final real = MarketIndexSyncer(
+        database: db,
+        twseClient: mockTwse,
+        tpexClient: mockTpex,
+        clock: _FixedClock(now),
+        requestDelay: Duration.zero,
+      );
 
-      final count = await syncer.backfillTpexIndexHistory();
-
-      expect(count, 2); // 3 筆輸入 → 首筆無前日基期，寫入 2 筆
-      verify(
-        () => mockFinMind.getDailyPrices(
-          stockId: 'TPEx',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).called(1);
-
-      final companions =
-          verify(() => mockDb.upsertMarketIndices(captureAny())).captured.single
-              as List<MarketIndexCompanion>;
-      expect(companions, hasLength(2));
-      expect(companions[0].name.value, MarketIndexNames.tpexIndex);
-      expect(companions[0].date.value, DateTime(2025, 8, 4));
-      expect(companions[0].close.value, 102.0);
-      expect(companions[0].change.value, closeTo(2.0, 1e-9));
-      expect(companions[0].changePercent.value, closeTo(2.0, 1e-9));
-      expect(companions[1].change.value, closeTo(-1.0, 1e-9));
       expect(
-        companions[1].changePercent.value,
-        closeTo(-1.0 / 102.0 * 100, 1e-9),
+        await real.backfillTpexIndexHistory(),
+        windowMonths.expand(tradingDays).length,
       );
+      expect(requested(), windowMonths);
+
+      expect(await real.backfillTpexIndexHistory(), 0);
+      verifyNever(() => mockTpex.getTpexIndexMonth(any()));
     });
 
-    test('DB 全空（fresh install）→ 照樣回補', () async {
-      stubTpexHistory(const []);
-      when(
-        () => mockFinMind.getDailyPrices(
-          stockId: 'TPEx',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer(
-        (_) async => [price('2025-08-01', 100.0), price('2025-08-04', 102.0)],
-      );
+    test('每個月之間照 requestDelay 間隔', () async {
+      const delay = Duration(milliseconds: 60);
+      final requestedAt = <Duration>[];
+      final watch = Stopwatch()..start();
+      stubStored(windowMonths.skip(2).expand(tradingDays));
+      when(() => mockTpex.getTpexIndexMonth(any())).thenAnswer((_) async {
+        requestedAt.add(watch.elapsed);
+        return const [];
+      });
 
-      final count = await syncer.backfillTpexIndexHistory();
+      await MarketIndexSyncer(
+        database: mockDb,
+        twseClient: mockTwse,
+        tpexClient: mockTpex,
+        clock: _FixedClock(now),
+        requestDelay: delay,
+      ).backfillTpexIndexHistory();
 
-      expect(count, 1);
+      expect(requestedAt, hasLength(2));
+      expect(requestedAt[1] - requestedAt[0], greaterThanOrEqualTo(delay));
     });
 
-    test('回應不足 2 筆 → 不寫入、回 0', () async {
-      stubTpexHistory(const []);
+    test('今天還沒公布，不算缺', () async {
+      expect(TaiwanCalendar.isTradingDay(now), isTrue);
+      stubStored([
+        ...windowMonths.skip(1).expand(tradingDays),
+        ...tradingDays(DateTime(2026, 7)).skip(2),
+      ]);
+
+      expect(await syncer.backfillTpexIndexHistory(), 0);
+      verifyNever(() => mockTpex.getTpexIndexMonth(any()));
+    });
+
+    test('一個月的內容不對 → 跳過、其餘照補', () async {
+      stubStored(const []);
       when(
-        () => mockFinMind.getDailyPrices(
-          stockId: 'TPEx',
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenAnswer((_) async => [price('2025-08-01', 100.0)]);
+        () => mockTpex.getTpexIndexMonth(DateTime(2026, 5)),
+      ).thenAnswer((_) async => throw const ApiException('回應不可信', 200));
 
-      final count = await syncer.backfillTpexIndexHistory();
+      expect(await syncer.backfillTpexIndexHistory(), 12);
+      expect(requested(), windowMonths);
+    });
 
-      expect(count, 0);
+    test('沒有資料的月份不寫入', () async {
+      stubStored(const []);
+      when(
+        () => mockTpex.getTpexIndexMonth(any()),
+      ).thenAnswer((_) async => const []);
+
+      expect(await syncer.backfillTpexIndexHistory(), 0);
       verifyNever(() => mockDb.upsertMarketIndices(any()));
     });
 
-    test('未注入 FinMind client → 0、不炸', () async {
+    for (final error in const [
+      NetworkException('斷線'),
+      RateLimitException('限流'),
+    ]) {
+      test('${error.runtimeType} → 立刻停並往上拋，已抓到的留著', () async {
+        stubStored(const []);
+        when(
+          () => mockTpex.getTpexIndexMonth(DateTime(2026, 5)),
+        ).thenAnswer((_) async => throw error);
+
+        await expectLater(
+          syncer.backfillTpexIndexHistory(),
+          throwsA(same(error)),
+        );
+        expect(requested(), windowMonths.take(3));
+        verify(() => mockDb.upsertMarketIndices(any())).called(2);
+      });
+    }
+
+    test('沒有注入櫃買 client → 0、不炸', () async {
       final bare = MarketIndexSyncer(
         database: mockDb,
         twseClient: mockTwse,
@@ -201,22 +283,6 @@ void main() {
         requestDelay: Duration.zero,
       );
       expect(await bare.backfillTpexIndexHistory(), 0);
-    });
-
-    test('RateLimitException 往上拋（由 sync 的 fail-soft 吸收）', () async {
-      stubTpexHistory(const []);
-      when(
-        () => mockFinMind.getDailyPrices(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException('quota'));
-
-      expect(
-        () => syncer.backfillTpexIndexHistory(),
-        throwsA(isA<RateLimitException>()),
-      );
     });
   });
 
@@ -243,17 +309,15 @@ void main() {
                   ],
         };
       });
+      when(() => mockTpex.getTpexIndex()).thenAnswer((_) async => []);
       when(
-        () => mockFinMind.getDailyPrices(
-          stockId: any(named: 'stockId'),
-          startDate: any(named: 'startDate'),
-          endDate: any(named: 'endDate'),
-        ),
-      ).thenThrow(const RateLimitException('quota'));
+        () => mockTpex.getTpexIndexMonth(any()),
+      ).thenAnswer((_) async => throw const RateLimitException('限流'));
 
       // 不應丟出例外（fail-soft）；1 筆是回補之前寫入的含息報酬指數
       final synced = await syncer.sync();
       expect(synced, 1);
+      verify(() => mockTpex.getTpexIndexMonth(any())).called(1);
     });
   });
 }

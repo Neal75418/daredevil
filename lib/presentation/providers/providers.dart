@@ -221,11 +221,10 @@ final stockRepositoryProvider = Provider<StockRepository>((ref) {
 });
 
 /// 價格資料儲存庫 Provider
-/// 使用 TWSE/TPEX 取得每日價格，使用 FinMind 取得歷史資料
+/// 每日與歷史價格都來自 TWSE／TPEX
 final priceRepositoryProvider = Provider<PriceRepository>((ref) {
   return PriceRepository(
     database: ref.watch(databaseProvider),
-    finMindClient: ref.watch(finMindClientProvider),
     twseClient: ref.watch(twseClientProvider),
     tpexClient: ref.watch(tpexClientProvider),
   );

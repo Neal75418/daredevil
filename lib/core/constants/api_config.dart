@@ -330,6 +330,12 @@ abstract final class ApiConfig {
   /// 的日曆/交易日換算慣例一致。
   static const int indexBackfillTargetCalendarDays = 370;
 
+  /// 櫃買指數一個月最多缺幾個交易日而不重抓那個月
+  ///
+  /// 日曆漏標的休市日（颱風停市）來源沒有資料，永遠算缺；不容忍的話每輪都會
+  /// 重抓那個月。
+  static const int tpexIndexMonthMaxMissingDays = 2;
+
   // ==================================================
   // 排程設定
   // ==================================================

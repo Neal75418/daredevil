@@ -8,7 +8,6 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/models/extensions/dto_extensions.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 
@@ -24,8 +23,8 @@ import 'package:daredevil/data/remote/twse_client.dart';
 /// - [backfillDeepHistory] 分批回補至 ~370 天（~250 交易日）深度，解鎖
 ///   大盤位階所需的 MA60（60 交易日）長窗——DB 清空後只剩近期 API 回應窗
 ///   （~42 天），不足 MA60，且僅靠每日累積需近一年才能自然補齊。
-/// - [backfillTpexIndexHistory] 櫃買指數同深度回補（FinMind 單次呼叫，
-///   官方 TPEx 端點無歷史查詢能力）。
+/// - [backfillTpexIndexHistory] 櫃買指數同深度回補（櫃買中心月查詢，一個月
+///   一個請求）。
 ///
 /// ## 已知邊界：深度回補內部缺口不重訪（設計接受，非缺陷）
 ///
@@ -45,7 +44,6 @@ class MarketIndexSyncer {
     required AppDatabase database,
     required TwseClient twseClient,
     TpexClient? tpexClient,
-    FinMindClient? finMindClient,
     AppClock clock = const SystemClock(),
     Duration requestDelay = const Duration(
       milliseconds: ApiConfig.syncerBatchDelayMs,
@@ -53,14 +51,12 @@ class MarketIndexSyncer {
   }) : _db = database,
        _twse = twseClient,
        _tpex = tpexClient,
-       _finMind = finMindClient,
        _clock = clock,
        _requestDelay = requestDelay;
 
   final AppDatabase _db;
   final TwseClient _twse;
   final TpexClient? _tpex;
-  final FinMindClient? _finMind;
   final AppClock _clock;
 
   /// DB 中指數筆數低於此值時，自動觸發回補
@@ -71,7 +67,7 @@ class MarketIndexSyncer {
   static const _backfillThreshold = 20;
 
   /// 回補天數（日曆天，包含非交易日）。45 ≈ ~20 個交易日，足夠走勢圖。
-  /// 逐日查 TWSE MI_INDEX（免費、含加權與各產業類指數），不耗 FinMind 配額。
+  /// 逐日查 TWSE MI_INDEX（含加權與各產業類指數）。
   static const _backfillCalendarDays = 45;
 
   /// 查詢 DB 時額外加入的緩衝天數，確保不遺漏邊界資料
@@ -166,7 +162,7 @@ class MarketIndexSyncer {
       AppLogger.warning('MarketIndexSyncer', '指數深度回補失敗，不影響當日同步', e);
     }
 
-    // 櫃買指數歷史一次性回補（同上 fail-safe 慣例）
+    // 櫃買指數歷史回補（同上 fail-safe 慣例）
     try {
       await backfillTpexIndexHistory();
     } catch (e) {
@@ -174,81 +170,85 @@ class MarketIndexSyncer {
     }
   }
 
-  /// 櫃買指數歷史一次性回補（解鎖櫃買位階 MA60 所需深度）
+  /// 櫃買指數歷史回補（解鎖櫃買位階 MA60 所需深度）
   ///
-  /// TPEx 官方 OpenAPI 不支援日期參數、只回傳近月資料（見
-  /// [backfillDeepHistory] doc 的端點調查註記）——過去只能靠每日同步
-  /// 自然累積（~2 個多月才夠 MA60）。FinMind `TaiwanStockPrice` 以
-  /// `TPEx` 為 data_id 可**一次**拉整年日線，且數值與官方 TPEx OpenAPI
-  /// 分毫不差（2026-07-22 實測 368.53/381.96 逐筆吻合）。
+  /// 每日同步的 OpenAPI 只給近月，更早的由櫃買中心的月查詢補。回補窗
+  /// （[ApiConfig.indexBackfillTargetCalendarDays]）內，缺的交易日超過
+  /// [ApiConfig.tpexIndexMonthMaxMissingDays] 天的月份才查，由新到舊、一個月
+  /// 一個請求：中斷了下次從缺的月份接著補，中間缺的月份也會補。
   ///
-  /// 配額：整段回補＝**1 次** FinMind 呼叫；最早一筆達
-  /// [ApiConfig.indexBackfillTargetCalendarDays] 深度後前置檢查短路 →
-  /// 穩態零呼叫。漲跌／漲跌幅由相鄰收盤推算（FinMind 該資料集無
-  /// spread 欄位可信賴），首筆無前日基期故略過。
-  ///
-  /// Idempotent：(date, name) UNIQUE upsert，與官方來源同日重複寫入
-  /// 無害（數值一致）。例外一律往上拋，由 [sync] 的 fail-soft
-  /// try/catch 吸收（與 [backfillDeepHistory] 同慣例）。
+  /// 內容不對的月份跳過、其餘照補；限流與連不上往上拋，已寫入的留著。例外
+  /// 都由 [sync] 的 fail-soft try/catch 吸收。
   Future<int> backfillTpexIndexHistory() async {
-    final finMind = _finMind;
-    if (finMind == null) return 0;
+    final tpex = _tpex;
+    if (tpex == null) return 0;
     final now = _clock.now();
+    final today = DateContext.normalize(now);
+    final targetDay = DateContext.normalize(
+      now.subtract(
+        const Duration(days: ApiConfig.indexBackfillTargetCalendarDays),
+      ),
+    );
 
     final existing = await _db.getIndexHistoryBatch(
       [MarketIndexNames.tpexIndex],
       days: ApiConfig.indexBackfillTargetCalendarDays + _queryBufferDays,
       now: now,
     );
-    final rows = existing[MarketIndexNames.tpexIndex] ?? const [];
-    final targetDay = DateContext.normalize(
-      now.subtract(
-        const Duration(days: ApiConfig.indexBackfillTargetCalendarDays),
-      ),
-    );
-    if (rows.isNotEmpty &&
-        !DateContext.normalize(rows.first.date).isAfter(targetDay)) {
-      AppLogger.debug('MarketIndexSyncer', '櫃買指數歷史已達目標深度，略過');
-      return 0;
-    }
+    final stored = {
+      for (final row in existing[MarketIndexNames.tpexIndex] ?? const [])
+        DateContext.normalize(row.date),
+    };
 
-    final prices = await finMind.getDailyPrices(
-      stockId: 'TPEx',
-      startDate: DateContext.formatYmd(targetDay),
-      endDate: DateContext.formatYmd(now),
-    );
-    final valid = prices.where((p) => p.close != null).toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
-    if (valid.length < 2) {
-      AppLogger.warning(
-        'MarketIndexSyncer',
-        '櫃買指數歷史回補: FinMind 回應不足（${valid.length} 筆），略過',
-      );
-      return 0;
+    final months = <DateTime>[];
+    for (
+      var month = DateTime(today.year, today.month);
+      !month.isBefore(DateTime(targetDay.year, targetDay.month));
+      month = DateTime(month.year, month.month - 1)
+    ) {
+      var missing = 0;
+      for (
+        var day = month;
+        day.month == month.month;
+        day = DateTime(day.year, day.month, day.day + 1)
+      ) {
+        if (day.isBefore(targetDay) || !day.isBefore(today)) continue;
+        if (!TaiwanCalendar.isTradingDay(day)) continue;
+        if (!stored.contains(day)) missing++;
+      }
+      if (missing > ApiConfig.tpexIndexMonthMaxMissingDays) months.add(month);
     }
+    if (months.isEmpty) return 0;
 
-    final companions = <MarketIndexCompanion>[];
-    for (var i = 1; i < valid.length; i++) {
-      final prevClose = valid[i - 1].close!;
-      final cur = valid[i];
-      if (prevClose == 0) continue;
-      final change = cur.close! - prevClose;
-      companions.add(
-        MarketIndexCompanion.insert(
-          date: DateTime.parse(cur.date),
-          name: MarketIndexNames.tpexIndex,
-          close: cur.close!,
-          change: change,
-          changePercent: change / prevClose * 100,
-        ),
-      );
+    var inserted = 0;
+    for (final (i, month) in months.indexed) {
+      if (i > 0) await Future.delayed(_requestDelay);
+      try {
+        final indices = await tpex.getTpexIndexMonth(month);
+        if (indices.isEmpty) {
+          AppLogger.warning(
+            'MarketIndexSyncer',
+            '櫃買指數 ${month.year}/${month.month} 沒有資料',
+          );
+          continue;
+        }
+        await _db.upsertMarketIndices([
+          for (final index in indices) index.toDatabaseCompanion(),
+        ]);
+        inserted += indices.length;
+      } on ApiException catch (e) {
+        AppLogger.warning(
+          'MarketIndexSyncer',
+          '櫃買指數 ${month.year}/${month.month} 內容不對，跳過',
+          e,
+        );
+      }
     }
-    await _db.upsertMarketIndices(companions);
     AppLogger.info(
       'MarketIndexSyncer',
-      '櫃買指數歷史回補完成: ${companions.length} 筆（1 次 API 呼叫）',
+      '櫃買指數歷史回補: $inserted 筆（${months.length} 個月）',
     );
-    return companions.length;
+    return inserted;
   }
 
   /// 回補近 [_backfillCalendarDays] 天的歷史指數資料
@@ -316,8 +316,8 @@ class MarketIndexSyncer {
   /// 一致，故以它為代表判斷回補起點與既有覆蓋，無需逐指數查詢。
   ///
   /// **僅 TWSE**：TPEx 櫃買指數 OpenAPI（[TpexClient.getTpexIndex]）不支援
-  /// date 參數、只回傳近月資料，無法逐日回補歷史（見 class doc）。櫃買指數
-  /// 的歷史深度改由 [backfillTpexIndexHistory]（FinMind，單次呼叫）承接。
+  /// date 參數、只回傳近月資料。櫃買指數的歷史由 [backfillTpexIndexHistory]
+  /// 承接。
   ///
   /// Idempotent：與 [backfill] 共用 (date, name) UNIQUE upsert，重複執行
   /// 安全。呼叫端（[sync]）以 try/catch 完整包裹本方法，任何例外（含

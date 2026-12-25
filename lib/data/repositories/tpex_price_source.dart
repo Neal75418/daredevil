@@ -3,73 +3,18 @@ import 'package:drift/drift.dart';
 import 'package:daredevil/core/constants/industry_names.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/stock_patterns.dart';
-import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
-import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/repositories/price_candidate_filter.dart';
 
 /// TPEX 上櫃股票價格資料來源
 ///
-/// 全市場資料使用 TPEX Open Data，單檔歷史使用 FinMind API。
+/// 只有整個市場一天一次的抓取，沒有逐檔歷史。
 class TpexPriceSource {
-  TpexPriceSource({required TpexClient client, required FinMindClient finMind})
-    : _client = client,
-      _finMind = finMind;
+  TpexPriceSource({required TpexClient client}) : _client = client;
 
   final TpexClient _client;
-  final FinMindClient _finMind;
-
-  /// 從 FinMind API 取得單檔上櫃股票價格
-  Future<List<DailyPriceCompanion>> fetchSingleStockPrices({
-    required String symbol,
-    required DateTime startDate,
-    required DateTime endDate,
-  }) async {
-    try {
-      final data = await _finMind.getDailyPrices(
-        stockId: symbol,
-        startDate: DateContext.formatYmd(startDate),
-        endDate: DateContext.formatYmd(endDate),
-      );
-
-      if (data.isEmpty) return [];
-
-      final entries = <DailyPriceCompanion>[];
-      for (final price in data) {
-        final date = DateTime.tryParse(price.date);
-        if (date == null) {
-          AppLogger.warning(
-            'TpexPriceSource',
-            '上櫃價格日期解析失敗，跳過: $symbol, date=${price.date}',
-          );
-          continue;
-        }
-        entries.add(
-          DailyPriceCompanion.insert(
-            symbol: symbol,
-            date: date,
-            open: Value(price.open),
-            high: Value(price.high),
-            low: Value(price.low),
-            close: Value(price.close),
-            volume: Value(price.volume),
-          ),
-        );
-      }
-
-      return entries;
-    } on RateLimitException {
-      AppLogger.warning('TpexPriceSource', '$symbol: 上櫃價格同步觸發 API 速率限制');
-      rethrow;
-    } on NetworkException {
-      rethrow;
-    } catch (e) {
-      throw DatabaseException('Failed to sync OTC prices for $symbol', e);
-    }
-  }
 
   /// 取得全市場上櫃股票價格
   ///

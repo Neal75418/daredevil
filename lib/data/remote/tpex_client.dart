@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/api_endpoints.dart';
+import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/core/constants/stock_patterns.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
@@ -1058,21 +1059,92 @@ class TpexClient {
       final change = double.tryParse(json['Change']?.toString() ?? '');
       if (close == null) return null;
 
-      final changeVal = change ?? 0;
-      final prevClose = close - changeVal;
-      final changePct = prevClose != 0 ? (changeVal / prevClose) * 100 : 0.0;
-
-      return TwseMarketIndex(
-        date: date,
-        name: '櫃買指數',
-        close: close,
-        change: changeVal,
-        changePercent: changePct,
-      );
+      return _tpexIndexEntry(date, close, change ?? 0);
     } catch (e) {
       AppLogger.debug(_tag, '解析櫃買指數項目失敗: $e');
       return null;
     }
+  }
+
+  static TwseMarketIndex _tpexIndexEntry(
+    DateTime date,
+    double close,
+    double change,
+  ) {
+    final prevClose = close - change;
+    return TwseMarketIndex(
+      date: date,
+      name: MarketIndexNames.tpexIndex,
+      close: close,
+      change: change,
+      changePercent: prevClose != 0 ? change / prevClose * 100 : 0,
+    );
+  }
+
+  /// [month] 那個月的櫃買指數，舊到新；沒有資料的月份回空清單
+  ///
+  /// 回應不可信（不是要的那個月、筆數與 totalCount 不符、缺欄位、有任何
+  /// 一列讀不懂）時拋 [ApiException]，不回半套。
+  Future<List<TwseMarketIndex>> getTpexIndexMonth(DateTime month) {
+    return MarketClientMixin.executeRequest(_tag, '櫃買指數月查詢', () async {
+      final first = DateTime(month.year, month.month);
+      final response = await _dio.get(
+        ApiEndpoints.tpexIndexMonth,
+        queryParameters: {
+          'date': TwParseUtils.formatDateSlash(first),
+          'response': 'json',
+        },
+      );
+      final data = response.statusCode == 200
+          ? MarketClientMixin.decodeResponseData(response.data, _tag, '櫃買指數月查詢')
+          : null;
+      final results = data == null ? null : _parseTpexIndexMonth(data, first);
+      if (results == null) {
+        throw ApiException(
+          '$_tag 櫃買指數月查詢: 回應不可信 (${TwParseUtils.formatDateYmd(first)})',
+          response.statusCode,
+        );
+      }
+      return results;
+    });
+  }
+
+  static List<TwseMarketIndex>? _parseTpexIndexMonth(
+    Map<dynamic, dynamic> json,
+    DateTime first,
+  ) {
+    if (json['stat']?.toString().toLowerCase() != 'ok') return null;
+    if (json['date']?.toString() != TwParseUtils.formatDateCompact(first)) {
+      return null;
+    }
+    final tables = json['tables'];
+    if (tables is! List || tables.isEmpty || tables.first is! Map) return null;
+    final table = tables.first as Map<dynamic, dynamic>;
+    final rawFields = table['fields'];
+    final rows = table['data'];
+    if (rawFields is! List || rows is! List) return null;
+    if (int.tryParse(table['totalCount']?.toString() ?? '') != rows.length) {
+      return null;
+    }
+    final fields = rawFields.map((f) => f.toString().trim()).toList();
+    final cols = [
+      for (final name in const ['日期', '收市', '漲/跌']) fields.indexOf(name),
+    ];
+    if (cols.any((i) => i < 0)) return null;
+
+    final results = <TwseMarketIndex>[];
+    for (final row in rows) {
+      if (row is! List || row.length < fields.length) return null;
+      final date = TwParseUtils.parseAdDateOrNull(
+        row[cols[0]].toString().replaceAll('/', ''),
+      );
+      final close = TwParseUtils.parsePrice(row[cols[1]]);
+      final change = TwParseUtils.parseFormattedDouble(row[cols[2]]);
+      if (date == null || close == null || change == null) return null;
+      if (date.year != first.year || date.month != first.month) return null;
+      results.add(_tpexIndexEntry(date, close, change));
+    }
+    return results..sort((a, b) => a.date.compareTo(b.date));
   }
 
   /// 取得上櫃公司每月營業收入彙總表

@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/heatmap_params.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/tpex_price_source.dart';
@@ -19,8 +18,6 @@ import 'package:daredevil/presentation/providers/mode_recommendation_provider.da
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 void main() {
   final day = DateTime(2026, 12, 24);
@@ -61,10 +58,9 @@ void main() {
   });
 
   test('上櫃 ETF 標「上櫃ETF」；公司不帶產業', () {
-    final entries =
-        TpexPriceSource(client: MockTpexClient(), finMind: MockFinMindClient())
-            .processDailyPrices([tpex('006201', '元大富櫃50'), tpex('5483', '中美晶')])
-            .stockEntries;
+    final entries = TpexPriceSource(client: MockTpexClient())
+        .processDailyPrices([tpex('006201', '元大富櫃50'), tpex('5483', '中美晶')])
+        .stockEntries;
     final bySymbol = {for (final e in entries) e.symbol.value: e};
     final label = bySymbol['006201']!.industry;
     expect(label.present ? label.value : '沒有寫', '上櫃ETF');

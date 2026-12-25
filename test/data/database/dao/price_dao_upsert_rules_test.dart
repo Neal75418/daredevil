@@ -130,7 +130,7 @@ void main() {
       () async {
         // 帶漲跌欄的寫入在 Dart 端（_withInsertPriceChange）就已把收盤 null 的漲跌設成 null；
         // SQL 第 0 條擋的是這個情境：第 3 條的 `old.close IS excluded.close` 對 NULL IS NULL 為真，會把舊的 0 留下來。
-        // 目前 lib 裡沒有寫入端會送「不帶漲跌欄＋收盤 null」（不帶漲跌欄的只有 FinMind 兩條路徑，
+        // 目前 lib 裡沒有寫入端會送「不帶漲跌欄＋收盤 null」（不帶漲跌欄的只有 tool/backfill 的 FinMind 路徑，
         // FinMindDailyPrice.fromJson 遇收盤 null／0 會拋），這條是給日後新寫入端的防線
         await db.insertPrices([row(close: 10, change: const Value(0.0))]);
         await db.customStatement(

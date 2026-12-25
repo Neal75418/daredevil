@@ -9,7 +9,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
@@ -18,8 +17,6 @@ import 'package:daredevil/data/repositories/price_repository.dart';
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 void main() {
   late AppDatabase db;
@@ -84,7 +81,6 @@ void main() {
     ).thenAnswer((_) async => {'1101': 10, '1102': 10});
     repo = PriceRepository(
       database: db,
-      finMindClient: MockFinMindClient(),
       twseClient: twse,
       tpexClient: tpex,
       basePriceDelay: Duration.zero,

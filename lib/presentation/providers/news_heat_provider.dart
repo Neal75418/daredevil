@@ -108,8 +108,8 @@ final newsHeatProvider = FutureProvider<NewsHeatAnalysis>((ref) async {
 
   // 漲跌幅走最輕路徑：getLatestPricesBatch 一發 SQL 拿每檔最新價，
   // calculatePriceChange 優先用 API 帶的漲跌價差（priceChange 欄位），
-  // 故不需載入歷史（傳空 map）。極少數最新價缺 priceChange 的（FinMind
-  // 回補列）算不出來 → 不進 map，UI 缺省不顯示。
+  // 故不需載入歷史（傳空 map）。極少數最新價缺 priceChange 的（例如
+  // 除權息日沒拿到平盤價）算不出來 → 不進 map，UI 缺省不顯示。
   final latestPrices = await db.getLatestPricesBatch(topSymbols);
   final priceChanges = PriceCalculator.calculatePriceChangesBatch(
     const {},

@@ -30,7 +30,10 @@ abstract class IPriceRepository {
   // 同步作業
   // ==================================================
 
-  /// 同步單一股票價格（依市場分流：上市逐月打 TWSE、上櫃整段 1 次打 FinMind）
+  /// 同步單檔**上市**股票的價格（逐月打 TWSE）
+  ///
+  /// 上櫃沒有逐檔的路徑：缺漏的日子由 [backfillTpexPricesByDate] 一次補整個
+  /// 市場，呼叫端不要傳上櫃股進來。
   Future<int> syncStockPrices(
     String symbol, {
     required DateTime startDate,
@@ -83,14 +86,11 @@ abstract class IPriceRepository {
 
   /// 用 TPEx OpenAPI batch endpoint 回補單一交易日**所有**上櫃股票價格
   ///
-  /// 用於 backfill：相較於 `syncStockPrices(symbol)` 對每檔股票分別呼叫
-  /// FinMind（per-symbol，2 年 backfill 數千 calls 必然吃光免費額度），
-  /// 本方法走 TPEx `afterTrading/dailyQuotes` 歷史端點
+  /// 每日更新補上櫃歷史價格的唯一路徑，走 TPEx `afterTrading/dailyQuotes` 歷史端點
   /// （`getAllDailyPricesHistorical`；官方口徑，含定價交易、含零股，與每日
   /// 端點 `daily_close_quotes` 相同——舊的 `afterTrading/otc` 是「不含定價、
   /// 整張」口徑，只有官方的 91–98%，已停用），**一次 call 回該日
-  /// 全部上櫃股票**。完整 2 年 backfill 從約 8000×24 ≈ 19 萬次降到約 500 次，
-  /// 且 TPEx OpenAPI 完全免費沒額度限制。
+  /// 全部上櫃股票**，不需要 token。
   ///
   /// [targetSymbols] 為要寫入 DB 的 symbol 白名單；其他從 API 回來但不在
   /// 白名單的股票（例如新上市但 stock_master 尚未同步到的）會被忽略。

@@ -12,7 +12,6 @@ import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
@@ -22,8 +21,6 @@ import 'package:daredevil/domain/repositories/price_repository.dart';
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
-
-class MockFinMindClient extends Mock implements FinMindClient {}
 
 void main() {
   late AppDatabase db;
@@ -79,7 +76,6 @@ void main() {
     ).thenAnswer((_) async => []);
     repo = PriceRepository(
       database: db,
-      finMindClient: MockFinMindClient(),
       twseClient: twse,
       tpexClient: tpex,
       basePriceDelay: Duration.zero,
@@ -327,7 +323,6 @@ void main() {
     test('請求順序：先價格、等 basePriceDelay、再 TWT84U', () async {
       final slow = PriceRepository(
         database: db,
-        finMindClient: MockFinMindClient(),
         twseClient: twse,
         tpexClient: tpex,
         basePriceDelay: const Duration(milliseconds: 200),
@@ -470,7 +465,6 @@ void main() {
       addTearDown(db2.close);
       final repo2 = PriceRepository(
         database: db2,
-        finMindClient: MockFinMindClient(),
         twseClient: twse,
         tpexClient: tpex,
         basePriceDelay: Duration.zero,

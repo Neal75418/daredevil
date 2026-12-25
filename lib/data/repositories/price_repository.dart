@@ -10,7 +10,6 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/request_deduplicator.dart';
 import 'package:daredevil/core/utils/safe_execution.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/base_price_merge.dart';
@@ -22,15 +21,11 @@ import 'package:daredevil/domain/repositories/price_repository.dart';
 
 /// 每日價格資料 Repository
 ///
-/// 主要資料來源：TWSE/TPEX Open Data（免費、無限制、全市場）
-/// 備援資料來源：FinMind（歷史資料）
-///
-/// 將市場特定的 API 呼叫與資料轉換委託給 [TwsePriceSource] 和 [TpexPriceSource]，
-/// 歷史資料不足時透過 [FinMindClient] 補齊。
+/// 資料來自證交所與櫃買中心，市場特定的 API 呼叫與資料轉換委託給
+/// [TwsePriceSource] 和 [TpexPriceSource]。
 class PriceRepository implements IPriceRepository {
   PriceRepository({
     required AppDatabase database,
-    required FinMindClient finMindClient,
     required TwseClient twseClient,
     required TpexClient tpexClient,
     AppClock clock = const SystemClock(),
@@ -39,10 +34,7 @@ class PriceRepository implements IPriceRepository {
     ),
   }) : _db = database,
        _twseSource = TwsePriceSource(client: twseClient),
-       _tpexSource = TpexPriceSource(
-         client: tpexClient,
-         finMind: finMindClient,
-       ),
+       _tpexSource = TpexPriceSource(client: tpexClient),
        _clock = clock;
 
   final AppDatabase _db;
@@ -106,10 +98,9 @@ class PriceRepository implements IPriceRepository {
     return _db.getPriceOnDate(symbol, date);
   }
 
-  /// 同步單檔股票價格歷史資料
+  /// 同步單檔上市股票的歷史價格，只抓資料庫裡缺少的月份
   ///
-  /// 上市股票使用 TWSE API，上櫃股票使用 FinMind API。
-  /// 最佳化：僅抓取 Database 中缺少的月份。
+  /// 見 [IPriceRepository.syncStockPrices]。
   @override
   Future<int> syncStockPrices(
     String symbol, {
@@ -175,23 +166,12 @@ class PriceRepository implements IPriceRepository {
         return 0;
       }
 
-      // 檢查股票市場（上市或上櫃）
-      final stock = await _db.getStock(symbol);
-      final isOtc = stock?.market == MarketCode.tpex;
-
-      // 委託給對應的市場資料來源
-      final entries = isOtc
-          ? await _tpexSource.fetchSingleStockPrices(
-              symbol: symbol,
-              startDate: startDate,
-              endDate: effectiveEndDate,
-            )
-          : await _twseSource.fetchMonthlyPrices(
-              symbol: symbol,
-              months: monthsToFetch,
-              startDate: startDate,
-              endDate: effectiveEndDate,
-            );
+      final entries = await _twseSource.fetchMonthlyPrices(
+        symbol: symbol,
+        months: monthsToFetch,
+        startDate: startDate,
+        endDate: effectiveEndDate,
+      );
 
       if (entries.isNotEmpty) {
         await _db.insertPrices(entries);

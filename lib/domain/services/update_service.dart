@@ -119,7 +119,6 @@ class UpdateService {
                database: database,
                twseClient: clients.twse!,
                tpexClient: clients.tpex,
-               finMindClient: clients.finMind,
              )
            : null,
        _tdccHoldingSyncer = clients.tdcc != null
@@ -911,6 +910,10 @@ class UpdateService {
       }
       if (historyResult.marketDayRows > 0) {
         ctx.result.pricesUpdated += historyResult.marketDayRows;
+      }
+      final marketDayError = historyResult.marketDayError;
+      if (marketDayError != null) {
+        ctx.result.recordError('歷史行情沒補齊: $marketDayError', marketDayError);
       }
       // syncer 撞限流時**不 rethrow**（已抓到的歷史資料要保留），所以下面
       // 的 `on RateLimitException` 接不到——必須改從 result 判讀。否則

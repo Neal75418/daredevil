@@ -19,9 +19,8 @@ import 'package:daredevil/domain/services/update/history_coverage.dart';
 ///   交易日，逐日以 1 次 API 呼叫回補該市場全部股票（TWSE MI_INDEX /
 ///   TPEx afterTrading/dailyQuotes 歷史端點）。非自選股不再受 per-symbol 早退門檻
 ///   （180 天）餓死——52 週規則需要 250 天。
-/// - **Phase 1 per-symbol 回補**：上市逐月打 TWSE、上櫃整段 1 次打 FinMind，
-///   處理個股殘缺
-///   （新上市、恢復交易等 phase 0 覆蓋不到的情境）。
+/// - **Phase 1 per-symbol 回補**：只有上市（逐月打 TWSE），處理個股殘缺
+///   （新上市、恢復交易等 phase 0 覆蓋不到的情境）。上櫃只靠 phase 0。
 class HistoricalPriceSyncer {
   const HistoricalPriceSyncer({
     required AppDatabase database,
@@ -58,7 +57,7 @@ class HistoricalPriceSyncer {
     final phaseTimer = Stopwatch()..start();
 
     // Phase 0：市場日快照回補（整市場缺漏日，1 呼叫補全市場一天）
-    final marketDayRows = await _syncMissingMarketDays(
+    final marketDays = await _syncMissingMarketDays(
       date: date,
       onProgress: onProgress,
       ledger: ledger,
@@ -77,12 +76,18 @@ class HistoricalPriceSyncer {
     );
     final existingScanMs = phaseTimer.elapsedMilliseconds;
 
-    final symbolsForHistory = <String>{
+    final candidates = <String>{
       ...watchlistSymbols,
       ...popularStocks,
       ...marketCandidates,
       ...existingDataSymbols,
     }.toList();
+    final markets = await _db.getMarketsForSymbolsBatch(candidates);
+    // 主檔查不到市場的照上市處理
+    final symbolsForHistory = [
+      for (final symbol in candidates)
+        if (markets[symbol] != MarketCode.tpex) symbol,
+    ];
 
     final historyStartDate = date.subtract(
       const Duration(days: RuleParams.historyRequiredDays),
@@ -122,34 +127,25 @@ class HistoricalPriceSyncer {
     );
 
     if (symbolsNeedingData.isEmpty) {
-      onProgress?.call('歷史資料已完整');
+      onProgress?.call('沒有個股要補歷史資料');
       return HistoricalPriceSyncResult(
         syncedCount: 0,
         symbolsProcessed: 0,
-        marketDayRows: marketDayRows,
+        marketDayRows: marketDays.rows,
+        marketDayError: marketDays.error,
       );
     }
 
     _logSyncDiagnostics(symbolsNeedingData, coverageBatch);
 
-    // 估算每檔平均需要的 API 呼叫數（上櫃整段 1 次，見方法註解）。
-    // 查不到市場的 symbol 不進這個集合 → 按上市（逐月）保守計價。
-    final marketsBatch = await _db.getMarketsForSymbolsBatch(
-      symbolsNeedingData,
-    );
-    final otcSymbols = <String>{
-      for (final e in marketsBatch.entries)
-        if (e.value == MarketCode.tpex) e.key,
-    };
     final avgMonthsPerSymbol = _estimateAvgMonthsNeeded(
       symbolsNeedingData,
       coverageBatch,
       historyStartDate: historyStartDate,
       endDate: date,
-      otcSymbols: otcSymbols,
     );
 
-    final limitedSymbols = await _prioritizeSymbols(
+    final limitedSymbols = _prioritizeSymbols(
       symbolsNeedingData,
       watchlistSymbols: watchlistSymbols,
       popularStocks: popularStocks,
@@ -179,7 +175,8 @@ class HistoricalPriceSyncer {
       totalSymbolsNeeded: batchResult.totalSymbolsNeeded,
       failedSymbols: batchResult.failedSymbols,
       succeededSymbols: batchResult.succeededSymbols,
-      marketDayRows: marketDayRows,
+      marketDayRows: marketDays.rows,
+      marketDayError: marketDays.error,
       rateLimitError: batchResult.rateLimitError,
     );
   }
@@ -196,12 +193,13 @@ class HistoricalPriceSyncer {
   /// - 單次上限 [ApiConfig.historicalMarketDayMaxCallsPerRun]
   /// - 連續零筆 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays]
   ///   中止（端點失效 / 日曆未知休市）
-  /// - RateLimit / Network 中止 phase 0 但不外拋，phase 1 照跑——但上市的
-  ///   phase 1 與 phase 0 同樣打 TWSE，限流時不見得躲得過
+  /// - RateLimit / Network 中止 phase 0 但不外拋（原因放進回傳值），phase 1
+  ///   照跑——但它與 phase 0 同樣打 TWSE，限流時不見得躲得過
   /// - 股票主檔為空（fresh DB 首次更新，尚未同步股票清單）→ 跳過
   ///
-  /// 回傳實際寫入的價格列數。
-  Future<int> _syncMissingMarketDays({
+  /// 回傳實際寫入的價格列數，與沒補齊的原因（見
+  /// [HistoricalPriceSyncResult.marketDayError]）。
+  Future<({int rows, Object? error})> _syncMissingMarketDays({
     required DateTime date,
     void Function(String message)? onProgress,
     MarketDayFetchLedger? ledger,
@@ -215,7 +213,7 @@ class HistoricalPriceSyncer {
       targets[market] = stocks.map((s) => s.symbol).toSet();
       thresholds[market] = coverageThreshold(stocks.length);
     }
-    if (targets.isEmpty) return 0;
+    if (targets.isEmpty) return (rows: 0, error: null);
 
     // 掃描缺漏（日, 市場），今日不含（由每日同步負責），新→舊。
     // 覆蓋筆數以一次 GROUP BY 預先取回（原逐 (日,市場) COUNT ~540 次
@@ -236,7 +234,7 @@ class HistoricalPriceSyncer {
       dayCounts: dayCounts,
       limit: ApiConfig.historicalMarketDayMaxCallsPerRun,
     );
-    if (tasks.isEmpty) return 0;
+    if (tasks.isEmpty) return (rows: 0, error: null);
 
     AppLogger.info(
       'HistoricalPriceSyncer',
@@ -244,12 +242,16 @@ class HistoricalPriceSyncer {
     );
 
     var totalRows = 0;
+    Object? error;
     var consecutiveZero = 0;
     var processed = 0;
     var missingBaseDays = 0;
+    final attempts = <String, int>{};
+    final marketsWithRows = <String>{};
     for (final (day, market) in tasks) {
       if (processed > 0) await Future.delayed(marketDayCallDelay);
       processed++;
+      attempts[market] = (attempts[market] ?? 0) + 1;
       onProgress?.call('市場日回補 ($processed/${tasks.length})');
       try {
         final backfilled = market == MarketCode.twse
@@ -267,6 +269,7 @@ class HistoricalPriceSyncer {
         if (added > 0) {
           totalRows += added;
           consecutiveZero = 0;
+          marketsWithRows.add(market);
         } else {
           consecutiveZero++;
         }
@@ -280,20 +283,23 @@ class HistoricalPriceSyncer {
             '市場日回補平盤價限流，中止 phase 0（phase 1 照常）',
             basePrice.error,
           );
+          error = basePrice.error;
           break;
         }
         if (basePrice.shouldRecordError) missingBaseDays++;
-      } on RateLimitException {
+      } on RateLimitException catch (e) {
         AppLogger.warning(
           'HistoricalPriceSyncer',
           '市場日回補 API 限流，中止 phase 0（phase 1 照常）',
         );
+        error = e;
         break;
-      } on NetworkException {
+      } on NetworkException catch (e) {
         AppLogger.warning(
           'HistoricalPriceSyncer',
           '市場日回補網路異常，中止 phase 0（phase 1 照常）',
         );
+        error = e;
         break;
       } on Exception catch (e) {
         // 單日失敗（如 DatabaseException）：計入零筆 streak 後續行，
@@ -314,6 +320,15 @@ class HistoricalPriceSyncer {
       }
     }
 
+    final emptyMarkets = [
+      for (final MapEntry(key: market, value: days) in attempts.entries)
+        if (days >= ApiConfig.historicalMarketDayMaxConsecutiveZeroDays &&
+            !marketsWithRows.contains(market))
+          '${market == MarketCode.twse ? '上市' : '上櫃'}試了 $days 天都沒有補到',
+    ];
+    if (emptyMarkets.isNotEmpty) {
+      error ??= ParseException(emptyMarkets.join('、'));
+    }
     if (missingBaseDays > 0) {
       AppLogger.warning(
         'HistoricalPriceSyncer',
@@ -324,7 +339,7 @@ class HistoricalPriceSyncer {
       'HistoricalPriceSyncer',
       '市場日快照回補完成: +$totalRows 列（$processed/${tasks.length} 日）',
     );
-    return totalRows;
+    return (rows: totalRows, error: error);
   }
 
   /// 讀退避表(壞 JSON 一律當空表,fail-open——退避只是省配額,不是正確性)。
@@ -577,23 +592,11 @@ class HistoricalPriceSyncer {
   /// 天散落在 9 個月，缺口可能是 6 個月而非 4。低估會讓 maxSyncCount 估高，
   /// 超出真實 API budget 觸發限流（2026-06 production 案例：估 75 檔 × 4 月
   /// = 300 calls 預算，實打 75 × ~15 月 = 1125，跑到 16 檔就被擋）。
-  /// 估算每檔平均需要的 API 呼叫數（單位沿用「月」，上市 1 月 = 1 次呼叫）
-  ///
-  /// **上櫃整段只要 1 次呼叫**：`PriceRepository.syncStockPrices` 依市場分流，
-  /// 上櫃走 `_tpexSource.fetchSingleStockPrices(startDate, endDate)` 一次取回
-  /// 整個區間，上市才是 `_twseSource.fetchMonthlyPrices(months: ...)` 逐月。
-  /// 不分市場一律按月計價會把上櫃高估 monthsNeeded 倍——2026-07-27 正式日誌
-  /// 實測 8291 尚茂（TPEx）估 8.0 個月、實際 `TaiwanStockPrice(8291): 138 筆`
-  /// 只有 1 次呼叫；fresh DB（avgMonths≈14）時高估可達 14 倍。
-  ///
-  /// [otcSymbols] 未包含的 symbol **一律按上市（逐月）計價**。估錯方向不對稱：
-  /// 高估只是回補變慢，低估會讓 `maxSyncCount` 放大到打爆 FinMind 的 600/hr。
   double _estimateAvgMonthsNeeded(
     List<String> symbols,
     Map<String, PriceCoverage> coverageBatch, {
     required DateTime historyStartDate,
     required DateTime endDate,
-    required Set<String> otcSymbols,
   }) {
     if (symbols.isEmpty) return 1;
 
@@ -609,12 +612,6 @@ class HistoricalPriceSyncer {
 
     var totalMonthsNeeded = 0;
     for (final symbol in symbols) {
-      // 上櫃：整段 1 次呼叫，與缺多少個月無關
-      if (otcSymbols.contains(symbol)) {
-        totalMonthsNeeded += 1;
-        continue;
-      }
-
       final coverage = coverageBatch[symbol];
       if (coverage == null || coverage.count == 0) {
         // 無資料：整個視窗都需抓取
@@ -655,16 +652,15 @@ class HistoricalPriceSyncer {
   /// 依重要性排序並限制同步數量
   ///
   /// 優先順序：自選 > 熱門 > 其他
-  /// 確保 TWSE 和 TPEX 都按比例分配到名額
   ///
   /// [avgMonthsPerSymbol] 越大代表每檔需要越多 API 呼叫，
   /// 動態降低同步數量避免觸發限流。
-  Future<List<String>> _prioritizeSymbols(
+  List<String> _prioritizeSymbols(
     List<String> symbolsNeedingData, {
     required List<String> watchlistSymbols,
     required List<String> popularStocks,
     required double avgMonthsPerSymbol,
-  }) async {
+  }) {
     // 以月度 API 呼叫預算計算動態上限
     // 正常日（avgMonths ≈ 1）→ 200 檔
     // Fresh DB（avgMonths ≈ 14）→ ~21 檔
@@ -720,49 +716,14 @@ class HistoricalPriceSyncer {
       return prioritySymbols.take(maxSyncCount).toList();
     }
 
-    // 查詢市場資訊，按比例分配名額給 TWSE 和 TPEX
-    final stockMap = await _db.getStocksBatch(otherSymbols);
-    final twseOther = <String>[];
-    final tpexOther = <String>[];
-
-    for (final symbol in otherSymbols) {
-      if (stockMap[symbol]?.market == MarketCode.tpex) {
-        tpexOther.add(symbol);
-      } else {
-        twseOther.add(symbol);
-      }
-    }
-
-    // 按市場比例分配（確保少數市場至少分到 1 個名額）
-    final totalOther = twseOther.length + tpexOther.length;
-    int tpexSlots;
-    int twseSlots;
-
-    if (totalOther == 0 || tpexOther.isEmpty) {
-      tpexSlots = 0;
-      twseSlots = remainingSlots;
-    } else if (twseOther.isEmpty) {
-      tpexSlots = remainingSlots;
-      twseSlots = 0;
-    } else {
-      tpexSlots = (remainingSlots * tpexOther.length / totalOther)
-          .round()
-          .clamp(1, remainingSlots - 1);
-      twseSlots = remainingSlots - tpexSlots;
-    }
-
     final result = <String>[
-      ...prioritySymbols.take(priorityCount),
-      ...twseOther.take(twseSlots),
-      ...tpexOther.take(tpexSlots),
+      ...prioritySymbols,
+      ...otherSymbols.take(remainingSlots),
     ];
 
     AppLogger.info(
       'HistoricalPriceSyncer',
-      '限制同步 ${result.length} 檔'
-          '（優先 $priorityCount, '
-          'TWSE ${twseOther.take(twseSlots).length}, '
-          'TPEx ${tpexOther.take(tpexSlots).length}）',
+      '限制同步 ${result.length} 檔（優先 $priorityCount）',
     );
     return result;
   }
@@ -889,6 +850,7 @@ class HistoricalPriceSyncResult {
     this.failedSymbols = const [],
     this.succeededSymbols = const [],
     this.marketDayRows = 0,
+    this.marketDayError,
     this.rateLimitError,
   });
 
@@ -903,6 +865,15 @@ class HistoricalPriceSyncResult {
 
   /// Phase 0（市場日快照回補）寫入的價格列數
   final int marketDayRows;
+
+  /// Phase 0 沒補齊的原因，否則為 null：限流或連不上時是原始例外；一個市場
+  /// 試了 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays] 天以上、一天都
+  /// 沒補到時是 [ParseException]（端點改版時回的是空資料，不會拋錯）。
+  ///
+  /// 上櫃的歷史只有 Phase 0 這一條路，caller 要記錯；不必中止整輪，沒補到的
+  /// 下一輪接著補。日曆漏標的休市日不算：兩個市場都沒有資料，中間沒有別的日子
+  /// 補到時斷路器會先停，一個市場最多試 2 天。
+  final Object? marketDayError;
 
   /// 因 API 限流而提前中止時保留的原始例外，否則為 null。
   ///

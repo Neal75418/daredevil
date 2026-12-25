@@ -70,7 +70,6 @@ class UpdateServiceFactory {
     );
     final priceRepo = PriceRepository(
       database: database,
-      finMindClient: finMindClient,
       twseClient: twseClient,
       tpexClient: tpexClient,
       clock: clock,

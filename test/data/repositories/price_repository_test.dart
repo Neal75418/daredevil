@@ -5,7 +5,6 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/data/remote/finmind_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/price_repository.dart';
@@ -14,15 +13,12 @@ import 'package:daredevil/domain/repositories/price_repository.dart';
 // Mocks
 class MockAppDatabase extends Mock implements AppDatabase {}
 
-class MockFinMindClient extends Mock implements FinMindClient {}
-
 class MockTwseClient extends Mock implements TwseClient {}
 
 class MockTpexClient extends Mock implements TpexClient {}
 
 void main() {
   late MockAppDatabase mockDb;
-  late MockFinMindClient mockFinMindClient;
   late MockTwseClient mockTwseClient;
   late MockTpexClient mockTpexClient;
   late PriceRepository repository;
@@ -35,7 +31,6 @@ void main() {
 
   setUp(() {
     mockDb = MockAppDatabase();
-    mockFinMindClient = MockFinMindClient();
     mockTwseClient = MockTwseClient();
     mockTpexClient = MockTpexClient();
 
@@ -69,7 +64,6 @@ void main() {
 
     repository = PriceRepository(
       database: mockDb,
-      finMindClient: mockFinMindClient,
       twseClient: mockTwseClient,
       tpexClient: mockTpexClient,
       basePriceDelay: Duration.zero,
@@ -576,45 +570,6 @@ void main() {
         );
       });
 
-      test('uses FinMind for OTC stocks', () async {
-        when(
-          () => mockDb.getPriceHistory(
-            any(),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenAnswer((_) async => []);
-        when(() => mockDb.getStock(any())).thenAnswer(
-          (_) async => StockMasterEntry(
-            symbol: '6533',
-            name: '晶心科',
-            market: 'TPEx',
-            isActive: true,
-            updatedAt: DateTime(2024, 6, 15),
-          ),
-        );
-        when(
-          () => mockFinMindClient.getDailyPrices(
-            stockId: any(named: 'stockId'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).thenAnswer((_) async => []);
-
-        await repository.syncStockPrices(
-          '6533',
-          startDate: DateTime(2024, 5, 1),
-        );
-
-        verify(
-          () => mockFinMindClient.getDailyPrices(
-            stockId: '6533',
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
-        ).called(1);
-      });
-
       test('throws DatabaseException on error', () async {
         when(
           () => mockDb.getPriceHistory(
@@ -848,7 +803,6 @@ void main() {
     // backfillTpexPricesByDate — TPEx OpenAPI batch backfill
     //
     // 確保正確性的關鍵測試：
-    // - 不打 FinMind（會省下大量 API 額度的核心優勢）
     // - 從 batch endpoint 拿一天所有上櫃股票，按 targetSymbols 過濾後寫 DB
     // - RateLimit / Network exception 必須 rethrow（讓 backfill abort）
     // ============================================================
@@ -883,7 +837,7 @@ void main() {
         verifyNever(() => mockDb.insertPrices(any()));
       });
 
-      test('fetches batch from TpexClient (no FinMind call), filters to '
+      test('fetches batch from TpexClient, filters to '
           'targetSymbols, inserts only matching rows', () async {
         final testDate = DateTime(2026, 5, 1);
         final batchResponse = <TpexDailyPrice>[
@@ -934,15 +888,6 @@ void main() {
           date: testDate,
           // 只關心 6488 和 8905，8086 應被過濾掉
           targetSymbols: {'6488', '8905'},
-        );
-
-        // 沒打 FinMind — 這是這次改動最關鍵的不變式
-        verifyNever(
-          () => mockFinMindClient.getDailyPrices(
-            stockId: any(named: 'stockId'),
-            startDate: any(named: 'startDate'),
-            endDate: any(named: 'endDate'),
-          ),
         );
 
         // batch endpoint 只被呼叫一次
