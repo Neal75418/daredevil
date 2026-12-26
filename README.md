@@ -1,95 +1,95 @@
-<div align="center">
-
 # Daredevil
 
-**Local-First 盤後台股掃描 App**
+收盤後把上市、上櫃股票掃一遍，列出今天有異常的，並寫明是哪裡異常。
 
-收盤後，把整個市場掃一遍，只留下「今天跟平常不一樣的地方」。
-
-_See what changed, without noise._
-
-[![Flutter](https://img.shields.io/badge/Flutter-3.38-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-3.10-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/Neal75418/daredevil/actions/workflows/flutter.yml/badge.svg)](https://github.com/Neal75418/daredevil/actions/workflows/flutter.yml)
-[![codecov](https://codecov.io/gh/Neal75418/daredevil/branch/main/graph/badge.svg)](https://codecov.io/gh/Neal75418/daredevil)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-</div>
+| 今日訊號 | 個股的規則摘要 | K 線與指標 | 大盤熱力圖 |
+|:--:|:--:|:--:|:--:|
+| <img src="docs/images/today.png" width="200" alt="今日訊號：大盤摘要，以及強勢觀察清單，每檔列出觸發的規則"> | <img src="docs/images/stock.png" width="200" alt="個股頁：趨勢、支撐，以及規則摘要卡"> | <img src="docs/images/chart.png" width="200" alt="個股頁的 K 線圖、均線與成交量"> | <img src="docs/images/heatmap.png" width="200" alt="市值前 30 檔的熱力圖，紅漲綠跌"> |
 
----
+<sub>畫面是開發中的版本、2026-12-24 收盤的資料，自選股與持股是示範用的。圖上的大盤熱力圖和收盤摘要，要等下一版安裝檔才有。</sub>
 
-## 核心理念
+## 每天收盤後可以看什麼
 
-> 收盤後自動掃描全市場，找出「今天跟平常不一樣」的股票
+**今天哪些股票有動靜。** App 用 70 條規則檢查價格、成交量、法人、董監、營收與財報，把剛轉強、正強勢、拉回中的股票分成三張清單：
 
-| 原則          | 說明                             | 優勢               |
-|:--------------|:---------------------------------|:-------------------|
-| **On-Device** | 所有運算在裝置端完成             | 隱私保護、離線可用 |
-| **零成本**    | 免費公開 API + 本地 SQLite       | 無月費、無訂閱     |
-| **盤後批次**  | 收盤後一次更新                   | 省電、省流量       |
-| **異常提示**  | 只說「發生什麼」不說「該怎麼做」 | 客觀、不帶立場     |
+| 清單 | 收哪些股票 |
+|:--|:--|
+| 起漲候選 | 在上升趨勢裡、離均線不遠，剛出現轉強訊號 |
+| 強勢觀察 | 已經在強勢段，看動能能不能延續 |
+| 回檔觀察 | 強勢股拉回均線附近，趨勢還沒破壞 |
 
----
+每張最多 30 檔，不含 ETF 和處置股。成交太冷清的股票（當天成交金額，或近 20 日的中位數，不到 3,000 萬元）不檢查，加入自選的例外。跌破支撐、法人賣超這類警訊不進清單，在個股頁和掃描頁看。
 
-## 功能
+**一檔股票為什麼被列出來。** 個股頁把主要的規則寫成句子，多半附上數字，例如「近 5 日價格上漲但量能較 5 日均量萎縮 55%」。最主要的那條規則，下面會列出它過去的命中率和平均報酬，成績差的照樣寫出來；命中指之後 5 個交易日漲 1.5% 以上。往下還有 K 線、法人與籌碼、董監持股、營收、財報和新聞。
 
-| 頁面                   | 功能                                                    |
-|:-----------------------|:--------------------------------------------------------|
-| **Today**              | 市場摘要 + 三模式選股（起漲候選 / 強勢觀察 / 回檔觀察） |
-| **Close Summary**      | 收盤摘要：一頁看完持股與自選股當天的事件（入口在 Today）  |
-| **Market**             | 大盤總覽 + 大盤熱力圖（市值前 30 檔、市值面積、漲跌配色） |
-| **Scan**               | 上市櫃全市場掃描，依評分排序                            |
-| **Watchlist**          | 自選清單狀態追蹤 + 無限滾動分頁                         |
-| **Stock Detail**       | 頁首：趨勢、關鍵價位、觸發訊號；分頁：技術面、籌碼、董監、基本面、新聞、提醒 |
-| **Comparison**         | 多檔股票並列比較                                        |
-| **Portfolio**          | 持倉與交易紀錄、損益、日／週／月報酬、年化報酬（以 XIRR 為基礎）；可補記分割／減資 |
-| **News**               | 多源 RSS 新聞彙整                                       |
-| **Alerts**             | 23 種提醒（價格、成交量、技術指標、基本面、注意／處置股、董監與質押）+ 自選股的均線階梯自動提醒 |
-| **Calendar**           | 事件行事曆                                              |
-| **Industry**           | 產業概覽                                                |
-| **Industry EPS**       | 產業別 EPS 排名                                         |
-| **Short Sell Ranking** | 融券排行                                                |
-| **Institutional**      | 法人買賣超                                              |
-| **Quarterly**          | 季報財務                                                |
-| **Revenue**            | 月營收                                                  |
-| **Settings**           | 偏好設定                                                |
-| **Onboarding**         | 首次使用引導 + 免責聲明同意（既有安裝也會看到一次）     |
+**大盤和族群怎麼走。** 漲跌家數、熱力圖、族群排行、法人與融券排行，以及整個市場的月營收和季報。
 
----
+**自己的股票有什麼事。** 自選股、持股損益與報酬率、收盤摘要、到價和條件提醒、除權息等事件的行事曆。
 
-## 技術棧
+它不會告訴你該買還是該賣，分數也不是漲跌預測。
 
-| 類別            | 技術                     |
-|:----------------|:-------------------------|
-| Framework       | Flutter 3.38 + Dart 3.10 |
-| State           | Riverpod 3               |
-| Database        | Drift (SQLite) 2         |
-| Network         | Dio 5                    |
-| Navigation      | GoRouter 17              |
-| Crash Reporting | Sentry 9                 |
-| Charts          | fl_chart + k_chart_plus  |
-| Code Gen        | Drift Dev                |
-| Testing         | Flutter Test + Mocktail  |
-| CI/CD           | GitHub Actions + Codecov |
+## 下載
 
----
+**Android**：到 [Releases](https://github.com/Neal75418/daredevil/releases/latest) 下載 `.apk`，在手機上打開安裝；系統會先請你允許「安裝未知來源的應用程式」。沒有上架 Google Play 和 App Store。iPhone 和 Mac 要自己從原始碼建置，見[開發](#開發)。
+
+目前的安裝檔是 v0.7.0（2026 年 9 月），比這份說明舊：畫面上沒有盤中報價、大盤熱力圖和收盤摘要，也還會用到 FinMind 的資料。其他差別列在 [CHANGELOG](CHANGELOG.md) 的 Unreleased。
+
+**第一次打開**
+
+1. 看完並同意免責聲明後會開始抓資料，需要幾分鐘。
+2. 這時只有最近三週左右的行情，多數股票還判斷不出訊號（至少要 21 個交易日）。按今日頁右上角的更新再跑一次，起漲候選和強勢觀察通常就會出現；回檔觀察要用到季線，大約要更新四次。
+3. 約一年的歷史在每次更新時往回補，連第一次大約 18 次補齊，今日頁會顯示進度。補齊之前，季線、52 週新高這類需要較長歷史的內容還不完整；想快一點就多按幾次更新。
+
+## 使用前要知道的
+
+- **盤後用的**。盤中看得到報價，但訊號只在收盤更新後計算。
+- **資料分批公布**。價格收盤後就有，上市的法人買賣超要到傍晚，融資融券要到晚上九點以後；還沒到的，畫面上會標明資料是哪一天的。
+- **怎麼更新**。打開 App 時，資料落後就會自動更新。手機可以在設定打開「每日自動更新」，收盤後在背景跑。
+- **盤中到價提醒要開著 App**。約每 5 分鐘查一次；Mac 另外裝排程（`ops/launchd/install.sh`）的話，關著也會查。其他條件在收盤更新後才檢查。
+- **有些東西要從安裝那天開始累積**。集保股權分散與董監持股，官方只提供最新一期；規則的命中率用你裝置上的訊號算，至少一週多才會出現。
+- **不用註冊**。沒有帳號，也沒有伺服器；自選股、持股和計算都在你的裝置上，資料由 App 直接向下列公開來源抓。
+- **另外兩種連線**。App 每天最多一次從 jsDelivr 下載這個專案的規則分數檔。Releases 的安裝檔在程式出錯時會把錯誤報告送到 Sentry，也會送一部分效能紀錄；自己建置的不會，除非你填了 Sentry 的 DSN。
 
 ## 資料來源
 
-| 資料     | 來源                                                   | 頻率 |
-|:---------|:-------------------------------------------------------|:-----|
-| 台股日價 | TWSE / TPEX 官方 API                                  | 每日 |
-| 股票清單 | TWSE / TPEX 公司名冊；ETF 由每日行情建檔               | 每週 |
-| 法人籌碼 | TWSE T86 / TPEX（免費全市場）                          | 每日 |
-| 外資持股 | TWSE / TPEX（免費全市場）；上櫃 ETF 用公開資訊觀測站   | 每日 |
-| 基本面   | TWSE / TPEX / 公開資訊觀測站 | 每日 |
-| 集保分布 | TDCC                                                   | 每週 |
-| 新聞     | 多源 RSS                                               | 即時 |
-| 盤中報價 | TWSE MIS：App 開著時抓畫面上顯示的股票；有還沒觸發的到價提醒（高於／低於）時另查那些股票——App 開著時由 App 查，macOS 另有 launchd 排程（App 關著也跑） | 畫面約 15 秒一輪（股票多時拉長）；到價提醒每 5 分鐘 |
+| 資料 | 來源 | 多久更新 |
+|:--|:--|:--|
+| 每日行情、大盤指數 | 證交所、櫃買中心 | 每個交易日 |
+| 法人買賣超、融資融券、當沖、外資持股 | 證交所、櫃買中心（上櫃 ETF 的外資持股來自公開資訊觀測站） | 每個交易日 |
+| 本益比、月營收、財報、股利 | 證交所、櫃買中心、公開資訊觀測站 | 官方公布後 |
+| 董監持股 | 證交所、櫃買中心 | 每月 |
+| 股權分散表 | 集保結算所 | 每週 |
+| 盤中報價 | 證交所基本市況報導 | App 開著時約每 15 秒，股票多時會拉長 |
+| 新聞 | 各家財經媒體的 RSS；自選與持股另外抓證交所的重大訊息 | 每次更新時 |
 
 ---
 
-## 架構
+## 開發
+
+需要 Flutter 3.38.7 以上（內附 Dart 3.10.7）。
+
+```bash
+git clone https://github.com/Neal75418/daredevil.git
+cd daredevil
+flutter pub get
+flutter run
+```
+
+各平台的正式建置與簽署見 [RELEASE.md](RELEASE.md)。
+
+```bash
+flutter analyze   # 靜態分析（全專案、info 也擋；同 pre-commit hook 與 CI）
+dart format .     # 格式化程式碼
+```
+
+主要套件：Riverpod（狀態）、Drift（SQLite）、Dio（網路）、GoRouter（路由）、fl_chart 與 k_chart_plus（圖表）、Sentry（當機回報，建置時有給 DSN 才啟用）。
+
+### 規則
+
+70 條規則的觸發條件見 [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)，分數怎麼用歷史資料校準見 [docs/CALIBRATION.md](docs/CALIBRATION.md)。可調的參數集中在 `lib/core/constants/rule_params_*.dart`。
 
 ### 資料流
 
@@ -166,59 +166,7 @@ lib/
     └── widgets/         # 共用 UI 元件
 ```
 
----
-
-## 效能設計
-
-- **快取預熱** — App 啟動時預載自選股的分析資料與歷史價格
-- **Request Deduplication** — Repository 層合併同時發出的相同 API 呼叫
-- **無限滾動分頁** — Watchlist 和 Scan 畫面採用虛擬化列表
-- **Isolate 並行運算** — 評分引擎使用 Isolate，typed DTO 序列化通訊
-- **資料庫索引** — 依查詢路徑在關鍵表格加複合索引
-
----
-
-## 推薦系統
-
-70 條異常偵測規則（產生 72 種 reason type），涵蓋技術型態、價量訊號、籌碼面、
-基本面、風險警示與強股回檔六大類——各類的規則明細與觸發條件見
-[docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)。
-
-- 每日掃描上市 + 上櫃全市場，依「股票在趨勢中的階段」分流到**三個觀察模式**
-  （當前可交易檔數隨新股上市／下市浮動，更新日誌的 `CandidateSelector` 會印出實際候選數）
-- 卡片顯示最多 **2 條理由**（compact 佈局 1 條，詳情頁 3 條），落庫分數上限 **80 分**
-- 可調參數集中於 `lib/core/constants/rule_params_*.dart` 的 typed param classes
-
----
-
-## 開始使用
-
-### 環境需求
-
-- Flutter 3.38+ / Dart 3.10+
-- Android Studio 或 VS Code
-- macOS（iOS 開發，選配）
-
-### 安裝與啟動
-
-```bash
-git clone https://github.com/Neal75418/daredevil.git
-cd daredevil
-flutter pub get
-dart run build_runner build --delete-conflicting-outputs
-flutter run
-```
-
-### 開發指令
-
-```bash
-flutter analyze   # 靜態分析（全專案、info 也擋；同 pre-commit hook 與 CI）
-dart format .     # 格式化程式碼
-```
-
----
-
-## 測試
+### 測試
 
 測試數量與覆蓋率以 [CI](https://github.com/Neal75418/daredevil/actions/workflows/flutter.yml) 與
 [Codecov](https://codecov.io/gh/Neal75418/daredevil) 為準；各層覆蓋率目標見
@@ -237,9 +185,7 @@ scripts/test_time_shift.sh 90      # 把 lib／tool 的「現在」往後撥 90 
 那組 job）。只有那組紅、一般測試那組沒紅，多半代表有測試會在 90 天內開始紅（不一定是該次改動造成的）；
 本機 `TZ=UTC scripts/test_time_shift.sh 90 <測試檔>` 重現不出來時，先排除下載失敗或偶發失敗的測試。
 
----
-
-## 文件
+### 文件
 
 | 文件                                       | 說明                     |
 |:-------------------------------------------|:-------------------------|
@@ -255,18 +201,6 @@ scripts/test_time_shift.sh 90      # 把 lib／tool 的「現在」往後撥 90 
 
 本應用程式僅供資訊參考，不構成任何投資建議。所有資料來源為公開 API，不保證即時性與準確性。投資決策應由使用者自行判斷。
 
----
-
 ## 授權
 
 [MIT License](LICENSE) © 2026 Neal Chen
-
----
-
-<div align="center">
-
-**Daredevil** — _See what changed, without noise._
-
-Made with ❤️ for Taiwan Stock Market
-
-</div>
