@@ -31,6 +31,21 @@ flowchart LR
     class Post post
 ```
 
+## 網址改名或下架
+
+證交所與櫃買的網址不存在時**不回 404**，而是轉到一個 200 的一般網頁（`ApiEndpoints.missingPages`，四頁）。
+連線層（`MarketClientMixin.createDio` 的攔截器）認出來後拋 `ApiException`（404），只有那個來源失敗、其他照常。
+
+- 只認這四頁。轉址迴圈一律當成限流、中止整輪；原網址直接回 HTML、轉到別的網頁時，回 Map 的端點也當成限流
+  （分不出來時寧可停手），回清單的端點拋 `ParseException`、只有那個來源失敗
+- 回清單的端點用 `MarketClientMixin.requireList`、回物件的用 `requireMap`，內容不對時不要回空的：呼叫端會
+  當成今天沒有資料，先刪再寫的事件（除權息、股東會、停券）還會因此被清掉。`stat` 不是 OK 時照舊回空的：
+  休市與還沒公布時官方就是這樣回，分不出來
+- 直接 `Dio()` 建的連線沒有這個攔截器，下架會被當成限流或內容不對。打這兩站一律用 `createDio`
+- 逐日或逐月抓的迴圈要自己停：每一次都是同一個網址，再打也一樣。有「連續失敗幾次就停」或次數很少的
+  不用另外處理，其他的用 `isMissingEndpoint(e)` 判斷後停掉。`tool/backfill.dart` 的法人例外：
+  一次抓兩個市場，一個市場的網址不存在時另一個還抓得到，繼續抓
+
 ## Update 元件
 
 ### Coordinator
@@ -73,8 +88,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   `ApiConfig.historicalMarketDayMaxConsecutiveZeroDays` 天就只停那個市場。⚠️ 別改回兩個市場共用一個
   「連續零筆」：漏標兩天就會每輪停在同一處、比它們更舊的永遠補不到，一個市場的端點壞掉也會拖住另一個。
   兩邊都空累計 `historicalMarketDayMaxClosedDays` 天才停下記錯：兩邊的端點都壞了，或日曆整年沒更新
-- **被限流或連不上也只停那個市場**：兩個市場是不同的主機，而端點下架時常回 404 或 HTML 頁（後者會被當成
-  限流）。為此中止整段的話，另一個市場也會跟著補不到
+- **被限流或連不上也只停那個市場**：兩個市場是不同的主機，為一個市場中止整段的話，另一個也會跟著補不到
 - **日曆多列休市日也有害**：那天會被跳過、缺漏永遠不回補（2025-10-07 曾因此只剩
   55 檔價格）。日曆每年核對：`dart run tool/check_twse_holidays.dart <年>`（年度公告）；
   颱風停市不在公告內，以證交所 FMTQIK 每日成交資訊確認。需更新時每日更新摘要會附「交易日曆待更新」
@@ -109,7 +123,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - 負營收是真的（證券、投資公司），官方的增減率是除以基期的**絕對值**，所以營收 -1000 變 -100 是 +90%。
   規則、提醒、摘要都把正值當成長，這種增減率寫入時存成空的
 - `syncMarketWideBalanceSheets`：六業別 × 兩市場共 12 個 t187ap07 端點，每輪都寫。端點只有
-  最新一季。一個市場失敗時另一個照寫（被限流就不再打下一個，已抓到的照寫），寫完才
+  最新一季。一個市場或幾個業別失敗時其餘照寫（被限流就不再打下一個，已抓到的照寫），寫完才
   拋錯（本輪 PARTIAL）——當季權益沒有別的來源
 
 **`FinancialStatementSyncer`** — 步驟 5.6：單季損益五項（EPS、淨利、營收、毛利、營業利益）與過去各季的
@@ -143,8 +157,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   官方申報快照寫入 `quarterly_report`
 - 每次更新都跑：公布期端點逐日填充、平時回最後完整季
 - 雙源 per-source 隔離 + 業別 per-variant 隔離；金融業別未申報時回單一全 null 佔位列，
-  model 的 null-aware 解析自然拒收。一個市場失敗時另一個照寫，寫完才拋錯（本輪 PARTIAL）——
-  單季財報靠這份清單決定要補誰
+  model 的 null-aware 解析自然拒收。一個市場或幾個業別失敗時其餘照寫，寫完才拋錯、寫出缺哪幾個業別
+  （本輪 PARTIAL）——單季財報靠這份清單決定要補誰
 - 還沒結束的季不寫：來源的年度填錯會變成「最新一季」，總覽與財報都會停在那一季
 
 **`MarketDataUpdater`** — 除當日籌碼外還有兩類回補
@@ -157,11 +171,10 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   比對回應與請求是否相符，不符整批丟棄，與上市 TWTB4U 的守衛對稱）。
   40 天缺漏回補**兩市場都做**（上市 TWTB4U、上櫃同端點皆帶 date），各自
   要求該日價格覆蓋達門檻才回補（分母全缺會寫出一整片假的 0，而 0 在當沖
-  語意下是合法值）。**每日路徑只吞 `NetworkException`**——`RateLimitException`
-  與其他例外都往上拋（見 `syncMarketWideData` 的上櫃當沖 try/catch，只有
-  一個 `on NetworkException` 分支）；**40 天回補路徑限流與網路錯誤都
-  rethrow**（`_backfillMissingTradingDays` 的 `canBackfillTpexDayTrading`
-  分支）。40 天窗以外的缺口用
+  語意下是合法值）。**每日路徑除了限流都不往上拋**（網路錯誤也是，跟上市當沖、
+  融資融券、上市外資持股不同），不讓最不關鍵的一個來源中止整段；**40 天回補路徑
+  限流與網路錯誤都 rethrow**（`_backfillMissingTradingDays` 的
+  `canBackfillTpexDayTrading` 分支）。40 天窗以外的缺口用
   `tool/refetch_market_days.dart --dataset dayTrading --market TPEx` 補
 - **全市場外資持股**：`ShareholdingRepository.syncAllMarketShareholding`／
   `backfillForeignShareholding` 指定市場、一次抓一整天，完整度也分市場算。
@@ -170,6 +183,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   舊版過渡站，關站後每輪都失敗，往上拋會讓每輪都顯示部分失敗。上櫃由
   `syncTpexForeignShareholding` 獨立一段（`UpdateService._syncTpexForeignShareholding`），
   上市來源斷線不會連帶跳過它
+- **每日路徑四個來源各自回報**：沒有往上拋的失敗放進 `MarketDataSyncResult.errors`，
+  `UpdateService` 逐則記錯（本輪 PARTIAL）；40 天回補的失敗只記 warning，下一輪會再補
 - **per-source 斷路器 + 逐市場門檻 + 價格表當停市 ground truth**，設計取捨見
   `ApiConfig.tradingBackfill*` 註解
 
@@ -181,6 +196,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - 遷移由 **pending marker** 驅動（`isDeepBackfillPending` / `markDeepBackfillComplete`）——
   被限流打斷的那輪下次會**接續**，不會靜默退回 15 天淺窗
 - 回補逐日 `onProgress` 回報
+- 一個市場失敗時另一個照寫，那天算失敗、收進 `InstitutionalSyncResult.errors`，`UpdateService` 合成一則記錯
+  （本輪 PARTIAL）；有失敗的那輪不蓋「深回補完成」
 
 ### `MarketDayRefetcher`（步驟 5.5：重抓未定案的日子）
 
@@ -201,7 +218,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   是候選；每組（資料集×市場）每輪最多重抓 `ApiConfig.finalityRefetchMaxDaysPerRun`
   （10）天，剩下的留給下一輪
 - 追蹤 `prices`、`institutional`、`dayTrading`、`margin`、
-  `foreignShareholding`，各兩市場共 10 組
+  `foreignShareholding`，各兩市場共 10 組。每次只抓一組的一天，一組連不上或網址不存在只停那一組；
+  法人一天一天輪流抓兩個市場，別改成抓完一個再抓另一個（被限流時 `stoppedAt` 會漏掉另一個市場較新的日子）
 - 滑出 40 天窗仍未定案的日子只記 warning（筆數與前 10 筆），不進
   errors——它們不會自己消失，進 errors 會讓之後每一輪 launchd 都 exit 1；
   需用修復工具 `tool/refetch_market_days.dart` 手動處理（重用同一套

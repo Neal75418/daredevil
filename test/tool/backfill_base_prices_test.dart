@@ -244,6 +244,28 @@ void main() {
       expect((await price('9901', d16)).priceChange, -5.0);
       expect((await price('9901', d15)).basePrice, isNull);
       expect(logs, anyElement(contains('2026-09-15')));
+      expect(logs, everyElement(isNot(contains('未嘗試'))));
+    });
+
+    test('網址不存在 → 上市只打一次、上櫃照做、exit 1', () async {
+      await db.insertPrices([
+        row('9901', d15, close: 10, change: 0),
+        row('9901', d16, close: 2380, change: 0),
+        row('9911', exDay, close: 32.12, change: null),
+      ]);
+      when(
+        () => twse.getOpeningBasePrices(any()),
+      ).thenAnswer((_) async => throw const ApiException('資料來源的網址已失效', 404));
+      final logs = <String>[];
+      expect(await run([], logs: logs), 1);
+      verify(() => twse.getOpeningBasePrices(any())).called(1);
+      verify(
+        () => tpex.getExRightResults(
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).called(greaterThan(0));
+      expect(logs, anyElement(allOf(contains('失敗 1 天'), contains('未嘗試 1 天'))));
     });
 
     test('限流 → exit 4、之後的天不再打', () async {
@@ -254,8 +276,10 @@ void main() {
       when(
         () => twse.getOpeningBasePrices(d15),
       ).thenThrow(const RateLimitException('r'));
-      expect(await run(['--market', 'TWSE']), 4);
+      final logs = <String>[];
+      expect(await run(['--market', 'TWSE'], logs: logs), 4);
       verifyNever(() => twse.getOpeningBasePrices(d16));
+      expect(logs, anyElement(contains('未嘗試 2 天')), reason: '被限流的那天沒抓到');
     });
 
     test('🚨 做過沒是比例：先跑上櫃把平盤價寫進轉市場列（主檔上市）後，那天仍會抓 TWT84U', () async {
@@ -462,6 +486,33 @@ void main() {
       ).thenThrow(const RateLimitException('r'));
       expect(await run(['--market', 'TPEx']), 4);
     });
+  });
+
+  test('上櫃網址不存在 → 只打一個月、exit 1', () async {
+    await db.insertPrices([
+      row(
+        '9911',
+        DateContext.normalize(DateTime(2025, 9, 10)),
+        close: 10,
+        change: 0.5,
+      ),
+      row('9911', exDay, close: 32.12, change: null),
+    ]);
+    when(
+      () => tpex.getExRightResults(
+        startDate: any(named: 'startDate'),
+        endDate: any(named: 'endDate'),
+      ),
+    ).thenAnswer((_) async => throw const ApiException('資料來源的網址已失效', 404));
+    final logs = <String>[];
+    expect(await run(['--market', 'TPEx'], logs: logs), 1);
+    expect(logs, anyElement(allOf(contains('失敗 1 個月'), contains('未嘗試 1 個月'))));
+    verify(
+      () => tpex.getExRightResults(
+        startDate: any(named: 'startDate'),
+        endDate: any(named: 'endDate'),
+      ),
+    ).called(1);
   });
 
   test('--dry-run 不開網路、只印數量', () async {

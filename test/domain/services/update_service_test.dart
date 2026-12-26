@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:daredevil/core/constants/default_stocks.dart';
+import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
@@ -11,6 +12,7 @@ import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
+import 'package:daredevil/data/repositories/institutional_repository.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
@@ -73,6 +75,9 @@ class MockShareholdingRepository extends Mock
     implements ShareholdingRepository {}
 
 class MockWarningRepository extends Mock implements WarningRepository {}
+
+class MockInstitutionalRepository extends Mock
+    implements InstitutionalRepository {}
 
 class MockInsiderRepository extends Mock implements InsiderRepository {}
 
@@ -352,6 +357,7 @@ void main() {
     ShareholdingRepository? shareholding,
     WarningRepository? warning,
     InsiderRepository? insider,
+    InstitutionalRepository? institutional,
     ThesisMonitorService? thesisMonitor,
     MarketDayRefetcher? refetcher,
     AppClock? clock,
@@ -373,6 +379,7 @@ void main() {
         shareholding: shareholding,
         warning: warning,
         insider: insider,
+        institutional: institutional,
       ),
       clients: UpdateClients(tdcc: mockTdcc, twse: twse, tpex: tpex),
       services: UpdateServices(
@@ -659,9 +666,8 @@ void main() {
       expect(captured, endsWith('交易日曆待更新'));
     });
 
-    test('半個市場價格取得失敗必須可見（TWSE 空、TPEx 有資料）', () async {
-      // safeAwait 把來源失敗吞成空陣列：只有 TWSE 掛掉時 tpexPrices 非空、
-      // 不進「兩者皆空」分支 → 用半個市場的資料照常評分且無人知曉。
+    test('半個市場價格零筆必須可見（TWSE 空、TPEx 有資料）', () async {
+      // 只有上市零筆時流程照常走完 → 用半個市場的資料照常評分且無人知曉。
       when(
         () => mockPriceRepo.syncAllPricesForDate(
           any(),
@@ -720,7 +726,7 @@ void main() {
 
     test('單一市場網路錯誤必須記錯：訊息帶市場與原始錯誤', () async {
       // 上櫃行情斷線時 repository 不再整個拋出（上市照寫），改把錯誤放在
-      // networkErrors；呼叫端不轉發就等於斷線無聲。
+      // marketErrors；呼叫端不轉發就等於斷線無聲。
       when(
         () => mockPriceRepo.syncAllPricesForDate(
           any(),
@@ -732,7 +738,7 @@ void main() {
           count: 1200,
           candidates: const [],
           dataDate: tradingDay,
-          networkErrors: const {
+          marketErrors: const {
             'TPEx': NetworkException('TPEX request failed after 2 retries'),
           },
         ),
@@ -767,7 +773,7 @@ void main() {
           count: 1200,
           candidates: const [],
           dataDate: prevDay,
-          networkErrors: const {
+          marketErrors: const {
             'TPEx': NetworkException('TPEX request failed after 2 retries'),
           },
         ),
@@ -816,6 +822,101 @@ void main() {
         ),
       ).thenAnswer((_) async => 0);
     }
+
+    test('籌碼來源內部收集的失敗：每一個都轉發到 result.errors', () async {
+      final trading = MockTradingRepository();
+      final shareholding = MockShareholdingRepository();
+      stubShareholding(shareholding);
+      const gone = DatabaseException('x', ApiException('資料來源的網址已失效', 404));
+      when(
+        () => trading.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw gone);
+      when(
+        () => trading.syncAllDayTradingFromTpex(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => 0);
+      when(
+        () => trading.syncAllMarginTrading(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw gone);
+      when(() => mockDb.countStocksByMarket(any())).thenAnswer((_) async => 0);
+
+      final result = await buildService(
+        trading: trading,
+        shareholding: shareholding,
+        warning: MockWarningRepository(),
+        insider: MockInsiderRepository(),
+      ).runDailyUpdate(forDate: tradingDay);
+
+      expect(result.errors.where((e) => e.startsWith('籌碼資料同步失敗: ')), [
+        allOf(contains('上市當沖'), contains('資料來源的網址已失效')),
+        allOf(contains('融資融券'), contains('資料來源的網址已失效')),
+      ]);
+      expect(result.hasRateLimitError, isFalse);
+    });
+
+    group('法人資料內部收集的失敗', () {
+      late MockInstitutionalRepository institutional;
+      const gone = DatabaseException('x', ApiException('資料來源的網址已失效', 404));
+
+      /// [incomplete] 個回補日缺資料；抓取一律 [error]
+      Future<Iterable<String>> errorsWith({
+        required int incomplete,
+        Object? error = gone,
+      }) async {
+        institutional = MockInstitutionalRepository();
+        when(
+          () => institutional.ensureDataVersion(),
+        ).thenAnswer((_) async => false);
+        when(
+          () => institutional.isDeepBackfillPending(),
+        ).thenAnswer((_) async => false);
+        when(
+          () => institutional.isDayFinal(any()),
+        ).thenAnswer((_) async => false);
+        var asked = 0;
+        when(
+          () => institutional.isDayComplete(any()),
+        ).thenAnswer((_) async => asked++ >= incomplete);
+        when(
+          () => institutional.syncAllMarketInstitutional(
+            any(),
+            force: any(named: 'force'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).thenAnswer((_) async => error == null ? 1 : throw error);
+        final result = await buildService(
+          institutional: institutional,
+        ).runDailyUpdate(forDate: tradingDay);
+        return result.errors.where((e) => e.contains('法人'));
+      }
+
+      test('一天失敗：帶原因', () async {
+        expect(await errorsWith(incomplete: 0), [
+          allOf(contains('資料來源的網址已失效'), isNot(contains('也失敗'))),
+        ]);
+      });
+
+      test('多天失敗：合成一則，寫明還有幾天', () async {
+        expect(await errorsWith(incomplete: 2), [
+          allOf(contains('資料來源的網址已失效'), contains('另有 2 天也失敗')),
+        ]);
+      });
+
+      test('沒有失敗：不記', () async {
+        expect(await errorsWith(incomplete: 0, error: null), isEmpty);
+      });
+    });
 
     group('上櫃外資持股', () {
       late MockTradingRepository trading;
@@ -1910,6 +2011,27 @@ void main() {
         () => mockDb.upsertDividendDistributions(any()),
       ).thenAnswer((_) async {});
     }
+
+    test('5.5 同一個來源好幾天失敗：合成一則；不同來源各自一則', () async {
+      const twse = (dataset: MarketDataset.margin, market: MarketCode.twse);
+      const tpex = (dataset: MarketDataset.margin, market: MarketCode.tpex);
+      final summary = RefetchSummary();
+      summary.errorsByGroup[twse] = ['第一天: 壞了', '第二天: 壞了', '第三天: 壞了'];
+      summary.errorsByGroup[tpex] = ['上櫃: 壞了'];
+      when(
+        () => mockRefetcher.refetchPending(
+          today: any(named: 'today'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => summary);
+
+      final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+      expect(result.errors.where((e) => e.startsWith('未定案重抓')), [
+        '未定案重抓失敗: 第一天: 壞了（另有 2 天也失敗）',
+        '未定案重抓失敗: 上櫃: 壞了',
+      ]);
+    });
 
     // 對照組放一列要查明細的上市資料：每輪上限的接線要夠打兩個列表＋查明細
     // （這條會真的等一次 2 秒明細間隔，UpdateService 層無法注入）

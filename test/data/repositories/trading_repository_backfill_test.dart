@@ -4,10 +4,13 @@
 // 延遲，省略日期時端點自動回最新可用日。回補是另一條路徑：明確指定歷史日期，
 // 並以「entry 自身日期 == 請求日期」過濾（端點若無視日期參數只會回空，
 // 不會寫出錯誤日期的列）。
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -157,7 +160,7 @@ void main() {
     });
 
     test('單邊失敗不影響另一邊（錯誤隔離）', () async {
-      // 非同步拋（真實 client 的失敗都在 Future 內部，safeAwait 才接得住）
+      // 非同步拋（真實 client 的失敗都在 Future 內部，safeAwaitPair 才接得住）
       when(
         () => mockTwse.getAllMarginTradingData(date: any(named: 'date')),
       ).thenAnswer((_) async => throw Exception('TWSE 掛了'));
@@ -172,6 +175,54 @@ void main() {
 
       expect(count.tpexRows, 1, reason: '上櫃仍應寫入');
       expect(count.twseRows, 0);
+      expect('${count.error}', contains('TWSE 掛了'), reason: '呼叫端要能回報');
+    });
+
+    test('單邊失敗、另一邊沒有可寫的：錯誤照樣帶回', () async {
+      when(
+        () => mockTwse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw Exception('TWSE 掛了'));
+      for (final rows in [
+        <TpexMarginTrading>[],
+        [tpexEntry('6488', DateTime(2026, 7, 6))],
+      ]) {
+        when(
+          () => mockTpex.getAllMarginTradingData(date: any(named: 'date')),
+        ).thenAnswer((_) async => rows);
+        final count = await repo.backfillMarginTradingByDate(
+          date: targetDate,
+          markets: {MarketCode.twse, MarketCode.tpex},
+        );
+        expect((count.twseRows, count.tpexRows), (0, 0));
+        expect(count.error, isNotNull);
+      }
+    });
+
+    test('兩邊同時斷線：往上拋一個，另一個不會變成沒人接的錯誤', () async {
+      const offline = NetworkException('斷線');
+      when(
+        () => mockTwse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw offline);
+      when(
+        () => mockTpex.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw offline);
+
+      final unhandled = <Object>[];
+      Object? thrown;
+      await runZonedGuarded(() async {
+        try {
+          await repo.backfillMarginTradingByDate(
+            date: targetDate,
+            markets: {MarketCode.twse, MarketCode.tpex},
+          );
+        } catch (e) {
+          thrown = e;
+        }
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+      }, (e, st) => unhandled.add(e));
+      expect(thrown, isA<NetworkException>());
+      expect(unhandled, isEmpty);
     });
 
     test('不在 stock_master 的代碼被過濾（FK 保護）', () async {
@@ -209,6 +260,23 @@ void main() {
       expect(count.twseRows, 0);
       verifyNever(
         () => mockTwse.getAllMarginTradingData(date: any(named: 'date')),
+      );
+    });
+
+    test('markets 只含上市 → 完全不打 TPEx', () async {
+      when(
+        () => mockTwse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => [twseEntry('2330', targetDate)]);
+
+      final count = await repo.backfillMarginTradingByDate(
+        date: targetDate,
+        markets: {MarketCode.twse},
+      );
+
+      expect(count.twseRows, 1);
+      expect(count.tpexRows, 0);
+      verifyNever(
+        () => mockTpex.getAllMarginTradingData(date: any(named: 'date')),
       );
     });
 

@@ -28,6 +28,15 @@ final class ApiException extends AppException {
       'ApiException: $message (status: $statusCode)${cause != null ? ' ($cause)' : ''}';
 }
 
+/// [error] 是不是「網址不存在」（[ApiException] 404），含被 repository 包過的
+///
+/// 逐日、逐月抓的迴圈遇到就該停：每一次都是同一個網址，再打也一樣。
+bool isMissingEndpoint(Object? error) => switch (error) {
+  ApiException(statusCode: 404) => true,
+  DatabaseException(:final cause) => isMissingEndpoint(cause),
+  _ => false,
+};
+
 /// API 請求頻率超過限制
 final class RateLimitException extends AppException {
   const RateLimitException([

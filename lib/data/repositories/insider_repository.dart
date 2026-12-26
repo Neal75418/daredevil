@@ -69,7 +69,7 @@ class InsiderRepository {
   /// 同步全市場董監持股資料（上市 + 上櫃）
   ///
   /// 使用 TWSE/TPEX OpenAPI 取得最新的董監持股資料。
-  /// 免費 API，無需 token。
+  /// 免費 API，無需 token。一個市場失敗時另一個照寫，寫完才把錯誤拋出去。
   ///
   /// [force] - 若為 true，則無視新鮮度檢查強制同步
   Future<int> syncAllInsiderHoldings({bool force = false}) async {
@@ -92,12 +92,12 @@ class InsiderRepository {
       // 序列化取得 TWSE 和 TPEX 董監持股資料
       // TPEX 伺服器對併行連線敏感，序列化避免 Connection reset
       //
-      // 各來源獨立 try/catch：TWSE 失敗時 TPEX 仍能寫入（partial success），
-      // 與 `WarningRepository.syncAllMarketWarnings` 對齊。Rate-limit 與
+      // 各來源獨立 try/catch：TWSE 失敗時 TPEX 仍能寫入，與
+      // `WarningRepository.syncAllMarketWarnings` 對齊。Rate-limit 與
       // network 例外仍 rethrow 讓 coordinator 統一處理。
       List<TwseInsiderHolding> twseData = [];
       List<TpexInsiderHolding> tpexData = [];
-      var failCount = 0;
+      Object? firstError;
 
       try {
         twseData = await _twseClient.getInsiderHoldings();
@@ -106,7 +106,7 @@ class InsiderRepository {
       } on NetworkException {
         rethrow;
       } catch (e) {
-        failCount++;
+        firstError = e;
         AppLogger.warning('InsiderRepo', '上市董監持股取得失敗', e);
       }
 
@@ -117,17 +117,18 @@ class InsiderRepository {
       } on NetworkException {
         rethrow;
       } catch (e) {
-        failCount++;
+        firstError ??= e;
         AppLogger.warning('InsiderRepo', '上櫃董監持股取得失敗', e);
       }
 
       if (twseData.isEmpty && tpexData.isEmpty) {
-        AppLogger.warning('InsiderRepo', '無董監持股資料 (失敗 $failCount 個來源)');
+        if (firstError != null) throw firstError;
+        AppLogger.warning('InsiderRepo', '無董監持股資料');
         return 0;
       }
 
       // 使用 transaction 確保原子性
-      return await _db.transaction(() async {
+      final written = await _db.transaction(() async {
         // 取得有效股票代碼以避免 Foreign Key 錯誤
         final stockList = await _db.getAllActiveStocks();
         final validSymbols = stockList.map((s) => s.symbol).toSet();
@@ -257,6 +258,9 @@ class InsiderRepository {
 
         return entries.length;
       });
+      // transaction 之後才拋，已寫入的才會留著
+      if (firstError != null) throw firstError;
+      return written;
     } on RateLimitException {
       rethrow;
     } on NetworkException {

@@ -310,14 +310,33 @@ void main() {
         );
 
         expect(result.count, equals(1));
-        // producer 端斷言：safeAwait 把 TPEx 例外吞成空清單，這正是
-        // 「僅單一市場掛掉、流程照常走完」的情境——必須讓呼叫端看得見，
-        // 否則會用半個市場的資料照常評分且無人知曉。
+        // 僅單一市場掛掉、流程照常走完——必須讓呼叫端看得見，否則會用半個
+        // 市場的資料照常評分且無人知曉。
+        expect(result.marketErrors.keys, [MarketCode.tpex]);
         expect(
-          result.emptyMarkets,
-          equals([MarketCode.tpex]),
-          reason: 'TPEx 抓取失敗必須回報，且不得誤報 TWSE',
+          '${result.marketErrors[MarketCode.tpex]}',
+          contains('TPEX Error'),
         );
+        expect(result.emptyMarkets, isEmpty, reason: '原因是抓取失敗，不是零筆');
+      });
+
+      test('兩個市場都沒資料：失敗的帶原因，零筆的列進 emptyMarkets', () async {
+        final error = Exception('TPEX Error');
+        when(
+          () => mockDb.getPriceCountForDate(any()),
+        ).thenAnswer((_) async => 0);
+        when(
+          () => mockTwseClient.getAllDailyPrices(),
+        ).thenAnswer((_) async => []);
+        when(
+          () => mockTpexClient.getAllDailyPrices(date: any(named: 'date')),
+        ).thenAnswer((_) async => throw error);
+
+        final result = await repository.syncAllPricesForDate(
+          DateTime(2024, 6, 15),
+        );
+        expect(result.marketErrors, {MarketCode.tpex: error});
+        expect(result.emptyMarkets, [MarketCode.twse]);
       });
 
       // 上櫃全市場行情（約 2 MB）常在傳輸中被切斷：一邊的網路錯誤不得連帶讓
@@ -356,7 +375,7 @@ void main() {
           when(() => mockDb.insertPrices(any())).thenAnswer((_) async {});
         });
 
-        test('上櫃網路錯誤、上市有資料 → 上市照寫、回報 networkErrors、不拋', () async {
+        test('上櫃網路錯誤、上市有資料 → 上市照寫、回報 marketErrors、不拋', () async {
           when(
             () => mockTwseClient.getAllDailyPrices(),
           ).thenAnswer((_) async => [twseRow()]);
@@ -370,8 +389,8 @@ void main() {
 
           expect(result.count, 1);
           verify(() => mockDb.insertPrices(any())).called(1);
-          expect(result.networkErrors.keys, [MarketCode.tpex]);
-          expect(result.networkErrors[MarketCode.tpex], same(network));
+          expect(result.marketErrors.keys, [MarketCode.tpex]);
+          expect(result.marketErrors[MarketCode.tpex], same(network));
           expect(
             result.emptyMarkets,
             isEmpty,
@@ -379,7 +398,7 @@ void main() {
           );
         });
 
-        test('上市網路錯誤、上櫃有資料 → 上櫃照寫、回報 networkErrors', () async {
+        test('上市網路錯誤、上櫃有資料 → 上櫃照寫、回報 marketErrors', () async {
           when(
             () => mockTwseClient.getAllDailyPrices(),
           ).thenAnswer((_) async => throw network);
@@ -392,7 +411,7 @@ void main() {
           );
 
           expect(result.count, 1);
-          expect(result.networkErrors.keys, [MarketCode.twse]);
+          expect(result.marketErrors.keys, [MarketCode.twse]);
           expect(result.emptyMarkets, isEmpty);
         });
 

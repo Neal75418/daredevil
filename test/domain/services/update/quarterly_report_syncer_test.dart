@@ -75,10 +75,10 @@ void main() {
   test('🚨 雙源合併寫入(上市+上櫃),companion 欄位齊全', () async {
     when(
       () => twse.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('1232')]);
+    ).thenAnswer((_) async => (rows: [_entry('1232')], error: null));
     when(
       () => tpex.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('1570', eps: 0.54)]);
+    ).thenAnswer((_) async => (rows: [_entry('1570', eps: 0.54)], error: null));
 
     final count = await syncer.sync();
 
@@ -101,7 +101,7 @@ void main() {
     ).thenThrow(const ApiException('twse down', 500));
     when(
       () => tpex.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('1570')]);
+    ).thenAnswer((_) async => (rows: [_entry('1570')], error: null));
 
     await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
     final captured =
@@ -112,10 +112,26 @@ void main() {
     ], reason: '上市掛掉,上櫃照常寫入');
   });
 
+  test('缺一個業別:抓到的照寫,寫完才拋', () async {
+    const partial = NetworkException('TWSE 季報：1/6 個業別取得失敗（ci）');
+    when(
+      () => twse.getQuarterlyReports(),
+    ).thenAnswer((_) async => (rows: [_entry('1232')], error: partial));
+    when(
+      () => tpex.getQuarterlyReports(),
+    ).thenAnswer((_) async => (rows: [_entry('1570')], error: null));
+
+    await expectLater(syncer.sync(), throwsA(same(partial)));
+    final captured =
+        verify(() => db.insertQuarterlyReports(captureAny())).captured.single
+            as List<QuarterlyReportCompanion>;
+    expect(captured.map((c) => c.symbol.value), ['1232', '1570']);
+  });
+
   test('上市抓到後上櫃被限流:上市照寫,限流往上拋', () async {
     when(
       () => twse.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('1232')]);
+    ).thenAnswer((_) async => (rows: [_entry('1232')], error: null));
     when(
       () => tpex.getQuarterlyReports(),
     ).thenAnswer((_) async => throw const RateLimitException());
@@ -133,20 +149,25 @@ void main() {
     ).thenAnswer((_) async => throw const ApiException('twse down', 500));
     when(
       () => tpex.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('7777')]); // 不在主檔
+    ).thenAnswer((_) async => (rows: [_entry('7777')], error: null)); // 不在主檔
     await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
   });
 
   test('還沒結束的季不寫(來源的年度填錯)', () async {
     final now = DeviceTime.now();
     when(() => twse.getQuarterlyReports()).thenAnswer(
-      (_) async => [
-        _entry('1232'),
-        _entry('1232', year: now.year + 36, quarter: 3),
-        _entry('1232', year: now.year, quarter: (now.month + 2) ~/ 3),
-      ],
+      (_) async => (
+        rows: [
+          _entry('1232'),
+          _entry('1232', year: now.year + 36, quarter: 3),
+          _entry('1232', year: now.year, quarter: (now.month + 2) ~/ 3),
+        ],
+        error: null,
+      ),
     );
-    when(() => tpex.getQuarterlyReports()).thenAnswer((_) async => []);
+    when(
+      () => tpex.getQuarterlyReports(),
+    ).thenAnswer((_) async => (rows: <QuarterlyReportEntry>[], error: null));
 
     expect(await syncer.sync(), 1);
     final captured =
@@ -177,9 +198,12 @@ void main() {
 
   test('StockMaster 未知代號被 FK 過濾(不寫入)', () async {
     when(() => twse.getQuarterlyReports()).thenAnswer(
-      (_) async => [_entry('1232'), _entry('7777')], // 7777 不在主檔
+      // 7777 不在主檔
+      (_) async => (rows: [_entry('1232'), _entry('7777')], error: null),
     );
-    when(() => tpex.getQuarterlyReports()).thenAnswer((_) async => []);
+    when(
+      () => tpex.getQuarterlyReports(),
+    ).thenAnswer((_) async => (rows: <QuarterlyReportEntry>[], error: null));
 
     final count = await syncer.sync();
 
@@ -194,7 +218,7 @@ void main() {
     final soloSyncer = QuarterlyReportSyncer(database: db, tpexClient: tpex);
     when(
       () => tpex.getQuarterlyReports(),
-    ).thenAnswer((_) async => [_entry('1570')]);
+    ).thenAnswer((_) async => (rows: [_entry('1570')], error: null));
 
     expect(await soloSyncer.sync(), 1);
   });

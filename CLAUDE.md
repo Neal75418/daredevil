@@ -93,14 +93,15 @@ Data 層提供實作；`domain/repositories/` 介面**只保留有真消費者�
 ### 錯誤處理
 
 `RateLimitException` / `NetworkException` 必須 rethrow，其餘包裝為 `DatabaseException`。
+一次抓好幾個來源時（兩個市場、六個業別、注意與處置名單），一個來源失敗（限流與網路錯誤以外）其餘照寫，寫完才拋（在 transaction 之後，否則已寫的會被復原）或把錯誤放進回傳值——只記 warning 的話，缺一半資料的那輪會顯示正常。證交所與櫃買的網址不存在時是 `ApiException`（404）、不是限流，見 `.claude/rules/update-pipeline.md`「網址改名或下架」
 例外：`UpdateService`（頂層 orchestrator）改以 `rateLimitedAbort` 旗標 + `recordError` 終止流程，不再往上拋
 例外：市場日價格寫入的平盤價抓取（`PriceRepository._fetchTwseBasePrices`／`_fetchTpexBasePrices`）把限流與失敗放進回傳的 `BasePriceStatus`、不拋——平盤價在 transaction 之前抓，價格已抓到、要和平盤價寫進同一個 transaction；在這裡拋出，價格也寫不進去、呼叫端也拿不到回傳值（呼叫端怎麼處理見 `.claude/rules/update-pipeline.md`「平盤價」）
-例外：每日全市場價格（`PriceRepository.syncAllPricesForDate`）一邊成功且有資料時，另一邊的 `NetworkException` 不往上拋——放進 `MarketSyncResult.networkErrors`、由 `UpdateService._syncDailyPrices` 記錯（本輪 PARTIAL），已抓到的市場照寫（上櫃全市場行情約 2 MB，常在傳輸中被切斷）；兩邊都斷、或另一邊也沒資料時照舊往上拋
+例外：每日全市場價格（`PriceRepository.syncAllPricesForDate`）一邊成功且有資料時，另一邊的 `NetworkException` 不往上拋——放進 `MarketSyncResult.marketErrors`、由 `UpdateService._syncDailyPrices` 記錯（本輪 PARTIAL），已抓到的市場照寫（上櫃全市場行情約 2 MB，常在傳輸中被切斷）；兩邊都斷、或另一邊也沒資料時照舊往上拋。限流與網路以外的失敗一律放進 `marketErrors`、不拋
 例外：上櫃 ETF 外資持股（`ShareholdingRepository._fetchTpex` 呼叫的公開資訊觀測站）任何失敗（含限流）只記 warning、上櫃股票照寫——那是可能關站的舊版過渡站，往上拋會讓關站後每一輪都是 PARTIAL、蓋掉真的問題
 例外：單季財報與過去各季的權益總計（`FinancialStatementSyncer`）的限流一律改拋 `NetworkException`——兩個網站都不是每日行情的主機，被擋不該中止整輪更新；這輪仍記錯（PARTIAL）
 例外：股票清單（`StockRepository.syncStockList`）的限流改拋 `NetworkException`、名冊不完整拋 `ParseException`——名冊一週才更新一次、既有的清單還能用，不該中止整輪；一個市場失敗時另一個照寫，寫完才拋（PARTIAL）
 例外：全市場估值與月營收（`FundamentalSyncer.syncMarketWideFundamentals`）五個來源各自隔離，`NetworkException` 不往上拋、留在 `FundamentalSyncResult.errors`（本輪 PARTIAL），只有限流往上拋；來源沒有資料或檔案內容不對拋 `ParseException`；其中月營收檔案（`FundamentalRepository.syncRevenueFiles`，公開資訊觀測站）的限流改拋 `NetworkException`——觀測站不是每日行情的主機
-例外：含息報酬指數（`MarketIndexSyncer.sync`）抓不到時一律改拋 `NetworkException`，限流也是——它只供一個徽章用，限流會中止整輪更新，而證交所的端點改名或下架時回的是 HTML 頁、會被當成限流；這輪仍記錯（PARTIAL）
+例外：大盤指數（`MarketIndexSyncer.sync`）的加權與櫃買非網路的失敗、含息報酬指數的任何失敗（限流也是），都等其他指數與歷史回補跑完才拋一個 `NetworkException` 列出是哪幾個（PARTIAL）——含息只供一個徽章用，不該因為它被限流就中止整輪
 
 ### Isolate 通訊
 

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 
 /// TWSE 於 2026-06 把 STOCK_DAY_ALL 回應從 JSON 改成 CSV（同端點、僅格式變）。
@@ -52,7 +53,21 @@ void main() {
       expect(row[7], '995.00');
     });
 
-    test('空字串 / 只有 header / 無有效列 → null', () {
+    // 當成沒有資料的話，更新結果只會說「當日價格為零筆」、說不出原因
+    for (final (name, row) in [
+      ('日期格式改變', '"2026/06/24","2330","台積電","1","1","1","1","1","1","1","1"'),
+      ('少一欄', '"1150624","2330","台積電","1","1","1","1","1","1","1"'),
+      ('改用分號', '"1150624";"2330";"台積電";"1";"1";"1";"1";"1";"1";"1";"1"'),
+    ]) {
+      test('有資料列、但一列都讀不懂（$name）→ 拋 ParseException', () {
+        expect(
+          () => TwseClient.parseDailyPriceCsvToMap('日期,證券代號,證券名稱\n$row\n'),
+          throwsA(isA<ParseException>()),
+        );
+      });
+    }
+
+    test('空字串 / 只有 header → null', () {
       expect(TwseClient.parseDailyPriceCsvToMap(''), isNull);
       expect(
         TwseClient.parseDailyPriceCsvToMap('日期,證券代號,證券名稱\n'),

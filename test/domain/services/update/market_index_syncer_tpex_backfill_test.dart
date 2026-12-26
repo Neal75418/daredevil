@@ -246,6 +246,16 @@ void main() {
       expect(requested(), windowMonths);
     });
 
+    test('網址不存在 → 打一次就停，已抓到的留著', () async {
+      stubStored(const []);
+      when(
+        () => mockTpex.getTpexIndexMonth(DateTime(2026, 5)),
+      ).thenAnswer((_) async => throw const ApiException('資料來源的網址已失效', 404));
+
+      expect(await syncer.backfillTpexIndexHistory(), 2);
+      expect(requested(), windowMonths.take(3));
+    });
+
     test('沒有資料的月份不寫入', () async {
       stubStored(const []);
       when(
@@ -287,6 +297,32 @@ void main() {
   });
 
   group('sync() 接線（fail-soft）', () {
+    test('櫃買指數非網路的失敗：回補照跑，最後拋出帶原因的錯誤', () async {
+      when(() => mockTwse.getMarketIndices()).thenAnswer((_) async => []);
+      when(
+        () => mockDb.getIndexHistoryBatch(
+          any(),
+          days: any(named: 'days'),
+          now: any(named: 'now'),
+        ),
+      ).thenAnswer((_) async => {});
+      when(
+        () => mockTpex.getTpexIndex(),
+      ).thenAnswer((_) async => throw const ApiException('資料來源的網址已失效', 404));
+
+      await expectLater(
+        syncer.sync(),
+        throwsA(
+          isA<NetworkException>().having(
+            (e) => '$e',
+            '訊息',
+            allOf(contains('櫃買指數同步失敗'), contains('資料來源的網址已失效')),
+          ),
+        ),
+      );
+      verify(() => mockTpex.getTpexIndexMonth(any())).called(13);
+    });
+
     test('櫃買回補丟 RateLimitException → sync 不中止、正常回傳', () async {
       when(() => mockTwse.getMarketIndices()).thenAnswer((_) async => []);
       // 通用 stub：dashboard 檢查給足量深歷史（跳過近期/深度回補）、

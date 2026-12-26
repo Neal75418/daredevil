@@ -136,6 +136,10 @@ void main() {
     late MockShareholdingRepository sh;
     late MarketDayRefetcher refetcher;
     late MarketDayFetchLedger ledger;
+    const missing = DatabaseException(
+      'Failed to sync',
+      ApiException('資料來源的網址已失效', 404),
+    );
     final today = DateTime(2026, 9, 29, 15, 30);
     final d = DateTime(2026, 9, 24);
     final calls = <String>[];
@@ -188,11 +192,13 @@ void main() {
       when(
         () => inst.syncAllMarketInstitutional(
           any(),
+          markets: any(named: 'markets'),
           force: any(named: 'force'),
           ledger: any(named: 'ledger'),
         ),
-      ).thenAnswer((_) async {
-        calls.add('institutional');
+      ).thenAnswer((inv) async {
+        final markets = inv.namedArguments[#markets] as Set<String>;
+        calls.add('institutional/${markets.join('+')}');
         return 1;
       });
       when(
@@ -223,7 +229,7 @@ void main() {
         ),
       ).thenAnswer((_) async {
         calls.add('margin');
-        return (twseRows: 1, tpexRows: 1);
+        return (twseRows: 1, tpexRows: 1, error: null);
       });
       when(
         () => sh.syncAllMarketShareholding(
@@ -255,7 +261,8 @@ void main() {
       expect(calls, [
         'prices/TWSE',
         'prices/TPEx',
-        'institutional',
+        'institutional/TWSE',
+        'institutional/TPEx',
         'dayTrading/TWSE',
         'dayTrading/TPEx',
         'margin',
@@ -282,13 +289,16 @@ void main() {
           ledger: any(named: 'ledger', that: same(ledger)),
         ),
       ).called(1);
-      verify(
-        () => inst.syncAllMarketInstitutional(
-          d,
-          force: true,
-          ledger: any(named: 'ledger', that: same(ledger)),
-        ),
-      ).called(1);
+      for (final market in [MarketCode.twse, MarketCode.tpex]) {
+        verify(
+          () => inst.syncAllMarketInstitutional(
+            d,
+            markets: any(named: 'markets', that: equals({market})),
+            force: true,
+            ledger: any(named: 'ledger', that: same(ledger)),
+          ),
+        ).called(1);
+      }
       verify(
         () => trading.syncAllDayTradingFromTwse(
           date: d,
@@ -327,11 +337,6 @@ void main() {
           ),
         ).called(1);
       }
-    });
-
-    test('法人兩市場同一天只打一次', () async {
-      await refetcher.refetchPending(today: today, ledger: ledger);
-      expect(calls.where((c) => c == 'institutional'), hasLength(1));
     });
 
     test('已定案的組不重抓', () async {
@@ -578,6 +583,138 @@ void main() {
       );
     });
 
+    test('網址不存在：那組打一次就停並記下停在哪天，其他組照常', () async {
+      await db.setSetting(MarketDayRefetcher.trackingSinceKey, '2026-09-23');
+      when(
+        () => price.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw missing);
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      verify(
+        () => price.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).called(1);
+      expect(calls.where((c) => c == 'prices/TPEx'), hasLength(2));
+      expect(s.errors.single, contains('prices/TWSE'));
+      expect(s.stoppedAt, d);
+      expect(s.rateLimited, isFalse);
+    });
+
+    test('網址不存在：上市法人打一次就停、記一筆錯，上櫃法人照抓', () async {
+      await db.setSetting(MarketDayRefetcher.trackingSinceKey, '2026-09-23');
+      when(
+        () => inst.syncAllMarketInstitutional(
+          any(),
+          markets: {MarketCode.twse},
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw missing);
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      verify(
+        () => inst.syncAllMarketInstitutional(
+          any(),
+          markets: {MarketCode.twse},
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).called(1);
+      expect(calls.where((c) => c == 'institutional/TPEx'), hasLength(2));
+      expect(s.errors.single, contains('institutional/TWSE'));
+      expect(s.stoppedAt, d);
+    });
+
+    test('融資券：結果帶回的錯誤要記下來；網址不存在時打一次就停', () async {
+      await db.setSetting(MarketDayRefetcher.trackingSinceKey, '2026-09-23');
+      for (final (error, days) in <(Object, int)>[
+        (const ApiException('資料來源的網址已失效', 404), 1),
+        (Exception('內容不對'), 2),
+        (StateError('程式錯誤'), 2),
+      ]) {
+        var twseCalls = 0;
+        when(
+          () => trading.backfillMarginTradingByDate(
+            date: any(named: 'date'),
+            markets: any(named: 'markets'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).thenAnswer((inv) async {
+          final markets = inv.namedArguments[#markets] as Set<String>;
+          final isTwse = markets.contains(MarketCode.twse);
+          if (isTwse) twseCalls++;
+          return (twseRows: 0, tpexRows: 0, error: isTwse ? error : null);
+        });
+        calls.clear();
+        final s = await refetcher.refetchPending(today: today, ledger: ledger);
+        expect(twseCalls, days, reason: '$error');
+        expect(s.errors, hasLength(days));
+        expect(
+          s.errors.first,
+          allOf(contains('margin/TWSE'), contains('$error')),
+        );
+        expect(s.stoppedAt, days == 1 ? d : null);
+        expect(calls, contains('foreignShareholding/TPEx'));
+      }
+    });
+
+    test('法人兩個市場停在不同天：stoppedAt 是較新的那天，從那裡往回重跑才不會漏', () async {
+      final older = DateTime(2026, 9, 23);
+      for (final (twseStop, tpexStop) in [(older, d), (d, older)]) {
+        when(
+          () => inst.syncAllMarketInstitutional(
+            any(),
+            markets: any(named: 'markets'),
+            force: any(named: 'force'),
+            ledger: any(named: 'ledger'),
+          ),
+        ).thenAnswer((inv) async {
+          final markets = inv.namedArguments[#markets] as Set<String>;
+          final stop = markets.contains(MarketCode.twse) ? twseStop : tpexStop;
+          if (inv.positionalArguments[0] == stop) {
+            throw const NetworkException('x');
+          }
+          return 1;
+        });
+        final s = await refetcher.refetchRange(
+          dataset: MarketDataset.institutional,
+          market: MarketCode.twse,
+          from: older,
+          to: d,
+          ledger: ledger,
+        );
+        expect(s.errorsByGroup.values, [hasLength(1), hasLength(1)]);
+        expect(s.stoppedAt, d);
+      }
+    });
+
+    test('上市法人限流在較舊的那天：較新的日子上櫃也已經抓了，從那天重跑不會漏', () async {
+      final older = DateTime(2026, 9, 23);
+      when(
+        () => inst.syncAllMarketInstitutional(
+          older,
+          markets: {MarketCode.twse},
+          force: any(named: 'force'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw const RateLimitException('429'));
+      final s = await refetcher.refetchRange(
+        dataset: MarketDataset.institutional,
+        market: MarketCode.twse,
+        from: older,
+        to: d,
+        ledger: ledger,
+      );
+      expect(calls, ['institutional/TWSE', 'institutional/TPEx']);
+      expect(s.rateLimited, isTrue);
+      expect(s.stoppedAt, older);
+    });
+
     test('一般錯誤：記錄並繼續下一組', () async {
       when(
         () => price.backfillTwsePricesByDate(
@@ -591,6 +728,20 @@ void main() {
       expect(calls, contains('prices/TPEx'));
     });
 
+    test('一般錯誤：同一組的其他天照抓', () async {
+      await db.setSetting(MarketDayRefetcher.trackingSinceKey, '2026-09-23');
+      when(
+        () => price.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer((_) async => throw const DatabaseException('x'));
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      expect(s.errorsByGroup.values, [hasLength(2)]);
+      expect(s.stoppedAt, isNull);
+    });
+
     test('沒有記錄到狀態的日子（例如颱風停市回 0 列），下輪仍是候選', () async {
       // 「回 0 列不寫狀態」由 ledger 的門檻負責（另有專門測試涵蓋）；這裡釘的是
       // refetcher 這一側：沒狀態的日子不會因為「這輪抓過」就被跳過
@@ -600,7 +751,7 @@ void main() {
       expect(calls, contains('prices/TWSE'));
     });
 
-    test('法人：上市已定案、上櫃未定案 → 仍打一次（取聯集，不是交集）', () async {
+    test('法人：上市已定案、上櫃未定案 → 只抓上櫃', () async {
       await db.upsertMarketDayFetch(
         dataset: MarketDataset.institutional.code,
         market: MarketCode.twse,
@@ -609,7 +760,9 @@ void main() {
         rowCount: 1,
       );
       await refetcher.refetchPending(today: today, ledger: ledger);
-      expect(calls.where((c) => c == 'institutional'), hasLength(1));
+      expect(calls.where((c) => c.startsWith('institutional')), [
+        'institutional/TPEx',
+      ]);
     });
 
     test('finalized 計數：只有實際回報定案的組才計入，未回報的組維持 0', () async {
@@ -693,7 +846,7 @@ void main() {
       final s = await r.refetchPending(today: today, ledger: ledger);
       expect(calls, contains('prices/TWSE'));
       expect(calls, contains('prices/TPEx'));
-      expect(calls, contains('institutional'));
+      expect(calls, contains('institutional/TWSE'));
       expect(calls, contains('foreignShareholding/TWSE'));
       expect(calls, isNot(contains('dayTrading/TWSE')));
       expect(calls, isNot(contains('margin')));

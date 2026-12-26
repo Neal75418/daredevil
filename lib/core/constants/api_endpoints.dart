@@ -12,6 +12,17 @@ abstract final class ApiEndpoints {
   /// TWSE Open Data API 基礎 URL
   static const String twseOpenDataBaseUrl = 'https://openapi.twse.com.tw';
 
+  /// 證交所、櫃買「找不到網頁」的頁面（主機＋路徑，2026-12 實測）
+  ///
+  /// 網址改名或下架時，兩站都不回 404，而是轉到這些 200 的網頁。櫃買 openapi
+  /// 轉到的是首頁。
+  static const Set<String> missingPages = {
+    'www.twse.com.tw/page-not-found.html',
+    'openapi.twse.com.tw/404.html',
+    'www.tpex.org.tw/errors',
+    'www.tpex.org.tw/zh-tw/index.html',
+  };
+
   /// 每日全市場股價
   static const String twseDailyPricesAll = '/rwd/zh/afterTrading/STOCK_DAY_ALL';
 

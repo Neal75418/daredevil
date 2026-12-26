@@ -42,8 +42,8 @@ StockMasterEntry _stock(String symbol, String market) => StockMasterEntry(
 /// 契約:
 /// - 上市(t187ap12_L)+上櫃(ap12_O)合併寫入——原本只有上櫃,面板
 ///   左欄永遠空白,空白被誤讀成「今天沒異動」
-/// - **per-source 隔離**:單側連線故障記 warning、另一側照常(同日
-///   TPEx 大檔曾三連斷線的實例);兩側都掛才往上拋
+/// - **per-source 隔離**:單側連線故障時另一側照寫(同日
+///   TPEx 大檔曾三連斷線的實例),寫完才拋
 /// - RateLimitException 一律直接 rethrow(全域狀態)
 void main() {
   setUpAll(() {
@@ -108,17 +108,47 @@ void main() {
     expect(captured.map((c) => c.symbol.value).toSet(), {'2330', '6538'});
   });
 
-  test('🚨 單側故障不砍另一側(per-source 隔離)', () async {
+  List<String> writtenSymbols() => [
+    for (final c
+        in verify(() => db.insertInsiderTransfers(captureAny())).captured.single
+            as List<InsiderTransferCompanion>)
+      c.symbol.value,
+  ];
+
+  test('🚨 上市故障:上櫃照寫,寫完才拋', () async {
     when(
       () => twse.getInsiderTransfers(),
-    ).thenThrow(const ApiException('twse down', 500));
+    ).thenAnswer((_) async => throw const ApiException('twse down', 500));
     when(
       () => tpex.getInsiderTransfers(),
     ).thenAnswer((_) async => [_transfer('6538')]);
 
-    final count = await syncer.sync();
+    await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
+    expect(writtenSymbols(), ['6538']);
+  });
 
-    expect(count, 1, reason: '上市掛掉,上櫃照常寫入');
+  test('🚨 上櫃斷線:上市照寫,寫完才拋', () async {
+    when(
+      () => twse.getInsiderTransfers(),
+    ).thenAnswer((_) async => [_transfer('2330')]);
+    when(
+      () => tpex.getInsiderTransfers(),
+    ).thenAnswer((_) async => throw const NetworkException('斷線'));
+
+    await expectLater(syncer.sync(), throwsA(isA<NetworkException>()));
+    expect(writtenSymbols(), ['2330']);
+  });
+
+  test('一側失敗、另一側沒有可寫的:仍要拋錯', () async {
+    when(
+      () => twse.getInsiderTransfers(),
+    ).thenAnswer((_) async => [_transfer('9999')]);
+    when(
+      () => tpex.getInsiderTransfers(),
+    ).thenAnswer((_) async => throw const ApiException('tpex down', 500));
+
+    await expectLater(syncer.sync(), throwsA(isA<ApiException>()));
+    verifyNever(() => db.insertInsiderTransfers(any()));
   });
 
   test('兩側都掛 → 拋出(讓 UpdateService 記 errors)', () async {

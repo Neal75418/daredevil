@@ -5,9 +5,13 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/api_endpoints.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
+
+/// 六業別合併的結果；[error] 不是 null＝有業別沒抓到，[rows] 只有其餘業別的。
+typedef IndustryVariants<T> = ({List<T> rows, Object? error});
 
 /// TWSE / TPEX client 的共用工具。
 ///
@@ -43,7 +47,7 @@ abstract final class MarketClientMixin {
         },
         responseType: ResponseType.json,
       ),
-    );
+    )..interceptors.add(const _MissingPageInterceptor());
   }
 
   /// 將 response.data 統一解碼為 [Map]。
@@ -57,7 +61,8 @@ abstract final class MarketClientMixin {
   ) {
     var decoded = data;
     if (decoded is String) {
-      // 偵測 HTML 回應（TWSE/TPEX 限流時回傳 HTML 頁面而非 JSON）
+      // 偵測 HTML 回應（TWSE/TPEX 限流時回傳 HTML 頁面而非 JSON；網址不存在
+      // 時也是 HTML，由 [createDio] 的攔截器先認出來、走不到這裡）
       // 大小寫不敏感(2026-08-08 二次審查):`<!doctype html>` 與 `<HTML>`
       // 都是合法 HTML,原本只比對大寫會把限流頁漏判成一般解析失敗 →
       // 被上層當「這批失敗」吞掉並繼續猛打
@@ -80,6 +85,26 @@ abstract final class MarketClientMixin {
     return decoded;
   }
 
+  /// 回清單的端點：內容不是清單就拋 [ParseException]。
+  ///
+  /// 不回空清單——呼叫端會當成「今天沒有資料」，先刪再寫的還會清掉舊資料。
+  static List<dynamic> requireList(
+    Object? data,
+    String tag,
+    String operation,
+  ) => data is List<dynamic>
+      ? data
+      : throw ParseException('$tag $operation: 非預期資料型別');
+
+  /// 回物件的端點：內容不是物件就拋 [ParseException]，理由同 [requireList]。
+  static Map<String, dynamic> requireMap(
+    Object? data,
+    String tag,
+    String operation,
+  ) =>
+      decodeResponseData(data, tag, operation) ??
+      (throw ParseException('$tag $operation: 非預期資料型別'));
+
   /// 六業別 openapi 端點的逐一取用 + per-variant 隔離。
   ///
   /// TWSE/TPEx 的季報與資產負債表都是「同一份資料切成 6 個業別 endpoint」，
@@ -87,15 +112,15 @@ abstract final class MarketClientMixin {
   /// Accept header 一度不一致）。語意由
   /// `test/data/remote/industry_variant_isolation_test.dart` 逐條釘住：
   ///
-  /// - **單一業別失敗記 warning、其餘照收**——金融業別平日常態零星，
-  ///   單端點異常不該砍掉整份清單
+  /// - **單一業別失敗、其餘照收**——金融業別平日常態零星，單端點異常不該
+  ///   砍掉整份清單。缺了哪幾個業別、為什麼，放在回傳的 `error`，由呼叫端回報
   /// - **全滅才拋**（拋第一個錯）——全空不得偽裝成「今天沒資料」
-  /// - [RateLimitException] 一律直接 rethrow，不降級成 warning
+  /// - 限流（[RateLimitException]、轉址迴圈）一律直接 rethrow，不降級成 warning
   /// - 非 200 / 非 List 型別：記為該業別失敗，其餘照收
   ///
   /// [endpointFor] 由 suffix 產生 URL；[parseRow] 把一列 JSON 轉成 0..n
   /// 個結果（季報一列一筆、資產負債表一列多筆）。
-  static Future<List<T>> fetchIndustryVariants<T>({
+  static Future<IndustryVariants<T>> fetchIndustryVariants<T>({
     required String tag,
     required String label,
     required Dio dio,
@@ -105,7 +130,7 @@ abstract final class MarketClientMixin {
     Options? options,
   }) async {
     final results = <T>[];
-    var okVariants = 0;
+    final failed = <String>[];
     Object? firstError;
     for (final suffix in suffixes) {
       try {
@@ -116,30 +141,51 @@ abstract final class MarketClientMixin {
             response.statusCode,
           );
         }
-        final data = response.data;
-        if (data is! List) throw ParseException('$tag $label: 非預期資料型別');
-        for (final item in data) {
+        for (final item in requireList(response.data, tag, label)) {
           if (item is! Map<String, dynamic>) continue;
           results.addAll(parseRow(item));
         }
-        okVariants++;
       } on RateLimitException {
         rethrow;
       } catch (e) {
+        // 轉址迴圈也是限流，由 [executeRequest] 轉成 [RateLimitException]
+        if (e is DioException && _isRedirectLoop(e)) rethrow;
         AppLogger.warning(tag, '$label($suffix)失敗，其餘業別照收', e);
+        failed.add(suffix);
         firstError ??= e;
       }
     }
-    if (okVariants == 0 && firstError != null) throw firstError;
+    if (firstError != null && failed.length == suffixes.length) {
+      throw firstError;
+    }
     AppLogger.info(
       tag,
-      '$label: ${results.length} 筆($okVariants/${suffixes.length} 業別)',
+      '$label: ${results.length} 筆'
+      '(${suffixes.length - failed.length}/${suffixes.length} 業別)',
     );
-    return results;
+    return (
+      rows: results,
+      error: firstError == null
+          ? null
+          : NetworkException(
+              '$tag $label：${failed.length}/${suffixes.length} 個業別取得失敗'
+              '（${failed.join('、')}）',
+              _reason(firstError),
+            ),
+    );
   }
 
-  /// 包裝 [fn] 的執行，將 [DioException] 轉換為 [NetworkException]，
-  /// 並記錄錯誤日誌。[tag] 為日誌標籤（如 'TWSE'），[operation] 為操作描述。
+  /// [DioException] 只留原因：整段說明有好幾行，會把每輪的結果訊息擠滿
+  static Object _reason(Object error) => switch (error) {
+    DioException(error: final AppException cause) => cause,
+    DioException(response: Response(:final statusCode?)) => 'HTTP $statusCode',
+    DioException() => _errorLabel(error),
+    _ => error,
+  };
+
+  /// 包裝 [fn] 的執行，把 [DioException] 轉成 [NetworkException] 並記錄日誌。
+  /// 例外：轉址迴圈轉成 [RateLimitException]，網址不存在拋 [ApiException]（404）。
+  /// [tag] 為日誌標籤（如 'TWSE'），[operation] 為操作描述。
   ///
   /// 可重試的錯誤（逾時、連線失敗、5xx）會自動重試最多 [_maxRetries] 次，
   /// 使用指數退避 + 抖動。不可重試的錯誤（4xx、解析錯誤）立即拋出。
@@ -154,6 +200,12 @@ abstract final class MarketClientMixin {
       try {
         return await fn();
       } on DioException catch (e, stack) {
+        // 連線層已經判斷出原因（網址不存在）：照原樣拋，不重試
+        if (e.error case final AppException cause) {
+          AppLogger.warning(tag, '$operation: $cause');
+          throw cause;
+        }
+
         // TWSE/TPEX 透過 redirect loop 實作 rate limiting，
         // 偵測到時直接視為限流（讓上游 circuit breaker 正確觸發）
         if (_isRedirectLoop(e)) {
@@ -388,6 +440,42 @@ abstract final class MarketClientMixin {
     final jitter = (_random.nextDouble() - 0.5) * 0.5 * exponentialDelay;
     await Future.delayed(
       Duration(milliseconds: (exponentialDelay + jitter).round()),
+    );
+  }
+}
+
+/// 轉到「找不到網頁」（[ApiEndpoints.missingPages]）的回應改成錯誤。
+///
+/// 這種頁面是 200 的 HTML，不攔的話回 Map 的端點會把它當成限流、中止整輪
+/// 更新，回清單的端點只說得出內容不對。只認這幾頁：被擋時也可能轉到別的
+/// 網頁，分不出來的不在這裡判斷。
+class _MissingPageInterceptor extends Interceptor {
+  const _MissingPageInterceptor();
+
+  @override
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    final from = response.requestOptions.uri;
+    // 每一跳都可能是相對路徑，要從前一跳算起
+    final to = response.redirects.fold(
+      from,
+      (uri, redirect) => uri.resolveUri(redirect.location),
+    );
+    if (!ApiEndpoints.missingPages.contains('${to.host}${to.path}')) {
+      return handler.next(response);
+    }
+    handler.reject(
+      DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        error: ApiException(
+          '資料來源的網址已失效',
+          404,
+          '${from.host}${from.path} 轉到 ${to.host}${to.path}',
+        ),
+      ),
     );
   }
 }

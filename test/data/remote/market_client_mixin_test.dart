@@ -69,6 +69,39 @@ void main() {
       });
     });
 
+    group('requireMap', () {
+      test('物件、物件的 JSON 字串 → 原樣回傳', () {
+        expect(MarketClientMixin.requireMap({'stat': 'OK'}, 'T', '測試'), {
+          'stat': 'OK',
+        });
+        expect(MarketClientMixin.requireMap('{"stat":"OK"}', 'T', '測試'), {
+          'stat': 'OK',
+        });
+      });
+
+      for (final (name, data) in <(String, Object?)>[
+        ('空的', null),
+        ('空字串', ''),
+        ('清單', [1]),
+        ('被切斷的 JSON', '{"stat":"OK","data":[['),
+        ('沒有 doctype 的 HTML 片段', '<p>系統維護中</p>'),
+      ]) {
+        test('$name → 拋 ParseException', () {
+          expect(
+            () => MarketClientMixin.requireMap(data, 'T', '測試'),
+            throwsA(isA<ParseException>()),
+          );
+        });
+      }
+
+      test('HTML 頁面仍是限流，不變成 ParseException', () {
+        expect(
+          () => MarketClientMixin.requireMap('<!DOCTYPE html>', 'T', '測試'),
+          throwsA(isA<RateLimitException>()),
+        );
+      });
+    });
+
     group('executeRequest', () {
       test('returns result on success', () async {
         final result = await MarketClientMixin.executeRequest(

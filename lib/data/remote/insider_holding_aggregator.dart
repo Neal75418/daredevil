@@ -26,12 +26,11 @@ abstract final class InsiderHoldingAggregator {
   ///
   /// 兩市場欄位名不同（TWSE 中文 / TPEx 英文），由 caller 指定 key。
   static Map<String, double> parseIssuedShares(
-    dynamic data, {
+    List<dynamic> data, {
     required String codeKey,
     required String sharesKey,
   }) {
     final issuedSharesMap = <String, double>{};
-    if (data is! List) return issuedSharesMap;
     for (final item in data) {
       if (item is! Map<String, dynamic>) continue;
       final code = item[codeKey]?.toString().trim() ?? '';

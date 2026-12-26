@@ -56,6 +56,7 @@ class MarketDataUpdater {
     var tpexDayTradingGaps = 0;
     int? marginCount = 0;
     var foreignShareholdingCount = 0;
+    final errors = <String>[];
 
     // 從 TWSE 批次同步上市當沖資料（上櫃對等見 syncAllDayTradingFromTpex；
     // 先前記載的「被 Cloudflare 擋」指舊站路徑，櫃買改版後已 302）
@@ -71,24 +72,24 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '上市當沖資料同步失敗', e);
+      errors.add('上市當沖: $e');
     }
 
-    // 上櫃當沖（2026-08-23 接上）。**只吞 `NetworkException`**：這是三個
-    // 來源裡最不關鍵的一個，讓網路錯誤中止整段會連帶犧牲融資融券與外資
-    // 持股；`RateLimitException` 與其他例外不吞、往上拋（見下方 catch）。
+    // 上櫃當沖：除了限流，任何失敗都不往上拋（網路錯誤也是，跟另外三個來源
+    // 不同）——這是最不關鍵的一個，中止整段會連帶犧牲融資融券與外資持股。
     // 日期由回應決定、價格覆蓋不足會自行整批跳過——見 syncAllDayTradingFromTpex。
     try {
       tpexDayTradingCount = await _tradingRepo.syncAllDayTradingFromTpex(
         force: force,
         ledger: ledger,
       );
-    } on NetworkException catch (e) {
-      // **只吞網路錯誤**。TPEx 掛掉時上市當沖、融資融券、外資持股都還好端端的，
-      // 為三者裡最不關鍵的一個中止整段不划算。
-      // RateLimitException 不吞——它是 coordinator 用來設 rateLimitedAbort 的
-      // 訊號，而且限流時四行後的融資融券同樣打 TPEx、照樣會死，吞了只是讓
-      // 中止晚四行發生卻少一個來源的線索。
-      AppLogger.warning('MarketDataUpdater', '上櫃當沖同步網路失敗（續跑）', e);
+    } on RateLimitException {
+      // coordinator 用它設 rateLimitedAbort；而且下面的融資融券同樣打 TPEx、
+      // 照樣會死，吞了只是讓中止晚一點發生、少一個來源的線索
+      rethrow;
+    } catch (e) {
+      AppLogger.warning('MarketDataUpdater', '上櫃當沖同步失敗（續跑）', e);
+      errors.add('上櫃當沖: $e');
     }
 
     // 從 TWSE/TPEX 批次同步融資融券資料
@@ -109,6 +110,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '融資融券資料同步失敗', e);
+      errors.add('融資融券: $e');
     }
 
     // 上市外資持股(MI_QFIIS,免費、一次全市場);上櫃見
@@ -127,6 +129,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '上市外資持股同步失敗', e);
+      errors.add('上市外資持股: $e');
     }
 
     // 外資持股歷史回補:變化量規則要比 foreignShareholdingLookbackDays 個
@@ -180,6 +183,7 @@ class MarketDataUpdater {
       marginCount: marginCount,
       foreignShareholdingCount: foreignShareholdingCount,
       backfilledDays: backfilledDays,
+      errors: errors,
     );
   }
 
@@ -400,13 +404,24 @@ class MarketDataUpdater {
       }
 
       if (missingMarkets.isNotEmpty) {
-        var result = (twseRows: 0, tpexRows: 0);
+        ({int twseRows, int tpexRows, Object? error}) result = (
+          twseRows: 0,
+          tpexRows: 0,
+          error: null,
+        );
         try {
           result = await _tradingRepo.backfillMarginTradingByDate(
             date: day,
             markets: missingMarkets,
             ledger: ledger,
           );
+          if (result.error case final error?) {
+            AppLogger.warning(
+              'MarketDataUpdater',
+              '融資融券回補失敗 ${DateContext.formatYmd(day)}',
+              error,
+            );
+          }
         } on RateLimitException {
           rethrow;
         } on NetworkException {
@@ -531,6 +546,7 @@ class MarketDataSyncResult {
     required this.marginCount,
     this.foreignShareholdingCount = 0,
     this.backfilledDays = 0,
+    this.errors = const [],
   });
 
   /// 上市當沖同步筆數
@@ -562,6 +578,9 @@ class MarketDataSyncResult {
   /// 回補成功的缺漏交易日天數（當沖或融資任一**跨過缺漏偵測門檻**才計
   /// 1 天——與收斂設計第 2 條一致，非「有寫入列」即計）
   final int backfilledDays;
+
+  /// 沒抓到的來源與原因（如「上市當沖: …」），由呼叫端記錯
+  final List<String> errors;
 
   int get total => dayTradingCount + tpexDayTradingCount + (marginCount ?? 0);
 }

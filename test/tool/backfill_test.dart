@@ -1106,6 +1106,213 @@ void main() {
     });
   });
 
+  group('網址不存在：打一次就停掉那個 phase，記失敗，其他 phase 照跑', () {
+    const missing = DatabaseException(
+      'Failed to sync',
+      ApiException('資料來源的網址已失效', 404),
+    );
+    final start = DateTime(2026, 6, 1);
+    final end = DateTime(2026, 6, 30);
+
+    PhaseResult phaseOf(BackfillResult result, String name) =>
+        result.phases.singleWhere((p) => p.phase == name);
+
+    test('上市價格', () async {
+      when(
+        () => priceRepo.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).thenAnswer((_) async => throw missing);
+
+      final result = await makeBackfiller(
+        makeConfig(startDateOverride: start, endDateOverride: end),
+      ).run();
+
+      verify(
+        () => priceRepo.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).called(1);
+      final phase = phaseOf(result, 'prices:twse');
+      expect(phase.symbolsProcessed, 1);
+      expect(phase.symbolsSucceeded, 0);
+      expect(phase.failedSymbols, ['2026-06-01']);
+      expect(result.phases.map((p) => p.phase), contains('institutional'));
+    });
+
+    test('上櫃價格', () async {
+      when(() => db.getStocksBatch(any())).thenAnswer(
+        (_) async => {
+          '6488': StockMasterEntry(
+            symbol: '6488',
+            name: '6488',
+            market: MarketCode.tpex,
+            isActive: true,
+            updatedAt: start,
+          ),
+        },
+      );
+      when(
+        () => priceRepo.backfillTpexPricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).thenAnswer((_) async => throw missing);
+
+      final result = await makeBackfiller(
+        makeConfig(
+          symbols: ['6488'],
+          startDateOverride: start,
+          endDateOverride: end,
+        ),
+      ).run();
+
+      verify(
+        () => priceRepo.backfillTpexPricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).called(1);
+      final phase = phaseOf(result, 'prices:tpex');
+      expect(phase.symbolsProcessed, 1);
+      expect(phase.failedSymbols, ['2026-06-01']);
+      expect(result.phases.map((p) => p.phase), contains('institutional'));
+    });
+
+    test('當沖（由新到舊）', () async {
+      when(
+        () => tradingRepo.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+        ),
+      ).thenAnswer((_) async => throw missing);
+
+      final result = await makeBackfiller(
+        makeConfig(startDateOverride: start, endDateOverride: end),
+      ).run();
+
+      verify(
+        () => tradingRepo.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+        ),
+      ).called(1);
+      final phase = phaseOf(result, 'day_trading');
+      expect(phase.symbolsProcessed, 1);
+      expect(phase.failedSymbols, ['2026-06-30']);
+      expect(result.phases.map((p) => p.phase), contains('revenue'));
+    });
+  });
+
+  group('價格與當沖：連續 10 天沒有資料或失敗就停，不把整段日期打完', () {
+    const broken = DatabaseException(
+      'Failed to sync',
+      ParseException('TWSE 測試: 非預期資料型別'),
+    );
+    final start = DateTime(2026, 4, 1);
+    final end = DateTime(2026, 6, 30);
+
+    // 每個 phase 的每日抓取改由 [day] 決定：回筆數或拋錯
+    final phases = <String, void Function(int Function() day)>{
+      'prices:twse': (day) => when(
+        () => priceRepo.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).thenAnswer((_) async => _backfilled(day())),
+      'prices:tpex': (day) => when(
+        () => priceRepo.backfillTpexPricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          withBasePrices: any(named: 'withBasePrices'),
+        ),
+      ).thenAnswer((_) async => _backfilled(day())),
+      'day_trading': (day) => when(
+        () => tradingRepo.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+        ),
+      ).thenAnswer((_) async => day()),
+    };
+
+    for (final MapEntry(key: name, value: stub) in phases.entries) {
+      Future<PhaseResult> run(int Function() day) async {
+        stub(day);
+        if (name == 'prices:tpex') {
+          when(() => db.getStocksBatch(any())).thenAnswer(
+            (_) async => {
+              '6488': StockMasterEntry(
+                symbol: '6488',
+                name: '6488',
+                market: MarketCode.tpex,
+                isActive: true,
+                updatedAt: start,
+              ),
+            },
+          );
+        }
+        final result = await makeBackfiller(
+          makeConfig(
+            symbols: [if (name == 'prices:tpex') '6488' else '2330'],
+            startDateOverride: start,
+            endDateOverride: end,
+          ),
+        ).run();
+        return result.phases.singleWhere((p) => p.phase == name);
+      }
+
+      final aborted = matches(RegExp('中止|abort'));
+
+      test('$name：每天都失敗（例如官方改了格式）→ 停', () async {
+        final phase = await run(() => throw broken);
+        expect(phase.symbolsProcessed, 10);
+        expect(phase.symbolsSucceeded, 0);
+        expect(phase.failedSymbols, hasLength(11), reason: '10 天＋中止標記');
+        expect(phase.failedSymbols.last, aborted);
+      });
+
+      test('$name：每天都沒有資料 → 停', () async {
+        final phase = await run(() => 0);
+        expect(phase.symbolsProcessed, 10);
+        expect(phase.failedSymbols, [aborted]);
+      });
+
+      test('$name：中間有一天抓到 → 重新算起', () async {
+        var calls = 0;
+        final phase = await run(
+          () => switch (++calls) {
+            10 => 5,
+            final n when n.isEven => 0,
+            _ => throw broken,
+          },
+        );
+        expect(phase.symbolsProcessed, 20, reason: '第 10 天抓到，再 10 天才停');
+        expect(phase.failedSymbols.last, aborted);
+      });
+
+      test('$name：沒抓到的日子被已經有資料的日子隔開 → 不算連續', () async {
+        var asked = 0;
+        Future<int> existing(Invocation _) async => (asked++).isEven ? 0 : 5000;
+        when(
+          () => db.countPricesByDateAndMarket(any(), any()),
+        ).thenAnswer(existing);
+        when(
+          () => db.getDayTradingCountForDateAndMarket(any(), any()),
+        ).thenAnswer(existing);
+        final phase = await run(() => throw broken);
+        expect(phase.failedSymbols, isNot(anyElement(aborted)));
+        expect(phase.failedSymbols.length, greaterThan(10));
+      });
+    }
+  });
+
   group('Backfiller per-day skip-existing（resume 不重打 API）', () {
     test('該日該市場已有足量價格 rows → 跳過、完全不打 TWSE API', () async {
       // 3 個 target symbols、每天已有 3 筆（100% ≥ 80% 門檻）
@@ -1340,6 +1547,37 @@ void main() {
       expect(phase.failedSymbols.length, 1);
       expect(phase.symbolsProcessed, 4, reason: '單日失敗不該中斷整個 phase');
       expect(phase.symbolsSucceeded, 3);
+    });
+
+    test('失敗的日子一樣隔設定的時間才打下一天', () async {
+      final calledAt = <Duration>[];
+      final watch = Stopwatch()..start();
+      when(
+        () => tradingRepo.syncAllDayTradingFromTwse(
+          date: any(named: 'date'),
+          force: any(named: 'force'),
+        ),
+      ).thenAnswer((_) async {
+        calledAt.add(watch.elapsed);
+        throw const DatabaseException('x');
+      });
+
+      await makeBackfiller(
+        makeConfig(
+          onlyDayTrading: true,
+          startDateOverride: DateTime(2026, 6, 1),
+          endDateOverride: DateTime(2026, 6, 3),
+          interDayDelayMs: 40,
+        ),
+      ).run();
+
+      expect(calledAt, hasLength(3));
+      for (var i = 1; i < calledAt.length; i++) {
+        expect(
+          calledAt[i] - calledAt[i - 1],
+          greaterThanOrEqualTo(const Duration(milliseconds: 35)),
+        );
+      }
     });
 
     test('連續 0 筆達門檻 → 判定端點失效並中止 phase（fail-fast）', () async {

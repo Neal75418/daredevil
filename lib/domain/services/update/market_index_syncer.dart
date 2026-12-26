@@ -84,9 +84,12 @@ class MarketIndexSyncer {
   /// 僅同步 Dashboard 需要的重點指數（MarketIndexNames.dashboardIndices，
   /// 現為 8 個），回傳寫入筆數。
   /// 同步後若 DB 資料不足 [_backfillThreshold] 筆，自動觸發歷史回補。
-  /// 含息報酬指數抓不到時，回補跑完才拋 [NetworkException]。
+  /// 任何一個指數抓不到時其餘照跑，回補跑完才拋 [NetworkException] 列出是哪幾個
+  /// （加權與櫃買的限流、網路錯誤立刻往上拋）。
   Future<int> sync() async {
     var synced = 0;
+    final failed = <String>[];
+    Object? firstError;
 
     try {
       final indices = await _twse.getMarketIndices();
@@ -107,6 +110,8 @@ class MarketIndexSyncer {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketIndexSyncer', 'TWSE 指數同步失敗', e);
+      failed.add('加權指數');
+      firstError = e;
     }
 
     // 同步 TPEx 櫃買指數（OpenAPI 回傳近月歷史，一次寫入）
@@ -130,22 +135,26 @@ class MarketIndexSyncer {
         rethrow;
       } catch (e) {
         AppLogger.warning('MarketIndexSyncer', 'TPEx 指數同步失敗', e);
+        failed.add('櫃買指數');
+        firstError ??= e;
       }
     }
 
-    // 在回補之前抓：新安裝時回補會連打幾十次證交所，容易撞到限流。抓不到就
-    // 往上拋，讓這輪記成部分失敗，但回補照跑。限流也當網路錯誤拋：呼叫端看到
-    // 限流會中止整輪更新，只供一個徽章用的資料不該有這個影響，而且證交所的
-    // 端點改名或下架時回的是 HTML 頁，會被當成限流。
+    // 在回補之前抓：新安裝時回補會連打幾十次證交所，容易撞到限流。限流也當
+    // 網路錯誤拋：呼叫端看到限流會中止整輪更新，只供一個徽章用的資料不該有
+    // 這個影響。原因只寫進日誌：訊息裡有限流字樣，設定頁會當成每日行情被擋。
     try {
       synced += await _syncTotalReturnIndex();
     } on AppException catch (e) {
       AppLogger.warning('MarketIndexSyncer', '含息報酬指數同步失敗', e);
-      throw const NetworkException('含息報酬指數同步失敗');
+      failed.add('含息報酬指數');
     } finally {
       await _backfillHistory();
     }
 
+    if (failed.isNotEmpty) {
+      throw NetworkException('${failed.join('、')}同步失敗', firstError);
+    }
     return synced;
   }
 
@@ -177,8 +186,8 @@ class MarketIndexSyncer {
   /// [ApiConfig.tpexIndexMonthMaxMissingDays] 天的月份才查，由新到舊、一個月
   /// 一個請求：中斷了下次從缺的月份接著補，中間缺的月份也會補。
   ///
-  /// 內容不對的月份跳過、其餘照補；限流與連不上往上拋，已寫入的留著。例外
-  /// 都由 [sync] 的 fail-soft try/catch 吸收。
+  /// 內容不對的月份跳過、其餘照補；網址不存在就停；限流與連不上往上拋。已寫入
+  /// 的留著，例外都由 [sync] 的 fail-soft try/catch 吸收。
   Future<int> backfillTpexIndexHistory() async {
     final tpex = _tpex;
     if (tpex == null) return 0;
@@ -239,9 +248,11 @@ class MarketIndexSyncer {
       } on ApiException catch (e) {
         AppLogger.warning(
           'MarketIndexSyncer',
-          '櫃買指數 ${month.year}/${month.month} 內容不對，跳過',
+          '櫃買指數 ${month.year}/${month.month} 沒抓到',
           e,
         );
+        // 網址不存在：每個月都是同一個網址，再打也一樣
+        if (isMissingEndpoint(e)) break;
       }
     }
     AppLogger.info(
@@ -397,10 +408,10 @@ class MarketIndexSyncer {
       '深度回補',
     );
 
-    // apiCalls 可能因中途限流而少於 datesToFetch.length（見
-    // _fetchAndUpsertDates 的 RateLimitException 處理）；未實際嘗試的
-    // 排隊日期仍算「剩餘」，否則限流中止的那次會低估剩餘量、誤導下次
-    // 進度預期（2026-07-16 活體驗證：60 天排隊、50 次呼叫後撞限流中止）。
+    // apiCalls 可能因中途限流或網址不存在而少於 datesToFetch.length（見
+    // _fetchAndUpsertDates）；未實際嘗試的排隊日期仍算「剩餘」，否則中止的
+    // 那次會低估剩餘量、誤導下次進度預期（2026-07-16 活體驗證：60 天排隊、
+    // 50 次呼叫後撞限流中止）。
     final notAttempted = datesToFetch.length - apiCalls;
     AppLogger.info(
       'MarketIndexSyncer',
@@ -417,6 +428,7 @@ class MarketIndexSyncer {
   ///   見 [backfill] 內原有的不對稱設計說明）。
   /// - [NetworkException]：rethrow，交由呼叫端決定是否吸收（[backfill]
   ///   任其向上傳、[backfillDeepHistory] 由 [sync] 的 try/catch 吸收）。
+  /// - 網址不存在（[ApiException] 404）：中止迴圈，不 rethrow。
   /// - 其餘例外：單日略過，不中斷整體回補。
   ///
   /// 回傳 (寫入筆數, 實際 API 呼叫數)。
@@ -427,12 +439,9 @@ class MarketIndexSyncer {
     var totalInserted = 0;
     var apiCalls = 0;
 
-    for (final date in dates) {
+    for (final (i, date) in dates.indexed) {
+      if (i > 0) await Future.delayed(_requestDelay);
       try {
-        if (apiCalls > 0) {
-          await Future.delayed(_requestDelay);
-        }
-
         final indices = await _twse.getMarketIndices(date: date);
         apiCalls++;
 
@@ -457,6 +466,8 @@ class MarketIndexSyncer {
           'MarketIndexSyncer',
           '指數$logLabel ${DateContext.formatYmd(date)} 失敗: $e',
         );
+        // 網址不存在：每一天都是同一個網址，再打也一樣
+        if (isMissingEndpoint(e)) break;
       }
     }
 

@@ -403,15 +403,19 @@ class PriceRepository implements IPriceRepository {
         _twseSource.fetchAllDailyPrices(),
         _tpexSource.fetchAllDailyPrices(date: normalizedDate),
       );
-      final (twse: twsePrices, tpex: tpexPrices, networkErrors: networkErrors) =
+      final (twse: twsePrices, tpex: tpexPrices, marketErrors: marketErrors) =
           _settleDailyPricePair(twseSettled, tpexSettled);
 
       if (twsePrices.isEmpty && tpexPrices.isEmpty) {
         AppLogger.warning('PriceRepo', '價格同步: 無資料');
-        return const MarketSyncResult(
+        return MarketSyncResult(
           count: 0,
-          candidates: [],
-          emptyMarkets: [MarketCode.twse, MarketCode.tpex],
+          candidates: const [],
+          emptyMarkets: [
+            for (final market in [MarketCode.twse, MarketCode.tpex])
+              if (!marketErrors.containsKey(market)) market,
+          ],
+          marketErrors: marketErrors,
         );
       }
 
@@ -516,9 +520,8 @@ class PriceRepository implements IPriceRepository {
             '候選 ${allCandidates.length})',
       );
 
-      // 回報零筆的市場：[_settleDailyPricePair] 把非網路的來源失敗當零筆，
-      // 兩市場皆空時由上方分支提早回傳；僅單一市場零筆時流程照常走完，必須讓
-      // 呼叫端看得見。
+      // 回報零筆的市場：兩市場皆空時由上方分支提早回傳；僅單一市場零筆時流程
+      // 照常走完，必須讓呼叫端看得見。
       //
       // **半市場日刻意不擋整天出榜**（2026-07-26 稽核否決過「全市場列數
       // < 1500 就整天不出榜」，三條理由）：
@@ -531,14 +534,14 @@ class PriceRepository implements IPriceRepository {
       //  3. 門檻須綁定當下市場規模（當時 2,129 檔）。規模漂移後會開始靜默
       //     丟棄健康日的資料，是難以察覺的迴歸。
       //
-      // 網路錯誤的市場另外放在 networkErrors，不列進這裡：「當日價格為零筆」
+      // 抓取失敗的市場另外放在 marketErrors，不列進這裡：「當日價格為零筆」
       // 會把原因寫錯，而且呼叫端在日期回滾時不報零筆。
       final emptyMarkets = <String>[
         if (twseResult.priceEntries.isEmpty &&
-            !networkErrors.containsKey(MarketCode.twse))
+            !marketErrors.containsKey(MarketCode.twse))
           MarketCode.twse,
         if (tpexResult.priceEntries.isEmpty &&
-            !networkErrors.containsKey(MarketCode.tpex))
+            !marketErrors.containsKey(MarketCode.tpex))
           MarketCode.tpex,
       ];
 
@@ -548,7 +551,7 @@ class PriceRepository implements IPriceRepository {
         dataDate: dataDate,
         emptyMarkets: emptyMarkets,
         basePrices: basePrices,
-        networkErrors: networkErrors,
+        marketErrors: marketErrors,
       );
     } on RateLimitException {
       rethrow;
@@ -606,6 +609,7 @@ class PriceRepository implements IPriceRepository {
     } catch (e, stack) {
       final reason = switch (e) {
         NetworkException() => '網路錯誤',
+        ApiException(statusCode: 404) => '網址已失效',
         ApiException() => '回應不可信',
         _ => '抓取失敗',
       };
@@ -703,16 +707,16 @@ class PriceRepository implements IPriceRepository {
 ///
 /// - 任一邊限流 → 往上拋 [RateLimitException]（優先於網路錯誤）。
 /// - 一邊 [NetworkException]、另一邊成功且有資料 → 不拋：失敗那邊當零筆，
-///   錯誤放進 `networkErrors` 交給呼叫端記錄。上櫃全市場行情（約 2 MB）常在
+///   錯誤放進 `marketErrors` 交給呼叫端記錄。上櫃全市場行情（約 2 MB）常在
 ///   傳輸中被切斷，不能連帶讓已抓到的上市也不寫。
 /// - 一邊 [NetworkException]、另一邊也沒拿到資料（兩邊都斷、另一邊零筆或
-///   其他錯誤）→ 往上拋 [NetworkException]。不拋的話會走「兩市場皆空」的提早
-///   回傳：那條路不帶 `networkErrors`，網路錯誤會遺失、原因被寫成「零筆」。
-/// - 其他錯誤 → 記 warning、當零筆（由 `emptyMarkets` 回報）。
+///   其他錯誤）→ 往上拋 [NetworkException]。
+/// - 其他錯誤（網址不存在、內容不對）→ 不論另一邊有沒有資料都不拋：失敗那邊
+///   當零筆，錯誤放進 `marketErrors`。
 ({
   List<TwseDailyPrice> twse,
   List<TpexDailyPrice> tpex,
-  Map<String, NetworkException> networkErrors,
+  Map<String, Object> marketErrors,
 })
 _settleDailyPricePair(
   SettledResult<List<TwseDailyPrice>> twse,
@@ -734,23 +738,19 @@ _settleDailyPricePair(
     }
   }
 
-  final networkErrors = <String, NetworkException>{};
+  final marketErrors = <String, Object>{};
   List<T> valueOf<T>(SettledResult<List<T>> r, String market, String label) {
     final e = r.error;
     if (e == null) return r.value ?? <T>[];
-    if (e is NetworkException) {
-      networkErrors[market] = e;
-      AppLogger.warning('PriceRepo', '$label價格取得失敗（網路錯誤），另一個市場照常寫入', e);
-    } else {
-      AppLogger.warning('PriceRepo', '$label價格取得失敗，繼續處理另一個市場', e);
-    }
+    marketErrors[market] = e;
+    AppLogger.warning('PriceRepo', '$label價格取得失敗，繼續處理另一個市場', e);
     return <T>[];
   }
 
   return (
     twse: valueOf(twse, MarketCode.twse, '上市'),
     tpex: valueOf(tpex, MarketCode.tpex, '上櫃'),
-    networkErrors: networkErrors,
+    marketErrors: marketErrors,
   );
 }
 

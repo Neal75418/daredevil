@@ -4,6 +4,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -128,6 +129,66 @@ void main() {
       ledger.recorded.map((r) => (r.market, r.date)),
       unorderedEquals([(MarketCode.twse, day), (MarketCode.tpex, prevDay)]),
     );
+  });
+
+  group('融資券（每日）一個市場失敗：另一個照寫、照回報，寫完才拋', () {
+    const gone = ApiException('資料來源的網址已失效', 404);
+    final failsWithGone = throwsA(
+      isA<DatabaseException>().having((e) => e.cause, 'cause', same(gone)),
+    );
+    late MarketDayFetchLedger ledger;
+
+    setUp(() {
+      ledger = MarketDayFetchLedger(
+        database: db,
+        fetchedAt: DateTime(2026, 9, 24, 15, 30),
+      );
+      when(
+        () => twse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => [twseMargin('1101', day)]);
+      when(
+        () => tpex.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => [tpexMargin('3624', day)]);
+    });
+
+    Future<List<String>> stored() async => [
+      for (final r in await db.select(db.marginTrading).get()) r.symbol,
+    ];
+
+    test('上市失敗', () async {
+      when(
+        () => twse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw gone);
+      await expectLater(
+        repo.syncAllMarginTrading(date: day, force: true, ledger: ledger),
+        failsWithGone,
+      );
+      expect(await stored(), ['3624']);
+    });
+
+    test('上櫃失敗', () async {
+      when(
+        () => tpex.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw gone);
+      await expectLater(
+        repo.syncAllMarginTrading(date: day, force: true, ledger: ledger),
+        failsWithGone,
+      );
+      expect(await stored(), ['1101']);
+    });
+
+    test('一個失敗、另一個沒有資料', () async {
+      when(
+        () => twse.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => throw gone);
+      when(
+        () => tpex.getAllMarginTradingData(date: any(named: 'date')),
+      ).thenAnswer((_) async => []);
+      await expectLater(
+        repo.syncAllMarginTrading(date: day, force: true, ledger: ledger),
+        failsWithGone,
+      );
+    });
   });
 
   test('上櫃當沖：寫入後回報 (dayTrading, TPEx, 資料日, 列數)', () async {

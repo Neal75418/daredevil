@@ -331,6 +331,42 @@ void main() {
       }
     });
 
+    test('加權指數非網路的失敗：其餘照跑，最後拋出帶原因的錯誤', () async {
+      when(
+        () => mockTwse.getMarketIndices(),
+      ).thenAnswer((_) async => throw const ApiException('資料來源的網址已失效', 404));
+      await expectLater(
+        syncer.sync(),
+        throwsA(
+          isA<NetworkException>().having(
+            (e) => '$e',
+            '訊息',
+            allOf(contains('加權指數同步失敗'), contains('資料來源的網址已失效')),
+          ),
+        ),
+      );
+      verify(() => mockDb.upsertMarketIndices(any())).called(1);
+
+      // 含息報酬指數也失敗：兩個都列；它的原因可能是限流，不放進訊息
+      when(
+        () => mockTwse.getTotalReturnIndex(any()),
+      ).thenAnswer((_) async => throw const RateLimitException('疑似限流'));
+      await expectLater(
+        syncer.sync(),
+        throwsA(
+          isA<NetworkException>().having(
+            (e) => '$e',
+            '訊息',
+            allOf(
+              contains('加權指數、含息報酬指數同步失敗'),
+              contains('資料來源的網址已失效'),
+              predicate<String>((m) => !isRateLimitError(m), '不像限流'),
+            ),
+          ),
+        ),
+      );
+    });
+
     test('程式錯誤原樣往上拋', () async {
       const error = FormatException('bad');
       when(() => mockTwse.getTotalReturnIndex(any())).thenThrow(error);
@@ -585,6 +621,52 @@ void main() {
       // 提前中止前已成功寫入的筆數：5 個交易日 × 1 個指數
       expect(inserted, succeedBeforeLimit);
       expect(callCount, succeedBeforeLimit + 1); // 含觸發限流的那次呼叫
+    });
+
+    for (final (error, calls) in const [
+      (ApiException('資料來源的網址已失效', 404), 1),
+      (ApiException('單日故障', 500), ApiConfig.indexBackfillMaxDaysPerRun),
+    ]) {
+      test('$error：打 $calls 次', () async {
+        stubHistoryBatch(deepHistory: [entryAt(fixedNow)]);
+        var count = 0;
+        when(
+          () => mockTwse.getMarketIndices(date: any(named: 'date')),
+        ).thenAnswer((_) async {
+          count++;
+          throw error;
+        });
+
+        expect(await syncer.backfillDeepHistory(), 0);
+        expect(count, calls);
+      });
+    }
+
+    test('失敗的日子一樣隔 requestDelay 才打下一天', () async {
+      // 逐次比間隔：只比總耗時的話，機器忙的時候沒有間隔也會超過
+      const delay = Duration(milliseconds: 5);
+      final requestedAt = <Duration>[];
+      final watch = Stopwatch()..start();
+      stubHistoryBatch(deepHistory: [entryAt(fixedNow)]);
+      when(
+        () => mockTwse.getMarketIndices(date: any(named: 'date')),
+      ).thenAnswer((_) async {
+        requestedAt.add(watch.elapsed);
+        throw const ApiException('單日故障', 500);
+      });
+
+      await MarketIndexSyncer(
+        database: mockDb,
+        twseClient: mockTwse,
+        clock: _FixedClock(fixedNow),
+        requestDelay: delay,
+      ).backfillDeepHistory();
+
+      expect(requestedAt, hasLength(ApiConfig.indexBackfillMaxDaysPerRun));
+      final gaps = [
+        for (final (i, at) in requestedAt.skip(1).indexed) at - requestedAt[i],
+      ];
+      expect(gaps, everyElement(greaterThanOrEqualTo(delay * 0.8)));
     });
 
     test('fail-soft：TWSE client 拋例外時不影響 sync() 當日同步結果', () async {

@@ -4,6 +4,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
@@ -181,6 +182,108 @@ void main() {
     await repo.syncAllMarketInstitutional(day, force: true, ledger: ledger);
     expect(ledger.recorded.map((r) => r.market), [MarketCode.twse]);
     expect(await symbolsOnDay(), contains('3624'));
+  });
+
+  group('一個市場的來源失敗：另一個照寫、照回報，寫完才拋', () {
+    const gone = ApiException('資料來源的網址已失效', 404);
+    final failsWithGone = throwsA(
+      isA<DatabaseException>().having((e) => e.cause, 'cause', same(gone)),
+    );
+
+    void stubTwseGone() => when(
+      () => twse.getAllInstitutionalData(date: any(named: 'date')),
+    ).thenAnswer((_) async => throw gone);
+    void stubTpexGone() => when(
+      () => tpex.getAllInstitutionalData(date: any(named: 'date')),
+    ).thenAnswer((_) async => throw gone);
+
+    test('每日同步：上市失敗', () async {
+      stubBoth([], [tpexRow('3624', 100), tpexRow('6488', 200)]);
+      stubTwseGone();
+      final ledger = MarketDayFetchLedger(
+        database: db,
+        fetchedAt: DateTime(2026, 7, 18),
+      );
+      await expectLater(
+        repo.syncAllMarketInstitutional(day, force: true, ledger: ledger),
+        failsWithGone,
+      );
+      expect(await symbolsOnDay(), unorderedEquals(['3624', '6488']));
+      expect(ledger.recorded.map((r) => r.market), [MarketCode.tpex]);
+    });
+
+    test('每日同步：上櫃失敗', () async {
+      stubBoth([twseRow('1101', 100)], []);
+      stubTpexGone();
+      await expectLater(
+        repo.syncAllMarketInstitutional(day, force: true),
+        failsWithGone,
+      );
+      expect(await symbolsOnDay(), ['1101']);
+    });
+
+    test('每日同步：一個失敗、另一個沒有資料', () async {
+      stubBoth([], []);
+      stubTwseGone();
+      await expectLater(
+        repo.syncAllMarketInstitutional(day, force: true),
+        failsWithGone,
+      );
+    });
+
+    test('指定股票回補：上市失敗', () async {
+      stubBoth([], [tpexRow('3624', 100)]);
+      stubTwseGone();
+      await expectLater(
+        repo.backfillInstitutionalByDate(
+          date: day,
+          targetSymbols: const {'1101', '3624'},
+        ),
+        failsWithGone,
+      );
+      expect(await symbolsOnDay(), ['3624']);
+    });
+
+    test('指定股票回補：另一個市場沒有要寫的', () async {
+      stubTwseGone();
+      for (final rows in [
+        <TpexInstitutional>[],
+        [tpexRow('6488', 100)],
+      ]) {
+        when(
+          () => tpex.getAllInstitutionalData(date: any(named: 'date')),
+        ).thenAnswer((_) async => rows);
+        await expectLater(
+          repo.backfillInstitutionalByDate(
+            date: day,
+            targetSymbols: const {'1101', '3624'},
+          ),
+          failsWithGone,
+        );
+      }
+      expect(await symbolsOnDay(), isEmpty);
+    });
+  });
+
+  test('只抓指定的市場：另一個市場的網址不碰', () async {
+    stubBoth([twseRow('1101', 100)], [tpexRow('3624', 100)]);
+    await repo.syncAllMarketInstitutional(
+      day,
+      force: true,
+      markets: const {MarketCode.tpex},
+    );
+    verifyNever(() => twse.getAllInstitutionalData(date: any(named: 'date')));
+    expect(await symbolsOnDay(), ['3624']);
+
+    await repo.syncAllMarketInstitutional(
+      day,
+      force: true,
+      markets: const {MarketCode.twse},
+    );
+    verify(
+      () => tpex.getAllInstitutionalData(date: any(named: 'date')),
+    ).called(1);
+    expect(await symbolsOnDay(), unorderedEquals(['1101', '3624']));
   });
 
   test('isDayFinal：兩市場都定案才 true', () async {

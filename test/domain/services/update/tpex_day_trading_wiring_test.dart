@@ -3,8 +3,8 @@
 // 三件必須成立的事：
 //   1. 真的有被呼叫，且 force 有傳（融資融券曾因漏傳 force 而強制更新無感，
 //      見 margin_force_propagation_test）
-//   2. 它失敗**不得**中止整段——這是三個來源裡最不關鍵的一個，讓它 rethrow
-//      會連帶犧牲融資融券與外資持股
+//   2. 它失敗**不得**中止整段（限流除外）——這是三個來源裡最不關鍵的一個，
+//      讓它 rethrow 會連帶犧牲融資融券與外資持股；失敗列進 errors
 //   3. 筆數與上市分開記，否則一邊整批掛掉會被另一邊的數字蓋過去
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -30,6 +30,7 @@ class MockInsiderRepository extends Mock implements InsiderRepository {}
 
 void main() {
   late MockTradingRepository trading;
+  late MockShareholdingRepository shareholding;
   late MockAppDatabase db;
   late MarketDataUpdater updater;
 
@@ -37,11 +38,12 @@ void main() {
 
   setUp(() {
     trading = MockTradingRepository();
+    shareholding = MockShareholdingRepository();
     db = MockAppDatabase();
     updater = MarketDataUpdater(
       database: db,
       tradingRepository: trading,
-      shareholdingRepository: MockShareholdingRepository(),
+      shareholdingRepository: shareholding,
       warningRepository: MockWarningRepository(),
       insiderRepository: MockInsiderRepository(),
       backfillCallDelay: Duration.zero,
@@ -94,6 +96,14 @@ void main() {
     when(
       () => trading.syncAllDayTradingFromTpex(force: any(named: 'force')),
     ).thenThrow(const NetworkException('TPEx 掛了'));
+    when(
+      () => shareholding.syncAllMarketShareholding(
+        market: any(named: 'market'),
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+        ledger: any(named: 'ledger'),
+      ),
+    ).thenAnswer((_) async => 44);
 
     final r = await updater.syncMarketWideData(date: date);
 
@@ -105,6 +115,53 @@ void main() {
     ).called(1);
     expect(r.tpexDayTradingCount, 0);
     expect(r.dayTradingCount, 11, reason: '上市不受牽連');
+    expect(r.errors.single, allOf(contains('上櫃當沖'), contains('TPEx 掛了')));
+  });
+
+  test('全部成功時沒有錯誤', () async {
+    when(
+      () => shareholding.syncAllMarketShareholding(
+        market: any(named: 'market'),
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+        ledger: any(named: 'ledger'),
+      ),
+    ).thenAnswer((_) async => 44);
+    final r = await updater.syncMarketWideData(date: date);
+    expect(r.errors, isEmpty);
+  });
+
+  test('各來源非網路的失敗：其他來源照抓，每一個都列進 errors', () async {
+    const gone = DatabaseException('x', ApiException('資料來源的網址已失效', 404));
+    when(
+      () => trading.syncAllDayTradingFromTwse(
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+      ),
+    ).thenAnswer((_) async => throw gone);
+    when(
+      () => trading.syncAllDayTradingFromTpex(force: any(named: 'force')),
+    ).thenAnswer((_) async => throw gone);
+    when(
+      () => trading.syncAllMarginTrading(
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+      ),
+    ).thenAnswer((_) async => throw gone);
+    when(
+      () => shareholding.syncAllMarketShareholding(
+        market: any(named: 'market'),
+        date: any(named: 'date'),
+        force: any(named: 'force'),
+        ledger: any(named: 'ledger'),
+      ),
+    ).thenAnswer((_) async => throw gone);
+
+    final r = await updater.syncMarketWideData(date: date);
+    expect(r.errors, [
+      for (final source in ['上市當沖', '上櫃當沖', '融資融券', '上市外資持股'])
+        allOf(startsWith(source), contains('資料來源的網址已失效')),
+    ]);
   });
 
   test('🚨 上櫃限流必須往上拋（與 pipeline 既有契約一致）', () async {

@@ -153,7 +153,7 @@ void main() {
   //
   // 確保正確性的核心測試：
   // - 從 TWSE + TPEx batch endpoint 拿資料，按 targetSymbols 過濾後寫 DB
-  // - safeAwait 容錯：任一 source 失敗不阻斷另一個
+  // - 任一 source 失敗不阻斷另一個，寫完才拋
   // - RateLimit / Network 必須 rethrow 讓 backfill abort
   // ==========================================
   group('backfillInstitutionalByDate', () {
@@ -284,11 +284,11 @@ void main() {
       verifyNever(() => mockDb.insertInstitutionalData(any()));
     });
 
-    test('TWSE failure does not block TPEx (safeAwait isolation)', () async {
+    test('TWSE 失敗不擋 TPEx 寫入，寫完才拋', () async {
       final date = DateTime(2026, 5, 1);
-      // 用 thenAnswer + async throw 才會在 Future 內部 throw（safeAwait
+      // 用 thenAnswer + async throw 才會在 Future 內部 throw（safeAwaitPair
       // 才接得到）。thenThrow 是同步 throw，會直接從 mockClient call site
-      // 拋出來，繞過 safeAwait 的容錯。
+      // 拋出來，繞過 safeAwaitPair 的容錯。
       when(
         () => mockTwseClient.getAllInstitutionalData(date: date),
       ).thenAnswer((_) async => throw Exception('TWSE temporarily down'));
@@ -315,18 +315,16 @@ void main() {
         () => mockDb.insertInstitutionalData(any()),
       ).thenAnswer((_) async {});
 
-      final inserted = await repo.backfillInstitutionalByDate(
-        date: date,
-        targetSymbols: {'6488'},
+      await expectLater(
+        repo.backfillInstitutionalByDate(date: date, targetSymbols: {'6488'}),
+        throwsA(isA<DatabaseException>()),
       );
-
-      // TPEx 部分仍寫入
-      expect(inserted, equals(1));
+      verify(() => mockDb.insertInstitutionalData(any())).called(1);
     });
 
     test('rethrows RateLimitException without wrapping', () async {
       final date = DateTime(2026, 5, 1);
-      // safeAwait 不攔 RateLimitException → 它會傳到 method 級別的 catch
+      // safeAwaitPair 不攔 RateLimitException → 它會傳到 method 級別的 catch
       when(
         () => mockTwseClient.getAllInstitutionalData(date: date),
       ).thenThrow(const RateLimitException());

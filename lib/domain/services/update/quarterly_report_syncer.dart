@@ -5,6 +5,8 @@ import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/remote/market_client_mixin.dart'
+    show IndustryVariants;
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 
@@ -38,10 +40,11 @@ class QuarterlyReportSyncer {
   Future<int> sync() async {
     final entries = <QuarterlyReportEntry>[];
     Object? firstError;
-    final fetchers = <String, Future<List<QuarterlyReportEntry>> Function()>{
-      if (_twse != null) '上市': _twse.getQuarterlyReports,
-      if (_tpex != null) '上櫃': _tpex.getQuarterlyReports,
-    };
+    final fetchers =
+        <String, Future<IndustryVariants<QuarterlyReportEntry>> Function()>{
+          if (_twse != null) '上市': _twse.getQuarterlyReports,
+          if (_tpex != null) '上櫃': _tpex.getQuarterlyReports,
+        };
     if (fetchers.length < 2) {
       AppLogger.debug(
         'QuarterlyReportSyncer',
@@ -50,7 +53,9 @@ class QuarterlyReportSyncer {
     }
     for (final entry in fetchers.entries) {
       try {
-        entries.addAll(await entry.value());
+        final (:rows, :error) = await entry.value();
+        entries.addAll(rows);
+        firstError ??= error;
       } on RateLimitException catch (e) {
         firstError = e;
         break;

@@ -33,8 +33,8 @@ class MarketDataRepository {
   ///
   /// 端點只有最新一季，過去的季由 `FinancialStatementSyncer` 補。
   ///
-  /// 一個市場失敗時另一個照寫，寫完才把錯誤拋出去：當季的權益沒有別的
-  /// 來源，不拋就沒人知道缺了一個市場。被限流時不再打另一個市場。
+  /// 一個市場或幾個業別失敗時其餘照寫，寫完才把錯誤拋出去：當季的權益沒有
+  /// 別的來源，不拋就沒人知道缺了。被限流時不再打另一個市場。
   Future<int> syncMarketWideBalanceSheets() async {
     try {
       final rows = <MarketWideFinancial>[];
@@ -44,7 +44,9 @@ class MarketDataRepository {
         if (_tpex != null) _tpex.getAllBalanceSheets,
       ]) {
         try {
-          rows.addAll(await fetch());
+          final fetched = await fetch();
+          rows.addAll(fetched.rows);
+          firstError ??= fetched.error;
         } on RateLimitException catch (e) {
           firstError = e;
           break;

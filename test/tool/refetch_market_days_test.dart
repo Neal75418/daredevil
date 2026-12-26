@@ -11,6 +11,7 @@ import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
 import 'package:daredevil/domain/services/update/market_day_refetcher.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 import '../../tool/refetch_market_days.dart';
@@ -332,6 +333,30 @@ void main() {
     expect(File(path).existsSync(), isFalse);
   });
 
+  test('印出的呼叫次數：法人兩個市場各一次，其餘一天一次', () async {
+    for (final (args, calls) in [
+      (['--dataset', 'institutional'], 4),
+      (['--dataset', 'margin', '--market', 'TWSE'], 2),
+      (['--dataset', 'valuation'], 2),
+    ]) {
+      final printed = <String>[];
+      await runZoned(
+        () => runRefetchCli([
+          ...args,
+          '--from',
+          '2026-07-15',
+          '--to',
+          '2026-07-16',
+          '--dry-run',
+        ]),
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => printed.add(line),
+        ),
+      );
+      expect(printed.single, contains('2 個交易日（約 $calls 次呼叫）'));
+    }
+  });
+
   test('🚨 --db 指向非 SQLite 檔案 → 退出碼 2，內容不被更動（開 DB 前失敗，不連網）', () async {
     final tempDir = Directory.systemTemp.createTempSync(
       'refetch_market_days_test_',
@@ -373,6 +398,77 @@ void main() {
       expect(parsed?.dataset, MarketDataset.foreignShareholding);
       expect(parsed?.market, market);
     }
+  });
+
+  group('refetchValuation（估值逐日重抓）', () {
+    // 新→舊
+    final days = [
+      DateTime(2026, 9, 24),
+      DateTime(2026, 9, 23),
+      DateTime(2026, 9, 22),
+    ];
+    late List<DateTime> called;
+    late List<String> out;
+
+    Future<int> run(Future<int> Function(DateTime day) syncDay) {
+      called = [];
+      out = [];
+      return refetchValuation(
+        days: days,
+        syncDay: (day) {
+          called.add(day);
+          return syncDay(day);
+        },
+        callDelay: Duration.zero,
+        log: out.add,
+        logError: out.add,
+      );
+    }
+
+    test('全部成功 → 0，摘要列出回 0 筆的日子', () async {
+      expect(await run((day) async => day == days[1] ? 0 : 900), 0);
+      expect(called, days);
+      expect(out.last, contains('成功 3、失敗 0、未嘗試 0'));
+      expect(out.last, contains('回 0 筆: 2026-09-23'));
+    });
+
+    test('一天失敗 → 其餘照抓、1', () async {
+      expect(
+        await run(
+          (day) async =>
+              day == days[1] ? throw const DatabaseException('x') : 900,
+        ),
+        1,
+      );
+      expect(called, days);
+      expect(out.last, contains('成功 2、失敗 1、未嘗試 0'));
+    });
+
+    test('限流 → 停在那天、4，提示從那天續跑', () async {
+      expect(
+        await run(
+          (day) async =>
+              day == days[1] ? throw const RateLimitException() : 900,
+        ),
+        4,
+      );
+      expect(called, days.take(2));
+      expect(out.last, contains('--to 2026-09-23'));
+    });
+
+    test('網址不存在 → 打一次就停、1，摘要寫出沒抓的天數', () async {
+      expect(
+        await run(
+          (day) async => throw const DatabaseException(
+            'Failed to sync',
+            ApiException('資料來源的網址已失效', 404),
+          ),
+        ),
+        1,
+      );
+      expect(called, [days.first]);
+      expect(out.last, contains('成功 0、失敗 1、未嘗試 2'));
+    });
   });
 
   group('describeRemainingDays（純函式，組出續跑訊息）', () {
@@ -765,7 +861,7 @@ void main() {
       expect(hint, contains('--to ${DateContext.formatYmd(days.last)}'));
     });
 
-    test('institutional 取 TWSE 那組代表整體進度', () {
+    test('institutional 兩個市場進度不同：以 stoppedAt 為準', () {
       final days = List<DateTime>.generate(5, (i) => DateTime(2026, 7, 5 - i));
       const twseGroup = (
         dataset: MarketDataset.institutional,
@@ -778,16 +874,36 @@ void main() {
       final summary = RefetchSummary()
         ..rateLimitError = Exception('429')
         ..stoppedAt = days[2];
-      summary.attempted[twseGroup] = 2;
-      summary.attempted[tpexGroup] = 2;
+      summary.attempted[twseGroup] = 5;
+      summary.attempted[tpexGroup] = 3;
       final hint = resumeHint(
         days: days,
         dataset: MarketDataset.institutional,
         market: MarketCode.twse, // refetchRange 對 institutional 會忽略這個值
         summary: summary,
       );
-      expect(hint, isNotNull);
+      expect(hint, contains('有 3 日至少一個市場沒抓完'));
       expect(hint, contains('--to ${DateContext.formatYmd(days[2])}'));
+      // 另一個市場可能已經抓完，不能說成沒有嘗試
+      expect(hint, isNot(contains('嘗試')));
+    });
+
+    test('institutional 有一天失敗、但都抓過了 → 已全部嘗試', () {
+      final days = [DateTime(2026, 7, 2), DateTime(2026, 7, 1)];
+      const group = (
+        dataset: MarketDataset.institutional,
+        market: MarketCode.twse,
+      );
+      final summary = RefetchSummary();
+      summary.errorsByGroup[group] = ['institutional/TWSE: 失敗'];
+      summary.attempted[group] = 2;
+      final hint = resumeHint(
+        days: days,
+        dataset: MarketDataset.institutional,
+        market: MarketCode.twse,
+        summary: summary,
+      );
+      expect(hint, contains('已全部嘗試'));
     });
   });
 }

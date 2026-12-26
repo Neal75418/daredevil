@@ -50,10 +50,12 @@ class InstitutionalRepository implements IInstitutionalRepository {
   /// 同步指定日期的全市場法人資料
   ///
   /// 使用 TWSE T86 API + TPEX API（免費、全市場）。
-  /// 可分析非自選股的法人動向。
+  /// 可分析非自選股的法人動向。詳細語意見
+  /// [IInstitutionalRepository.syncAllMarketInstitutional]。
   @override
   Future<int> syncAllMarketInstitutional(
     DateTime date, {
+    Set<String> markets = const {MarketCode.twse, MarketCode.tpex},
     bool force = false,
     MarketDayFetchLedger? ledger,
   }) async {
@@ -76,10 +78,13 @@ class InstitutionalRepository implements IInstitutionalRepository {
       }
 
       // 並行取得上市與上櫃法人資料（錯誤隔離，允許部分成功）
-      // safeAwait 立即包裹原始 Future，避免 unhandled async error
-      final (twseData, tpexData) = await safeAwaitPair(
-        _twseClient.getAllInstitutionalData(date: date),
-        _tpexClient.getAllInstitutionalData(date: date),
+      final (twseData, tpexData, :firstError) = await safeAwaitPair(
+        markets.contains(MarketCode.twse)
+            ? _twseClient.getAllInstitutionalData(date: date)
+            : Future.value(<TwseInstitutional>[]),
+        markets.contains(MarketCode.tpex)
+            ? _tpexClient.getAllInstitutionalData(date: date)
+            : Future.value(<TpexInstitutional>[]),
         firstDefault: <TwseInstitutional>[],
         secondDefault: <TpexInstitutional>[],
         tag: 'InstitutionalRepo',
@@ -87,7 +92,10 @@ class InstitutionalRepository implements IInstitutionalRepository {
         secondDescription: '上櫃法人資料取得失敗，繼續處理上市',
       );
 
-      if (twseData.isEmpty && tpexData.isEmpty) return 0;
+      if (twseData.isEmpty && tpexData.isEmpty) {
+        if (firstError != null) throw firstError;
+        return 0;
+      }
 
       // 取得有效股票代碼以避免 Foreign Key 錯誤
       final stockList = await _db.getAllActiveStocks();
@@ -215,6 +223,7 @@ class InstitutionalRepository implements IInstitutionalRepository {
         '法人同步: ${allEntries.length} 筆 (上市 ${twseEntries.length}, 上櫃 ${tpexEntries.length})',
       );
 
+      if (firstError != null) throw firstError;
       return allEntries.length;
     } on RateLimitException {
       rethrow;
@@ -230,7 +239,7 @@ class InstitutionalRepository implements IInstitutionalRepository {
   /// 詳細語意見 [IInstitutionalRepository.backfillInstitutionalByDate]。
   ///
   /// 實作走 [TwseClient.getAllInstitutionalData] + [TpexClient.getAllInstitutionalData]
-  /// （兩個都是該市場官方免費 daily batch endpoint），用 [safeAwait] 隔離
+  /// （兩個都是該市場官方免費 daily batch endpoint），用 [safeAwaitPair] 隔離
   /// 兩個 source 的失敗，再依 [targetSymbols] 過濾後 batch insert。
   @override
   Future<int> backfillInstitutionalByDate({
@@ -239,7 +248,7 @@ class InstitutionalRepository implements IInstitutionalRepository {
   }) async {
     try {
       // 並行抓 TWSE + TPEx 法人資料。任一失敗回空 list 不阻斷另一個。
-      final (twseData, tpexData) = await safeAwaitPair(
+      final (twseData, tpexData, :firstError) = await safeAwaitPair(
         _twseClient.getAllInstitutionalData(date: date),
         _tpexClient.getAllInstitutionalData(date: date),
         firstDefault: <TwseInstitutional>[],
@@ -250,8 +259,6 @@ class InstitutionalRepository implements IInstitutionalRepository {
         secondDescription:
             '上櫃法人 backfill 失敗 (${DateContext.formatYmd(date)})，繼續處理上市',
       );
-
-      if (twseData.isEmpty && tpexData.isEmpty) return 0;
 
       // 用 targetSymbols 過濾 + 跳過全 0 行（與 syncAllMarketInstitutional
       // 同邏輯：節省 DB 空間，0 0 0 對 rule engine 沒有訊號）
@@ -299,9 +306,8 @@ class InstitutionalRepository implements IInstitutionalRepository {
       );
 
       final allEntries = [...twseEntries, ...tpexEntries];
-      if (allEntries.isEmpty) return 0;
-
-      await _db.insertInstitutionalData(allEntries);
+      if (allEntries.isNotEmpty) await _db.insertInstitutionalData(allEntries);
+      if (firstError != null) throw firstError;
       return allEntries.length;
     } on RateLimitException {
       rethrow;

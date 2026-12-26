@@ -87,6 +87,56 @@ void main() {
     expect(result, hasLength(1));
   });
 
+  test('最新的月份故障（不是網址不存在）→ 照樣往前抓', () async {
+    when(
+      () => client.getStockMonthlyPrices(
+        code: any(named: 'code'),
+        year: any(named: 'year'),
+        month: 7,
+      ),
+    ).thenAnswer((_) async => throw const ApiException('單月故障', 500));
+    when(
+      () => client.getStockMonthlyPrices(
+        code: any(named: 'code'),
+        year: any(named: 'year'),
+        month: 6,
+      ),
+    ).thenAnswer((_) async => [price(DateTime(2026, 6, 15))]);
+
+    final result = await source.fetchMonthlyPrices(
+      symbol: '2330',
+      months: months,
+      startDate: start,
+      endDate: end,
+    );
+    expect(result, hasLength(1));
+  });
+
+  test('網址不存在：每個月都是同一個網址，抓一次就停', () async {
+    var calls = 0;
+    when(
+      () => client.getStockMonthlyPrices(
+        code: any(named: 'code'),
+        year: any(named: 'year'),
+        month: any(named: 'month'),
+      ),
+    ).thenAnswer((_) async {
+      calls++;
+      throw const ApiException('資料來源的網址已失效', 404);
+    });
+
+    await expectLater(
+      source.fetchMonthlyPrices(
+        symbol: '2330',
+        months: months,
+        startDate: start,
+        endDate: end,
+      ),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect(calls, 1);
+  });
+
   test('全部月份成功但無資料(上市前)→ 回空清單,不拋錯', () async {
     when(
       () => client.getStockMonthlyPrices(

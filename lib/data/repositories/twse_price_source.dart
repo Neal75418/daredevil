@@ -80,6 +80,8 @@ class TwsePriceSource {
           '$symbol: ${month.year}-${month.month} 月份價格取得失敗',
           e,
         );
+        // 網址不存在：每個月都是同一個網址，再打也一樣
+        if (isMissingEndpoint(e)) break;
       }
 
       if (i > 0) {

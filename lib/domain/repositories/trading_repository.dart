@@ -47,6 +47,8 @@ abstract class ITradingRepository {
   });
 
   /// 從 TWSE/TPEX 同步全市場融資融券資料。回傳同步筆數，null 表示已快取（跳過同步）。
+  ///
+  /// 一個市場失敗時另一個照寫，寫完才把錯誤拋出去。
   Future<int?> syncAllMarginTrading({
     DateTime? date,
     bool force = false,
@@ -65,7 +67,11 @@ abstract class ITradingRepository {
   ///
   /// 回傳**各市場**寫入筆數。caller 需據此逐市場判斷「是否跨過缺漏門檻」——
   /// 合併成單一數字會讓「上市成功、上櫃永久失敗」看起來像有進度。
-  Future<({int twseRows, int tpexRows})> backfillMarginTradingByDate({
+  ///
+  /// 一個市場失敗（限流與網路錯誤以外）時不拋，放在 `error`：拋出會讓 caller
+  /// 拿不到另一個市場的筆數，把成功的那邊也當成沒進度。
+  Future<({int twseRows, int tpexRows, Object? error})>
+  backfillMarginTradingByDate({
     required DateTime date,
     required Set<String> markets,
     MarketDayFetchLedger? ledger,

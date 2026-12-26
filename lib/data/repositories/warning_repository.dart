@@ -46,7 +46,8 @@ class WarningRepository {
   /// 同步全市場警示資料
   ///
   /// 從 TWSE 和 TPEX 取得最新的注意股票和處置股票資料。
-  /// 各 API 獨立呼叫，部分失敗不影響其他來源。
+  /// 各 API 獨立呼叫：一個來源失敗時其他的照寫，寫完才把第一個錯誤拋出去
+  /// （缺名單的處置股會照常上榜，不能默默略過）；限流與網路錯誤立刻往上拋。
   ///
   /// [force] - 若為 true，則無視新鮮度檢查強制同步
   Future<int> syncAllMarketWarnings({bool force = false}) async {
@@ -84,7 +85,7 @@ class WarningRepository {
       List<TpexTradingWarning> tpexDisposals = [];
       List<TwseTradingWarning> twseWarnings = [];
       List<TwseTradingWarning> twseDisposals = [];
-      var failCount = 0;
+      final failures = <Object>[];
 
       // 注意股是逐日名單，需 full-refresh；但只能清「本輪確實取得新名單」的
       // 市場，否則某市場失敗/跳過時會誤殺該市場全部注意股（表無 market 欄，
@@ -97,7 +98,7 @@ class WarningRepository {
       // await——第一個 rethrow(限流/斷網)時第二個 future 的 rejection 無人
       // 監聽 → zone unhandled(雙來源同時失敗是高相關性情境)。settled 版
       // 啟動當下掛好兩邊 listener;rethrow 優先語意不變、per-source
-      // 成敗旗標(failCount/attentionSynced)保留。
+      // 成敗旗標(failures/attentionSynced)保留。
       if (isTradingDay) {
         final (wRes, dRes) = await awaitPairSettled(
           _twseClient.getTradingWarnings(date: today),
@@ -113,13 +114,13 @@ class WarningRepository {
           twseWarnings = wRes.value!;
           twseAttentionSynced = true;
         } else {
-          failCount++;
+          failures.add(wRes.error!);
           AppLogger.warning('WarningRepo', '上市注意股票取得失敗', wRes.error);
         }
         if (dRes.error == null) {
           twseDisposals = dRes.value!;
         } else {
-          failCount++;
+          failures.add(dRes.error!);
           AppLogger.warning('WarningRepo', '上市處置股票取得失敗', dRes.error);
         }
       } else {
@@ -135,7 +136,7 @@ class WarningRepository {
       } on NetworkException {
         rethrow;
       } catch (e) {
-        failCount++;
+        failures.add(e);
         AppLogger.warning('WarningRepo', '上櫃注意股票取得失敗', e);
       }
       try {
@@ -145,18 +146,12 @@ class WarningRepository {
       } on NetworkException {
         rethrow;
       } catch (e) {
-        failCount++;
+        failures.add(e);
         AppLogger.warning('WarningRepo', '上櫃處置股票取得失敗', e);
       }
 
-      // 全部可用來源都失敗時拋出例外，讓呼叫端知道非「合法的 0 筆」
-      final totalSources = isTradingDay ? 4 : 2;
-      if (failCount == totalSources) {
-        throw const NetworkException('所有警示資料來源均失敗', null);
-      }
-
       // 使用 transaction 確保原子性，避免 FK 驗證與插入之間的 race condition
-      return await _db.transaction(() async {
+      final written = await _db.transaction(() async {
         // 取得有效股票代碼以避免 Foreign Key 錯誤
         final stockList = await _db.getAllActiveStocks();
         final validSymbols = stockList.map((s) => s.symbol).toSet();
@@ -229,16 +224,16 @@ class WarningRepository {
           );
         }
 
-        // 寫入資料庫（entries 為空是合法狀態——今日確實沒有任何警示；
-        // 「所有來源都失敗」已在上方 throw，不會走到這裡）
+        // 寫入資料庫（entries 為空可能是今日確實沒有警示；有來源失敗時
+        // transaction 之後會拋）
         if (entries.isNotEmpty) {
           await _db.insertWarningData(entries);
         }
 
         // 注意股 full-refresh：不在今日名單者失效。必須在 insert 之後，
         // 且只清本輪確實取得名單的市場。
-        // ⚠️ 只有「取得非空名單」才算取得權威名單。client 在解析失敗或
-        // stat != 'OK' 時是 return [] 而非拋例外（見 `TwseClient.getTradingWarnings`），
+        // ⚠️ 只有「取得非空名單」才算取得權威名單。client 在 stat != 'OK' 時是
+        // return [] 而非拋例外（見 `TwseClient.getTradingWarnings`），
         // 空清單無法與「今日真的沒有注意股」區分——把它當名單會清空整個市場。
         final syncedAttentionMarkets = <String>{
           if (twseAttentionSynced && twseWarnings.isNotEmpty) MarketCode.twse,
@@ -272,6 +267,9 @@ class WarningRepository {
 
         return entries.length;
       });
+      // transaction 之後才拋，已寫入的才會留著
+      if (failures.isNotEmpty) throw failures.first;
+      return written;
     } on RateLimitException {
       rethrow;
     } on NetworkException {

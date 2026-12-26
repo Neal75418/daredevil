@@ -677,8 +677,8 @@ class UpdateService {
         ledger: ctx.ledger,
       );
       AppLogger.info('UpdateService', '步驟 5.5: ${summary.toLogLine()}');
-      for (final e in summary.errors) {
-        ctx.result.recordError('未定案重抓失敗: $e');
+      for (final errors in summary.errorsByGroup.values) {
+        ctx.result.recordError('未定案重抓失敗: ${_sameCause(errors)}');
       }
       // staleOutOfWindow 只由 refetcher 記 warning、不進 errors：那些日子
       // 不會自己消失，進 errors 會讓之後每一輪 launchd 都 exit 1（spec §6）
@@ -694,6 +694,12 @@ class UpdateService {
       ctx.result.recordError('未定案重抓失敗: $e', e);
     }
   }
+
+  /// 同一個來源好幾天失敗合成一則：每一天通常是同一個原因，而每輪的結果訊息
+  /// 有長度上限
+  static String _sameCause(List<String> errors) => errors.length == 1
+      ? errors.first
+      : '${errors.first}（另有 ${errors.length - 1} 天也失敗）';
 
   /// 步驟 5.6：單季財報、過去各季的權益總計。
   ///
@@ -821,19 +827,19 @@ class UpdateService {
       ctx.result.pricesUpdated = syncResult.count;
       ctx.marketCandidates = syncResult.candidates;
 
-      // 單一市場網路錯誤：另一個市場已照寫，這個市場本輪沒有資料。同一天
+      // 單一市場抓取失敗：另一個市場已照寫，這個市場本輪沒有資料。同一天
       // 稍後那輪的每日抓取會補上；當天最後一輪也失敗時，下一個交易日那輪補回
       // （當天完全沒寫入的是 Phase 0 的缺漏日回補，有較早一輪初值的是步驟
       // 5.5 定案重抓——兩者的候選日都從昨天算起）。不論日期是否回滾都要記：
-      // 網路錯誤是真的失敗，不是盤前未發布那種預期的零筆。
+      // 這是真的失敗，不是盤前未發布那種預期的零筆。
       for (final MapEntry(key: market, value: error)
-          in syncResult.networkErrors.entries) {
-        ctx.result.recordError('$market 價格取得失敗（網路錯誤），另一個市場照常寫入: $error', error);
+          in syncResult.marketErrors.entries) {
+        ctx.result.recordError('$market 價格取得失敗: $error', error);
       }
 
-      // 缺整個市場的當日價格必須可見：非網路的來源失敗被當成零筆，兩市場
-      // 皆空時 repository 提早回傳；僅單一市場零筆時流程照常走完，規則層仍以
-      // `prices.last` 當「今日」，等於拿昨日 K 棒算今日訊號、UI 綠燈零警告。
+      // 缺整個市場的當日價格必須可見：兩市場皆空時 repository 提早回傳；僅
+      // 單一市場零筆時流程照常走完，規則層仍以 `prices.last` 當「今日」，等於
+      // 拿昨日 K 棒算今日訊號、UI 綠燈零警告。
       //
       // 兩個不回報的情況：
       // - 快取路徑（skipped）：不是抓取行為。
@@ -957,6 +963,9 @@ class UpdateService {
         ledger: ctx.ledger,
       );
       ctx.result.institutionalUpdated = instResult.estimatedCount;
+      if (instResult.errors.isNotEmpty) {
+        ctx.result.recordError(_sameCause(instResult.errors));
+      }
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '法人資料更新失敗 (rate limit)', e);
@@ -1019,6 +1028,9 @@ class UpdateService {
             '上市外資持股=${marketResult.foreignShareholdingCount}'
             '$backfillLabel',
       );
+      for (final error in marketResult.errors) {
+        ctx.result.recordError('籌碼資料同步失敗: $error');
+      }
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '籌碼資料更新失敗 (rate limit)', e);
@@ -1145,8 +1157,8 @@ class UpdateService {
     } catch (e) {
       // 過去這裡註記「額外功能不影響主流程」故不記 errors，但該假設不成立：
       // 警示線失敗會讓處置股漏掉硬排除。且 warning_repository 對每個來源
-      // `on NetworkException { rethrow; }`，而 market_client_mixin 把所有
-      // DioException（4xx/5xx/timeout/連線錯誤）都轉成 NetworkException——
+      // `on NetworkException { rethrow; }`，而 market_client_mixin 把
+      // 4xx/5xx/timeout/連線錯誤都轉成 NetworkException——
       // 也就是**最常見的失敗會直接穿透到這裡**，過去一個字都不會留下。
       AppLogger.warning('UpdateService', 'Killer Features 資料更新失敗', e);
       ctx.result.recordError('Killer Features（警示/董監）資料更新失敗: $e', e);

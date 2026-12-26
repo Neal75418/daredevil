@@ -66,14 +66,12 @@ class TdccClient {
           try {
             data = jsonDecode(data);
           } catch (e) {
-            AppLogger.warning('TDCC', '股權分散表: JSON 解析失敗', e);
-            return {};
+            throw ParseException('TDCC 股權分散表: JSON 解析失敗', e);
           }
         }
 
         if (data is! List) {
-          AppLogger.warning('TDCC', '股權分散表: 非預期資料型別');
-          return {};
+          throw const ParseException('TDCC 股權分散表: 非預期資料型別');
         }
 
         final result = <String, List<TdccHoldingLevel>>{};
@@ -116,7 +114,7 @@ class TdccClient {
       AppLogger.warning('TDCC', '股權分散表: 網路錯誤', e);
       throw NetworkException(e.message ?? 'TDCC network error', e);
     } catch (e, stack) {
-      if (e is ApiException || e is NetworkException) rethrow;
+      if (e is AppException) rethrow;
       AppLogger.error('TDCC', '股權分散表: 非預期錯誤', e, stack);
       rethrow;
     }

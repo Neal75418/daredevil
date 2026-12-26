@@ -82,13 +82,16 @@ class RefetchSummary {
 
   /// 超過每輪上限、留給下一輪的天數
   final Map<FinalityGroup, int> deferred = {};
-  final List<String> errors = [];
+
+  /// 沒抓成的日子，依（資料集, 市場）分組：同一組每一天通常是同一個原因
+  final Map<FinalityGroup, List<String>> errorsByGroup = {};
+  List<String> get errors => [for (final e in errorsByGroup.values) ...e];
 
   /// 追蹤起始日以後、已超出回補窗仍未定案的（資料集/市場 日期）
   final List<String> staleOutOfWindow = [];
   Object? rateLimitError;
 
-  /// 因限流或網路錯誤而中止的那一天；沒有中止時為 null。
+  /// 因限流、網路錯誤或網址不存在而中止的那一天；沒有中止時為 null。
   ///
   /// 只記第一次發生的（`??=`），已有值就不覆寫。呼叫端（`tool/
   /// refetch_market_days.dart` 的 `computeNotAttempted`）用它直接標出
@@ -96,8 +99,9 @@ class RefetchSummary {
   /// 候選範圍內最舊那一天時會失準（`attempted == days.length`，看起來像
   /// 「全部嘗試完畢」，但那一天其實沒有成功）。
   ///
-  /// ⚠️ 多組（dataset, market）同時跑時（例如法人一次涵蓋兩市場），這個
-  /// 欄位只代表**第一個**中止的日子，不區分是哪一組先中止。
+  /// 法人的兩個市場可能停在不同天：一天一天由新到舊輪流抓，第一次就是較新的
+  /// 那天，從那天往回重跑兩邊沒抓完的都在範圍內。⚠️ 每輪更新的
+  /// [MarketDayRefetcher.refetchPending] 依序抓好幾個資料集，沒有這個保證。
   ///
   /// 語意是「第一個沒抓完的日子」：價格的平盤價限流發生在已定案的那天時，
   /// 那天已抓完，這裡記的是清單上下一個要抓的日子（days 新→舊，即更舊的
@@ -235,7 +239,7 @@ class MarketDayRefetcher {
   }
 
   /// 修復工具用：[from]～[to] 的交易日不論狀態一律重抓，不受每輪上限、
-  /// 回補窗與追蹤起始日限制。法人一次請求涵蓋兩市場，[market] 被忽略。
+  /// 回補窗與追蹤起始日限制。法人兩個市場都抓，[market] 被忽略。
   Future<RefetchSummary> refetchRange({
     required MarketDataset dataset,
     required String market,
@@ -287,15 +291,21 @@ class MarketDayRefetcher {
     // [fetch] 回 `MarketDayBackfillResult`（價格）時另看平盤價狀態；其他
     // 資料集的回傳值不看。用 dynamic 而不改七個呼叫點的閉包型別。
     Future<_AttemptOutcome> attempt(
-      List<FinalityGroup> groups,
+      FinalityGroup group,
       DateTime day,
       Future<dynamic> Function() fetch,
     ) async {
       if (calls > 0) await Future<void>.delayed(callDelay);
       calls++;
-      for (final g in groups) {
-        summary.attempted[g] = (summary.attempted[g] ?? 0) + 1;
+      summary.attempted[group] = (summary.attempted[group] ?? 0) + 1;
+      final label =
+          '${group.dataset.code}/${group.market} ${DateContext.formatYmd(day)}';
+      void fail(String message) {
+        // 更新結果同一組只列第一天，每一天的原因留在日誌
+        AppLogger.warning('MarketDayRefetcher', message);
+        (summary.errorsByGroup[group] ??= []).add(message);
       }
+
       BasePriceStatus? basePrice;
       try {
         final result = await fetch();
@@ -306,37 +316,33 @@ class MarketDayRefetcher {
         return _AttemptOutcome.rateLimitAbort;
       } on NetworkException catch (e) {
         // 網路異常：單一（資料集, 市場, 日）失敗不代表整輪都會失敗（可能是
-        // 該日 4xx／逾時，executeRequest 不會重試）。只停這個 attempt 涵蓋
-        // 的組別（groups）之後的天數，其餘組別照常執行；下一輪自然再試
-        // （spec §6）
-        summary.errors.add(
-          '${groups.map((g) => '${g.dataset.code}/${g.market}').join('+')} '
-          '${DateContext.formatYmd(day)}: $e',
-        );
+        // 該日 4xx／逾時，executeRequest 不會重試）。只停這一組之後的天數，
+        // 其餘組別照常執行；下一輪自然再試（spec §6）
+        fail('$label: $e');
         summary.stoppedAt ??= day;
-        return _AttemptOutcome.networkStop;
+        return _AttemptOutcome.groupStop;
       } on Exception catch (e) {
-        summary.errors.add(
-          '${groups.map((g) => '${g.dataset.code}/${g.market}').join('+')} '
-          '${DateContext.formatYmd(day)}: $e',
-        );
+        fail('$label: $e');
+        // 網址不存在：這組的每一天都是同一個網址，再打也一樣
+        if (isMissingEndpoint(e)) {
+          summary.stoppedAt ??= day;
+          return _AttemptOutcome.groupStop;
+        }
       }
       var finalizedToday = false;
-      for (final g in groups) {
-        // 🚨 M1：有回報不等於已定案——回報只代表這次寫入達到覆蓋率門檻，
-        // 定案仍要看抓取時間是否晚於資料日（isFetchFinal，spec §4.1）。
-        // 同日抓到的初值即使覆蓋率達標也可能被稽核更正。
-        final done = ledger.recorded.any(
-          (r) =>
-              r.dataset == g.dataset &&
-              r.market == g.market &&
-              DateContext.isSameDay(r.date, day),
-        );
-        if (done &&
-            isFetchFinal(dataDate: day, fetchedAtTaipei: ledger.fetchedAt)) {
-          summary.finalized[g] = (summary.finalized[g] ?? 0) + 1;
-          finalizedToday = true;
-        }
+      // 🚨 M1：有回報不等於已定案——回報只代表這次寫入達到覆蓋率門檻，
+      // 定案仍要看抓取時間是否晚於資料日（isFetchFinal，spec §4.1）。
+      // 同日抓到的初值即使覆蓋率達標也可能被稽核更正。
+      final done = ledger.recorded.any(
+        (r) =>
+            r.dataset == group.dataset &&
+            r.market == group.market &&
+            DateContext.isSameDay(r.date, day),
+      );
+      if (done &&
+          isFetchFinal(dataDate: day, fetchedAtTaipei: ledger.fetchedAt)) {
+        summary.finalized[group] = (summary.finalized[group] ?? 0) + 1;
+        finalizedToday = true;
       }
       // 平盤價狀態（除權息漲跌修正 spec 第 3 節呼叫端表）：先算完定案數再處理。
       // 限流 → 同價格限流中止；stoppedAt 只在這天沒定案時才設，否則修復工具的
@@ -352,9 +358,8 @@ class MarketDayRefetcher {
           return _AttemptOutcome.rateLimitAbort;
         }
         if (basePrice.shouldRecordError) {
-          summary.errors.add(
-            '${groups.map((g) => '${g.dataset.code}/${g.market}').join('+')} '
-            '${DateContext.formatYmd(day)}: 平盤價缺 ${basePrice.missing} 列，'
+          fail(
+            '$label: 平盤價缺 ${basePrice.missing} 列，'
             '漲跌暫存空值（${basePrice.reason}）',
           );
         }
@@ -375,7 +380,7 @@ class MarketDayRefetcher {
       for (var i = 0; i < days.length; i++) {
         final day = days[i];
         final outcome = await attempt(
-          [(dataset: MarketDataset.prices, market: market)],
+          (dataset: MarketDataset.prices, market: market),
           day,
           () => market == MarketCode.twse
               ? _priceRepo.backfillTwsePricesByDate(
@@ -399,32 +404,39 @@ class MarketDayRefetcher {
           }
           return;
         }
-        if (outcome == _AttemptOutcome.networkStop) break;
+        if (outcome == _AttemptOutcome.groupStop) break;
       }
     }
 
-    // 2. 法人：一次請求兩市場，任一市場未定案就一起抓
+    // 2. 法人：一天一天抓、每天先上市再上櫃，一個市場停下時另一個照抓。
+    // 不能先抓完一個市場再抓另一個：前者被限流時，後者較新的日子也沒抓，
+    // stoppedAt 卻是前者停下的那天
     final inst = _institutionalRepo;
     if (inst != null) {
       final twseDays = daysOf(MarketDataset.institutional, MarketCode.twse);
       final tpexDays = daysOf(MarketDataset.institutional, MarketCode.tpex);
       final union = {...twseDays, ...tpexDays}.toList()
         ..sort((a, b) => b.compareTo(a));
+      final stopped = <String>{};
       for (final day in union) {
-        final groups = [
-          if (twseDays.contains(day))
-            (dataset: MarketDataset.institutional, market: MarketCode.twse),
-          if (tpexDays.contains(day))
-            (dataset: MarketDataset.institutional, market: MarketCode.tpex),
-        ];
-        final outcome = await attempt(
-          groups,
-          day,
-          () =>
-              inst.syncAllMarketInstitutional(day, force: true, ledger: ledger),
-        );
-        if (outcome == _AttemptOutcome.rateLimitAbort) return;
-        if (outcome == _AttemptOutcome.networkStop) break;
+        for (final (market, days) in [
+          (MarketCode.twse, twseDays),
+          (MarketCode.tpex, tpexDays),
+        ]) {
+          if (stopped.contains(market) || !days.contains(day)) continue;
+          final outcome = await attempt(
+            (dataset: MarketDataset.institutional, market: market),
+            day,
+            () => inst.syncAllMarketInstitutional(
+              day,
+              markets: {market},
+              force: true,
+              ledger: ledger,
+            ),
+          );
+          if (outcome == _AttemptOutcome.rateLimitAbort) return;
+          if (outcome == _AttemptOutcome.groupStop) stopped.add(market);
+        }
       }
     }
 
@@ -434,7 +446,7 @@ class MarketDayRefetcher {
       for (final market in [MarketCode.twse, MarketCode.tpex]) {
         for (final day in daysOf(MarketDataset.dayTrading, market)) {
           final outcome = await attempt(
-            [(dataset: MarketDataset.dayTrading, market: market)],
+            (dataset: MarketDataset.dayTrading, market: market),
             day,
             () => market == MarketCode.twse
                 ? trading.syncAllDayTradingFromTwse(
@@ -449,22 +461,28 @@ class MarketDayRefetcher {
                   ),
           );
           if (outcome == _AttemptOutcome.rateLimitAbort) return;
-          if (outcome == _AttemptOutcome.networkStop) break;
+          if (outcome == _AttemptOutcome.groupStop) break;
         }
       }
       for (final market in [MarketCode.twse, MarketCode.tpex]) {
         for (final day in daysOf(MarketDataset.margin, market)) {
           final outcome = await attempt(
-            [(dataset: MarketDataset.margin, market: market)],
+            (dataset: MarketDataset.margin, market: market),
             day,
-            () => trading.backfillMarginTradingByDate(
-              date: day,
-              markets: {market},
-              ledger: ledger,
-            ),
+            () async {
+              final result = await trading.backfillMarginTradingByDate(
+                date: day,
+                markets: {market},
+                ledger: ledger,
+              );
+              final error = result.error;
+              if (error != null) {
+                throw DatabaseException('融資融券抓取失敗', error);
+              }
+            },
           );
           if (outcome == _AttemptOutcome.rateLimitAbort) return;
-          if (outcome == _AttemptOutcome.networkStop) break;
+          if (outcome == _AttemptOutcome.groupStop) break;
         }
       }
     }
@@ -475,7 +493,7 @@ class MarketDayRefetcher {
       for (final market in [MarketCode.twse, MarketCode.tpex]) {
         for (final day in daysOf(MarketDataset.foreignShareholding, market)) {
           final outcome = await attempt(
-            [(dataset: MarketDataset.foreignShareholding, market: market)],
+            (dataset: MarketDataset.foreignShareholding, market: market),
             day,
             () => sh.syncAllMarketShareholding(
               market: market,
@@ -485,7 +503,7 @@ class MarketDayRefetcher {
             ),
           );
           if (outcome == _AttemptOutcome.rateLimitAbort) return;
-          if (outcome == _AttemptOutcome.networkStop) break;
+          if (outcome == _AttemptOutcome.groupStop) break;
         }
       }
     }
@@ -493,6 +511,6 @@ class MarketDayRefetcher {
 }
 
 /// [MarketDayRefetcher._execute] 內單次抓取的結果：`ok` 繼續下一天、
-/// `networkStop` 只停該 attempt 涵蓋的組別（其他組別照常執行）、
+/// `groupStop` 只停那一組（其他組別照常執行）、
 /// `rateLimitAbort` 中止整輪剩餘重抓
-enum _AttemptOutcome { ok, networkStop, rateLimitAbort }
+enum _AttemptOutcome { ok, groupStop, rateLimitAbort }

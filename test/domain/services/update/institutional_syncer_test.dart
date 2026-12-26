@@ -388,6 +388,32 @@ void main() {
       verifyNever(() => mockRepo.markDeepBackfillComplete());
     });
 
+    test('有一天沒抓到 → 不蓋章，下一輪續補', () async {
+      when(
+        () => mockRepo.isDeepBackfillPending(),
+      ).thenAnswer((_) async => true);
+      when(() => mockRepo.isDayComplete(any())).thenAnswer((_) async => true);
+      when(
+        () => mockRepo.isDayComplete(backfillDate),
+      ).thenAnswer((_) async => false);
+      when(
+        () => mockRepo.syncAllMarketInstitutional(
+          backfillDate,
+          force: any(named: 'force'),
+        ),
+      ).thenAnswer(
+        (_) async =>
+            throw const DatabaseException('x', ApiException('資料來源的網址已失效', 404)),
+      );
+
+      final result = await syncer.syncInstitutionalData(
+        date: date,
+        backfillDays: 4,
+      );
+      expect(result.errors, hasLength(1));
+      verifyNever(() => mockRepo.markDeepBackfillComplete());
+    });
+
     test('穩態 pending=false:維持淺窗、不蓋章', () async {
       when(() => mockRepo.isDayComplete(any())).thenAnswer((_) async => true);
 

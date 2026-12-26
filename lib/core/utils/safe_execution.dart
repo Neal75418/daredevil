@@ -6,35 +6,6 @@ import 'package:daredevil/core/utils/logger.dart';
 /// 提供安全的非同步執行 helper，讓個別失敗不影響整體流程。
 /// 主要用於 TWSE/TPEX 雙市場平行取得資料的場景。
 
-/// 安全地 await 一個 Future，失敗時回傳預設值並記錄 warning。
-///
-/// 用於平行取得多個資料來源時，個別失敗不應中斷整體流程的場景。
-///
-/// ```dart
-/// final twseData = await safeAwait(
-///   twseFuture, <TwseDailyPrice>[],
-///   tag: 'PriceRepo',
-///   description: '上市價格取得失敗',
-/// );
-/// ```
-Future<T> safeAwait<T>(
-  Future<T> future,
-  T defaultValue, {
-  required String tag,
-  required String description,
-}) async {
-  try {
-    return await future;
-  } on RateLimitException {
-    rethrow;
-  } on NetworkException {
-    rethrow;
-  } catch (e) {
-    AppLogger.warning(tag, description, e);
-    return defaultValue;
-  }
-}
-
 /// [awaitPairSettled] 的單邊結果(值/錯誤/stack 三選一組合)
 class SettledResult<T> {
   const SettledResult(this.value, this.error, this.stackTrace);
@@ -53,7 +24,7 @@ class SettledResult<T> {
 /// 當下就為兩邊掛好 onError handler,錯誤被捕捉成 [SettledResult]。
 ///
 /// 供「需要 per-source 成敗旗標」的呼叫端(如 warning_repository 的
-/// failCount/attentionSynced);只要值的場景用 [safeAwaitPair]。
+/// failures/attentionSynced);只要值的場景用 [safeAwaitPair]。
 Future<(SettledResult<T1>, SettledResult<T2>)> awaitPairSettled<T1, T2>(
   Future<T1> first,
   Future<T2> second,
@@ -69,10 +40,10 @@ Future<(SettledResult<T1>, SettledResult<T2>)> awaitPairSettled<T1, T2>(
   return (await s1, await s2);
 }
 
-/// [safeAwait] 的成對版:平行等待、RateLimit/Network 優先 rethrow
-/// (保留原 stack、RateLimit 優先),其餘失敗各自記 warning 後回
-/// fallback。取代「兩個 safeAwait 先啟動再逐一 await」的舊 pattern。
-Future<(T1, T2)> safeAwaitPair<T1, T2>(
+/// 平行取得兩個來源:RateLimit/Network 優先 rethrow(保留原 stack、
+/// RateLimit 優先),其餘失敗各自記 warning 後回 fallback、第一個放在
+/// `firstError`(呼叫端寫完成功那邊再回報)。
+Future<(T1, T2, {Object? firstError})> safeAwaitPair<T1, T2>(
   Future<T1> first,
   Future<T2> second, {
   required T1 firstDefault,
@@ -110,5 +81,5 @@ Future<(T1, T2)> safeAwaitPair<T1, T2>(
     AppLogger.warning(tag, secondDescription, r2.error);
     v2 = secondDefault;
   }
-  return (v1, v2);
+  return (v1, v2, firstError: r1.error ?? r2.error);
 }

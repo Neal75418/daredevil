@@ -213,7 +213,7 @@ RefetchArgs? parseRefetchArgs(
 /// [MarketDayRefetcher] 的 `callDelay` 共用同一個值，見 [ApiConfig]。
 const _callDelay = Duration(milliseconds: ApiConfig.repairToolCallDelayMs);
 
-/// 部分失敗（網路錯誤停掉該組剩餘天數，或被限流中止）時，組出「總交易日
+/// 部分失敗（網路錯誤或網址不存在停掉該組剩餘天數，或被限流中止）時，組出「總交易日
 /// 數、已嘗試幾日、未嘗試幾日，以及下次該用哪個 `--to` 續跑」的訊息。
 ///
 /// [notAttempted] 是 [days]（`--to`→`--from`，新→舊排序）裡尚未嘗試的尾段；
@@ -261,10 +261,9 @@ String describeRemainingDays({
 ///
 /// 僅對「單一 dataset/market 的 [MarketDayRefetcher.refetchRange] 呼叫」
 /// 成立：這種呼叫下同一組（dataset, market）只會被自己的 day-loop 處理，
-/// 中止不會被其他組打斷（見 `_execute` 對價格／當沖／融資券的逐市場迴圈）；
-/// `stoppedAt` 若真的被其他組先設過，也不會影響這裡的判讀。institutional
-/// 一次涵蓋兩市場，兩組同步處理同一份天數，中止時兩組的 attempted 恆相等，
-/// `stoppedAt` 對兩組都代表同一天，一樣成立。
+/// 中止不會被其他組打斷（見 `_execute` 對價格／當沖／融資券的逐市場迴圈）。
+/// institutional 是兩組：[stoppedAt] 記兩個市場裡較新的那天，從那天往回重跑
+/// 兩邊沒抓完的都在範圍內（已抓完的那邊會多抓幾天）。
 List<DateTime> computeNotAttempted({
   required List<DateTime> days,
   required int attempted,
@@ -285,9 +284,9 @@ List<DateTime> computeNotAttempted({
 /// 續跑提示訊息（見 [describeRemainingDays]）；沒有失敗、也沒有被限流時
 /// 回傳 null——這種情況沒什麼好提示的，呼叫端不需要印這行。
 ///
-/// institutional 一次涵蓋兩市場，`summary.attempted`／`stoppedAt` 對兩組
-/// 恆相等（見 [computeNotAttempted] 文件對「適用範圍」的說明），固定取
-/// TWSE 那組即可代表整體進度。
+/// institutional 是兩個市場，`stoppedAt` 記較新的那天（見
+/// [computeNotAttempted] 文件對「適用範圍」的說明）；`attempted` 只是後備，
+/// 取 TWSE 那組。
 String? resumeHint({
   required List<DateTime> days,
   required MarketDataset dataset,
@@ -304,6 +303,11 @@ String? resumeHint({
     attempted: attempted,
     stoppedAt: summary.stoppedAt,
   );
+  // 兩個市場進度不同：另一個可能已經抓完，不能說這些日子沒有嘗試
+  if (dataset == MarketDataset.institutional && notAttempted.isNotEmpty) {
+    return '共 ${days.length} 個交易日，有 ${notAttempted.length} 日至少一個市場'
+        '沒抓完；下次可用 --to ${DateContext.formatYmd(notAttempted.first)} 續跑。';
+  }
   // attemptedDays 由 days.length - notAttempted.length 反推，而不是直接
   // 沿用 summary.attempted：中止時出事那天已被 computeNotAttempted 算回
   // 未嘗試，這裡的「已嘗試」也要跟著扣掉，兩個數字加總才會等於總交易日
@@ -313,6 +317,47 @@ String? resumeHint({
     attemptedDays: days.length - notAttempted.length,
     notAttempted: notAttempted,
   );
+}
+
+/// 估值逐日重抓（新→舊）：回傳退出碼（見檔頭）
+Future<int> refetchValuation({
+  required List<DateTime> days,
+  required Future<int> Function(DateTime day) syncDay,
+  Duration callDelay = _callDelay,
+  void Function(String) log = print,
+  void Function(String)? logError,
+}) async {
+  final err = logError ?? stderr.writeln;
+  var succeeded = 0;
+  var failed = 0;
+  final zeroRowDates = <String>[];
+  for (var i = 0; i < days.length; i++) {
+    if (i > 0) await Future<void>.delayed(callDelay);
+    final day = days[i];
+    try {
+      final n = await syncDay(day);
+      succeeded++;
+      if (n == 0) zeroRowDates.add(DateContext.formatYmd(day));
+      log('[refetch] valuation ${DateContext.formatYmd(day)}: $n 筆');
+    } on RateLimitException catch (e) {
+      final notAttempted = days.sublist(i);
+      err('[refetch] 限流中止於 ${DateContext.formatYmd(day)}: $e');
+      err(
+        '[refetch] ${describeRemainingDays(totalDays: days.length, attemptedDays: i, notAttempted: notAttempted)}',
+      );
+      return 4;
+    } catch (e) {
+      failed++;
+      err('[refetch] valuation ${DateContext.formatYmd(day)} 失敗: $e');
+      if (isMissingEndpoint(e)) break;
+    }
+  }
+  log(
+    '[refetch] valuation 摘要：共 ${days.length} 個交易日，成功 $succeeded、'
+    '失敗 $failed、未嘗試 ${days.length - succeeded - failed}'
+    '${zeroRowDates.isEmpty ? '' : '；回 0 筆: ${zeroRowDates.join(', ')}'}',
+  );
+  return failed == 0 ? 0 : 1;
 }
 
 Future<void> main(List<String> args) async {
@@ -332,9 +377,13 @@ Future<int> runRefetchCli(List<String> args) async {
       if (TaiwanCalendar.isTradingDay(d)) d,
   ];
   final label = a.valuation ? 'valuation' : '${a.dataset!.code}/${a.market}';
+  // 法人兩個市場各一次；其餘一天一次
+  final calls = a.dataset == MarketDataset.institutional
+      ? days.length * 2
+      : days.length;
   print(
     '[refetch] $label ${DateContext.formatYmd(a.from)}～${DateContext.formatYmd(a.to)}：'
-    '${days.length} 個交易日（約 ${days.length} 次呼叫）；DB=${a.dbPath}',
+    '${days.length} 個交易日（約 $calls 次呼叫）；DB=${a.dbPath}',
   );
   if (a.dryRun) return 0;
 
@@ -372,37 +421,10 @@ Future<int> runRefetchCli(List<String> args) async {
         twse: twse,
         tpex: tpex,
       );
-      var succeeded = 0;
-      var failed = 0;
-      final zeroRowDates = <String>[];
-      for (var i = 0; i < days.length; i++) {
-        if (i > 0) await Future<void>.delayed(_callDelay);
-        final day = days[i];
-        try {
-          final n = await fundamental.syncTwseValuationForDate(day);
-          succeeded++;
-          if (n == 0) zeroRowDates.add(DateContext.formatYmd(day));
-          print('[refetch] valuation ${DateContext.formatYmd(day)}: $n 筆');
-        } on RateLimitException catch (e) {
-          final notAttempted = days.sublist(i);
-          stderr.writeln('[refetch] 限流中止於 ${DateContext.formatYmd(day)}: $e');
-          stderr.writeln(
-            '[refetch] ${describeRemainingDays(totalDays: days.length, attemptedDays: i, notAttempted: notAttempted)}',
-          );
-          return 4;
-        } catch (e) {
-          failed++;
-          stderr.writeln(
-            '[refetch] valuation ${DateContext.formatYmd(day)} 失敗: $e',
-          );
-        }
-      }
-      print(
-        '[refetch] valuation 摘要：共 ${days.length} 個交易日，成功 $succeeded、'
-        '失敗 $failed、未嘗試 0'
-        '${zeroRowDates.isEmpty ? '' : '；回 0 筆: ${zeroRowDates.join(', ')}'}',
+      return await refetchValuation(
+        days: days,
+        syncDay: fundamental.syncTwseValuationForDate,
       );
-      return failed == 0 ? 0 : 1;
     }
 
     final refetcher = MarketDayRefetcher(

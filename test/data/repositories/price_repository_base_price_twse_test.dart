@@ -145,6 +145,7 @@ void main() {
 
     for (final (e, reason) in <(Object, String)>[
       (const ApiException('回應日期不符', 200), '回應不可信'),
+      (const ApiException('資料來源的網址已失效', 404), '網址已失效'),
       (const FormatException('x'), '抓取失敗'),
       (StateError('x'), '抓取失敗'),
     ]) {

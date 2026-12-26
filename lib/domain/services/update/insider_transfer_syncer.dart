@@ -14,7 +14,7 @@ import 'package:daredevil/data/remote/twse_client.dart';
 ///
 /// 2026-08-05 補接上市源:原本只有上櫃,面板左欄(上市)永遠空白——
 /// 空白被誤讀成「今天沒異動」比缺功能更糟。雙源 per-source 隔離
-/// (單側連線故障不砍另一側;同日 TPEx 大檔曾三連斷線的實例)。
+/// (單側連線故障時另一側照寫,寫完才拋;同日 TPEx 大檔曾三連斷線的實例)。
 ///
 /// - 資料來源為「最新」全市場轉讓申報（非歷史）
 /// - 使用 InsertOrReplace 避免重複
@@ -60,8 +60,8 @@ class InsiderTransferSyncer {
   Future<int> sync() async {
     await _purgeLegacyMultiMethodRows();
     try {
-      // 雙源 per-source 隔離:單側故障記 warning、另一側照常;
-      // 兩側都掛才往上拋(RateLimitException 一律直接 rethrow)
+      // 雙源 per-source 隔離:單側故障時另一側照寫,寫完才拋
+      // (RateLimitException 一律直接 rethrow)
       final transfers = <TpexInsiderTransfer>[];
       Object? firstError;
       final fetchers = <String, Future<List<TpexInsiderTransfer>> Function()>{
@@ -118,6 +118,7 @@ class InsiderTransferSyncer {
       }
 
       if (companions.isEmpty) {
+        if (firstError != null) throw firstError;
         AppLogger.debug('InsiderTransferSyncer', '無可寫入的轉讓資料');
         return 0;
       }
@@ -153,6 +154,7 @@ class InsiderTransferSyncer {
             '${pkSeen.length == companions.length ? '' : '(來源 ${companions.length} 筆,'
                       '去重 ${companions.length - pkSeen.length} 筆)'}',
       );
+      if (firstError != null) throw firstError;
       return pkSeen.length;
     } on RateLimitException {
       rethrow;

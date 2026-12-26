@@ -290,10 +290,15 @@ void main() {
     expect(second.last.sharesChange, -1000);
   });
 
-  test('一個市場丟 ParseException → 另一個市場照寫', () async {
+  const parseError = ParseException('x');
+  final failsWithParseError = throwsA(
+    isA<DatabaseException>().having((e) => e.cause, 'cause', same(parseError)),
+  );
+
+  test('上市失敗 → 上櫃照寫，寫完才拋', () async {
     when(
       () => twse.getInsiderHoldings(),
-    ).thenAnswer((_) async => throw const ParseException('x'));
+    ).thenAnswer((_) async => throw parseError);
     when(() => tpex.getInsiderHoldings()).thenAnswer(
       (_) async => [
         TpexInsiderHolding(
@@ -308,11 +313,46 @@ void main() {
       ],
     );
 
-    await repository.syncAllInsiderHoldings(force: true);
+    await expectLater(
+      repository.syncAllInsiderHoldings(force: true),
+      failsWithParseError,
+    );
 
     final rows = await rowsOf('2331');
     expect(rows, hasLength(1));
     expect(rows.single.dataMonth, 10);
     expect(await rowsOf('2330'), isEmpty);
+  });
+
+  test('上櫃失敗 → 上市照寫，寫完才拋', () async {
+    when(
+      () => twse.getInsiderHoldings(),
+    ).thenAnswer((_) async => [_twse(10, DateTime(2026, 11, 20))]);
+    when(
+      () => tpex.getInsiderHoldings(),
+    ).thenAnswer((_) async => throw parseError);
+
+    await expectLater(
+      repository.syncAllInsiderHoldings(force: true),
+      failsWithParseError,
+    );
+    expect(await rowsOf('2330'), hasLength(1));
+  });
+
+  test('一個失敗、另一個沒有可寫的 → 仍要拋', () async {
+    when(
+      () => tpex.getInsiderHoldings(),
+    ).thenAnswer((_) async => throw parseError);
+    for (final rows in [
+      <TwseInsiderHolding>[],
+      [_twse(10, DateTime(2026, 11, 20), code: '9999')],
+    ]) {
+      when(() => twse.getInsiderHoldings()).thenAnswer((_) async => rows);
+      await expectLater(
+        repository.syncAllInsiderHoldings(force: true),
+        failsWithParseError,
+      );
+    }
+    expect(await db.select(db.insiderHolding).get(), isEmpty);
   });
 }

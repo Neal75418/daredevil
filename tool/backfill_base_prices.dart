@@ -191,6 +191,7 @@ Future<int> runBasePriceBackfill(
     var calls = 0;
     var rateLimited = false;
     var twseUpdated = 0;
+    var twseDone = 0;
     final twseFailed = <String>[];
     for (final day in days) {
       if (calls > 0) await Future<void>.delayed(callDelay);
@@ -211,6 +212,7 @@ Future<int> runBasePriceBackfill(
           );
         });
         twseUpdated += updated;
+        twseDone++;
         out('[base] TWSE $ymd: 更新 $updated 列（沒成交改空值 $nulled 列）');
       } on RateLimitException catch (e) {
         out('[base] TWSE $ymd 限流，中止（已做的天保留；重跑會接續）: $e');
@@ -218,11 +220,16 @@ Future<int> runBasePriceBackfill(
         break;
       } catch (e) {
         twseFailed.add(ymd);
-        out('[base] TWSE $ymd 失敗（下一天繼續）: $e');
+        out('[base] TWSE $ymd 失敗: $e');
+        if (isMissingEndpoint(e)) {
+          out('[base] TWSE 網址不存在，其餘的天不抓');
+          break;
+        }
       }
     }
 
     var tpexUpdated = 0;
+    var tpexDone = 0;
     final tpexFailed = <String>[];
     if (!rateLimited) {
       for (final m in months) {
@@ -248,6 +255,7 @@ Future<int> runBasePriceBackfill(
             ]);
           });
           tpexUpdated += updated;
+          tpexDone++;
           out('[base] TPEx $label: ${rows.length} 列除權息，更新 $updated 列');
         } on RateLimitException catch (e) {
           out('[base] TPEx $label 限流，中止: $e');
@@ -255,16 +263,25 @@ Future<int> runBasePriceBackfill(
           break;
         } catch (e) {
           tpexFailed.add(label);
-          out('[base] TPEx $label 失敗（下一個月繼續）: $e');
+          out('[base] TPEx $label 失敗: $e');
+          if (isMissingEndpoint(e)) {
+            out('[base] TPEx 網址不存在，其餘的月份不抓');
+            break;
+          }
         }
       }
     }
 
+    // 提早停下（限流、網址不存在）時還沒抓到的天／月
+    final twseLeft = days.length - twseDone - twseFailed.length;
+    final tpexLeft = months.length - tpexDone - tpexFailed.length;
     out(
       '[base] 摘要：上市 ${days.length} 天（更新 $twseUpdated 列、失敗 '
-      '${twseFailed.length} 天${twseFailed.isEmpty ? '' : ': ${twseFailed.join(', ')}'}）；'
+      '${twseFailed.length} 天${twseFailed.isEmpty ? '' : ': ${twseFailed.join(', ')}'}'
+      '${twseLeft == 0 ? '' : '、未嘗試 $twseLeft 天'}）；'
       '上櫃 ${months.length} 個月（更新 $tpexUpdated 列、失敗 '
-      '${tpexFailed.length} 個月${tpexFailed.isEmpty ? '' : ': ${tpexFailed.join(', ')}'}）'
+      '${tpexFailed.length} 個月${tpexFailed.isEmpty ? '' : ': ${tpexFailed.join(', ')}'}'
+      '${tpexLeft == 0 ? '' : '、未嘗試 $tpexLeft 個月'}）'
       '${rateLimited ? '；限流中止' : ''}',
     );
     final gap = await database.getBasePriceGap();

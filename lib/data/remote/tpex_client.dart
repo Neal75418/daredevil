@@ -79,12 +79,7 @@ class TpexClient {
           response.statusCode,
         );
       }
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '歷史全市場價格',
-      );
-      if (data == null) return <TpexDailyPrice>[];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '歷史全市場價格');
 
       final result = parseDailyQuotesPrices(data, date);
       if (result.isNotEmpty) _cache.put(cacheKey, result);
@@ -147,12 +142,7 @@ class TpexClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '全市場價格',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '全市場價格');
 
       final table = MarketClientMixin.extractTpexTable(
         data,
@@ -244,12 +234,7 @@ class TpexClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '法人資料',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '法人資料');
 
       final table = MarketClientMixin.extractTpexTable(
         data,
@@ -342,12 +327,7 @@ class TpexClient {
 
       if (response.statusCode != 200) return null;
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '法人金額統計',
-      );
-      if (data == null) return null;
+      final data = MarketClientMixin.requireMap(response.data, _tag, '法人金額統計');
 
       final table = MarketClientMixin.extractTpexTable(
         data,
@@ -423,11 +403,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '估值資料: 非預期資料型別 (expected List)');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '估值資料');
 
       final results = <TpexValuation>[];
       for (final item in data) {
@@ -595,12 +571,7 @@ class TpexClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '融資融券',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '融資融券');
 
       // extractTpexTable 在回應缺日期表頭時會 fallback 到傳入的日期。一律傳
       // sentinel（不分是否帶請求日期）：拿請求日期或 _clock.now() 當
@@ -697,11 +668,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '注意股票: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '注意股票');
 
       final results = <TpexTradingWarning>[];
       for (final item in data) {
@@ -760,11 +727,7 @@ class TpexClient {
           response.statusCode,
         );
       }
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '除權息預告: 非預期資料型別');
-        return <ExRightPreannouncement>[];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '除權息預告');
       final results = data
           .whereType<Map<String, dynamic>>()
           .map(ExRightPreannouncement.tryFromTpexJson)
@@ -920,11 +883,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '處置股票: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '處置股票');
 
       final results = <TpexTradingWarning>[];
       for (final item in data) {
@@ -1012,7 +971,11 @@ class TpexClient {
 
       final issuedSharesMap = stockInfoResponse.statusCode == 200
           ? InsiderHoldingAggregator.parseIssuedShares(
-              stockInfoResponse.data,
+              MarketClientMixin.requireList(
+                stockInfoResponse.data,
+                _tag,
+                '已發行股數',
+              ),
               codeKey: 'SecuritiesCompanyCode',
               sharesKey: 'IssueShares',
             )
@@ -1028,11 +991,7 @@ class TpexClient {
 
       if (response.statusCode == 200) {
         // 董監持股 API 回傳 List（Dio responseType: json 會自動解析）
-        final data = response.data;
-        if (data is! List) {
-          AppLogger.warning(_tag, '董監持股: 非預期資料型別');
-          return [];
-        }
+        final data = MarketClientMixin.requireList(response.data, _tag, '董監持股');
 
         // 3-4. 彙總 + 比例計算（共用 aggregator，與 TWSE 同一套業務規則）
         final companyData = InsiderHoldingAggregator.aggregateRecords(
@@ -1093,11 +1052,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '櫃買指數: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '櫃買指數');
 
       final results = <TwseMarketIndex>[];
       for (final item in data) {
@@ -1244,11 +1199,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '月營收: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '月營收');
 
       final results = <TpexMonthlyRevenue>[];
       for (final item in data) {
@@ -1309,11 +1260,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '內部人轉讓: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '內部人轉讓');
 
       final results = <TpexInsiderTransfer>[];
       for (final item in data) {
@@ -1332,13 +1279,14 @@ class TpexClient {
   ///
   /// 與 [TwseClient.getAllBalanceSheets] 同構。
   /// ⚠️ 金額單位千元,由 model 轉成元。
-  Future<List<MarketWideFinancial>> getAllBalanceSheets() {
+  Future<IndustryVariants<MarketWideFinancial>> getAllBalanceSheets() {
     return MarketClientMixin.executeRequest(_tag, '資產負債表', () async {
       const cacheKey = 'balanceSheets';
-      final cached = _cache.get(cacheKey) as List<MarketWideFinancial>?;
+      final cached =
+          _cache.get(cacheKey) as IndustryVariants<MarketWideFinancial>?;
       if (cached != null) return cached;
 
-      final results = await MarketClientMixin.fetchIndustryVariants(
+      final result = await MarketClientMixin.fetchIndustryVariants(
         tag: _tag,
         label: '資產負債表',
         dio: _dio,
@@ -1347,8 +1295,8 @@ class TpexClient {
         parseRow: MarketWideFinancial.parseBalance,
         options: Options(headers: const {'Accept': 'application/json'}),
       );
-      _cache.put(cacheKey, results);
-      return results;
+      if (result.error == null) _cache.put(cacheKey, result);
+      return result;
     });
   }
 
@@ -1357,13 +1305,14 @@ class TpexClient {
   /// 語意與 [TwseClient.getQuarterlyReports] 完全同構(欄名差異由
   /// QuarterlyReportEntry 的雙 key fallback 吸收);per-variant 隔離
   /// 同款:單業別失敗照收其餘、全滅才拋、RateLimit 直接 rethrow。
-  Future<List<QuarterlyReportEntry>> getQuarterlyReports() {
+  Future<IndustryVariants<QuarterlyReportEntry>> getQuarterlyReports() {
     return MarketClientMixin.executeRequest(_tag, '季報', () async {
       const cacheKey = 'quarterlyReports';
-      final cached = _cache.get(cacheKey) as List<QuarterlyReportEntry>?;
+      final cached =
+          _cache.get(cacheKey) as IndustryVariants<QuarterlyReportEntry>?;
       if (cached != null) return cached;
 
-      final results = await MarketClientMixin.fetchIndustryVariants(
+      final result = await MarketClientMixin.fetchIndustryVariants(
         tag: _tag,
         label: '季報',
         dio: _dio,
@@ -1375,8 +1324,8 @@ class TpexClient {
         },
         options: Options(headers: const {'Accept': 'application/json'}),
       );
-      _cache.put(cacheKey, results);
-      return results;
+      if (result.error == null) _cache.put(cacheKey, result);
+      return result;
     });
   }
 
@@ -1402,11 +1351,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '融券排行: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '融券排行');
 
       final results = <TpexShortSellRanking>[];
       for (final item in data) {
@@ -1446,11 +1391,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '股東會日程: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '股東會日程');
 
       final results = <TpexShareholderMeeting>[];
       for (final item in data) {
@@ -1488,11 +1429,7 @@ class TpexClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '產業EPS: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '產業EPS');
 
       final results = <TpexIndustryEps>[];
       for (final item in data) {
@@ -1551,12 +1488,7 @@ class TpexClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '當沖資料',
-      );
-      if (data == null) return const <TpexDayTrading>[];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '當沖資料');
 
       if (data['stat']?.toString().toLowerCase() != 'ok') {
         return const <TpexDayTrading>[];

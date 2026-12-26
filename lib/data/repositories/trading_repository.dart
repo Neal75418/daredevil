@@ -381,10 +381,9 @@ class TradingRepository implements ITradingRepository {
       }
 
       // 並行取得上市與上櫃融資融券資料（錯誤隔離，允許部分成功）
-      // safeAwait 立即包裹原始 Future，避免 unhandled async error
       // TPEx 融資融券 API 有 T+1 延遲：傳入今日日期會回傳空資料。
       // 省略 d 參數時 API 自動回傳最新可用資料（與 TWSE 行為一致）。
-      final (twseData, tpexData) = await safeAwaitPair(
+      final (twseData, tpexData, :firstError) = await safeAwaitPair(
         _twseClient.getAllMarginTradingData(),
         _tpexClient.getAllMarginTradingData(),
         firstDefault: <TwseMarginTrading>[],
@@ -394,7 +393,10 @@ class TradingRepository implements ITradingRepository {
         secondDescription: '上櫃融資融券取得失敗，繼續處理上市',
       );
 
-      if (twseData.isEmpty && tpexData.isEmpty) return 0;
+      if (twseData.isEmpty && tpexData.isEmpty) {
+        if (firstError != null) throw firstError;
+        return 0;
+      }
 
       // 取得已知股票代碼集合，過濾非 stocks 表中的代碼以避免 FK 違規
       final activeStocks = await _db.getAllActiveStocks();
@@ -489,6 +491,7 @@ class TradingRepository implements ITradingRepository {
         '融資融券同步: ${allEntries.length} 筆 (上市 ${twseEntries.length}, 上櫃 ${tpexEntries.length})',
       );
 
+      if (firstError != null) throw firstError;
       return allEntries.length;
     } on RateLimitException {
       rethrow;
@@ -504,38 +507,34 @@ class TradingRepository implements ITradingRepository {
 
   /// 回補指定歷史交易日、指定市場的融資融券（詳細語意見介面註解）
   @override
-  Future<({int twseRows, int tpexRows})> backfillMarginTradingByDate({
+  Future<({int twseRows, int tpexRows, Object? error})>
+  backfillMarginTradingByDate({
     required DateTime date,
     required Set<String> markets,
     MarketDayFetchLedger? ledger,
   }) async {
-    const empty = (twseRows: 0, tpexRows: 0);
-    if (markets.isEmpty) return empty;
+    if (markets.isEmpty) return (twseRows: 0, tpexRows: 0, error: null);
     try {
       final targetDate = DateContext.normalize(date);
 
       // 只抓缺漏的市場（重寫已存在的市場會讓 caller 誤判為有進度）。
       // 明確傳日期（與每日路徑相反）；錯誤隔離，允許單邊成功。
-      final twseFuture = markets.contains(MarketCode.twse)
-          ? safeAwait(
-              _twseClient.getAllMarginTradingData(date: targetDate),
-              <TwseMarginTrading>[],
-              tag: 'TradingRepo',
-              description: '上市融資融券回補失敗，繼續處理上櫃',
-            )
-          : Future.value(<TwseMarginTrading>[]);
-      final tpexFuture = markets.contains(MarketCode.tpex)
-          ? safeAwait(
-              _tpexClient.getAllMarginTradingData(date: targetDate),
-              <TpexMarginTrading>[],
-              tag: 'TradingRepo',
-              description: '上櫃融資融券回補失敗，繼續處理上市',
-            )
-          : Future.value(<TpexMarginTrading>[]);
-
-      final twseData = await twseFuture;
-      final tpexData = await tpexFuture;
-      if (twseData.isEmpty && tpexData.isEmpty) return empty;
+      final (twseData, tpexData, :firstError) = await safeAwaitPair(
+        markets.contains(MarketCode.twse)
+            ? _twseClient.getAllMarginTradingData(date: targetDate)
+            : Future.value(<TwseMarginTrading>[]),
+        markets.contains(MarketCode.tpex)
+            ? _tpexClient.getAllMarginTradingData(date: targetDate)
+            : Future.value(<TpexMarginTrading>[]),
+        firstDefault: <TwseMarginTrading>[],
+        secondDefault: <TpexMarginTrading>[],
+        tag: 'TradingRepo',
+        firstDescription: '上市融資融券回補失敗，繼續處理上櫃',
+        secondDescription: '上櫃融資融券回補失敗，繼續處理上市',
+      );
+      if (twseData.isEmpty && tpexData.isEmpty) {
+        return (twseRows: 0, tpexRows: 0, error: firstError);
+      }
 
       final activeStocks = await _db.getAllActiveStocks();
       final validSymbols = activeStocks.map((s) => s.symbol).toSet();
@@ -605,7 +604,7 @@ class TradingRepository implements ITradingRepository {
           '融資融券回補 ${DateContext.formatYmd(targetDate)}: '
               '端點回應無該日資料（$detail 筆皆非目標日）',
         );
-        return empty;
+        return (twseRows: 0, tpexRows: 0, error: firstError);
       }
 
       await _db.transaction<void>(() async {
@@ -629,7 +628,11 @@ class TradingRepository implements ITradingRepository {
         '融資融券回補 ${DateContext.formatYmd(targetDate)}: '
             '上市 ${twseEntries.length}, 上櫃 ${tpexEntries.length} 筆',
       );
-      return (twseRows: twseEntries.length, tpexRows: tpexEntries.length);
+      return (
+        twseRows: twseEntries.length,
+        tpexRows: tpexEntries.length,
+        error: firstError,
+      );
     } on RateLimitException {
       rethrow;
     } on NetworkException {

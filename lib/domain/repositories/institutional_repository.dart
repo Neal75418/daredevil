@@ -1,3 +1,4 @@
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 
@@ -12,9 +13,12 @@ abstract class IInstitutionalRepository {
     int? days,
   });
 
-  /// 同步指定日期的全市場法人資料
+  /// 同步指定日期的全市場法人資料，回傳寫入筆數
+  ///
+  /// 只抓 [markets] 裡的市場。例外政策同 [backfillInstitutionalByDate]。
   Future<int> syncAllMarketInstitutional(
     DateTime date, {
+    Set<String> markets = const {MarketCode.twse, MarketCode.tpex},
     bool force = false,
     MarketDayFetchLedger? ledger,
   });
@@ -31,8 +35,8 @@ abstract class IInstitutionalRepository {
   /// 回傳實際寫入的 row 數。
   ///
   /// 例外政策：[RateLimitException] / [NetworkException] rethrow；其他例外
-  /// 包成 [DatabaseException]。TWSE / TPEx 兩個 source 任一失敗會 fall back
-  /// 到只用另一個 source（與 [syncAllMarketInstitutional] 的容錯一致）。
+  /// 包成 [DatabaseException]。TWSE / TPEx 兩個 source 任一失敗時，另一個照寫，
+  /// 寫完才拋——呼叫端要知道這天缺了一個市場。
   Future<int> backfillInstitutionalByDate({
     required DateTime date,
     required Set<String> targetSymbols,

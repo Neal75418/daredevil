@@ -124,7 +124,9 @@ void main() {
         markets: any(named: 'markets'),
         ledger: any(named: 'ledger'),
       ),
-    ).thenAnswer((_) async => (twseRows: twseRows, tpexRows: tpexRows));
+    ).thenAnswer(
+      (_) async => (twseRows: twseRows, tpexRows: tpexRows, error: null),
+    );
   }
 
   /// 三個 (日, 市場) 批次聚合 stub——**委派**給呼叫當下生效的逐日 stub
@@ -387,7 +389,7 @@ void main() {
       ).thenAnswer((_) async {
         call++;
         if (call == 1) throw Exception('7/13 失敗');
-        return (twseRows: 900, tpexRows: 700);
+        return (twseRows: 900, tpexRows: 700, error: null);
       });
 
       final result = await updater.syncMarketWideData(date: today);
@@ -399,6 +401,24 @@ void main() {
         ),
       ).called(2);
       expect(result.backfilledDays, 1, reason: '7/9 成功那天仍計入');
+    });
+
+    test('融資一個市場失敗：成功那邊的筆數照算進度', () async {
+      stubCoverage(missingTwseMargin: {d13}, missingTpexMargin: {d13});
+      when(
+        () => mockTradingRepo.backfillMarginTradingByDate(
+          date: any(named: 'date'),
+          markets: any(named: 'markets'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          twseRows: 0,
+          tpexRows: 700,
+          error: const ApiException('資料來源的網址已失效', 404),
+        ),
+      );
+      final result = await updater.syncMarketWideData(date: today);
+      expect(result.backfilledDays, 1);
     });
 
     test('今日同步失敗不阻擋回補（獨立錯誤隔離）', () async {

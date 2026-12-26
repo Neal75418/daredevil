@@ -104,10 +104,10 @@ mixin TradingWarningDaoMixin on $AppDatabase {
   /// 欄，市場歸屬由 stock_master 推導；若不限定市場，在「非交易日只同步上櫃」
   /// 這類情境會把未同步市場的注意股全部誤殺。
   ///
-  /// ⚠️ [currentSymbols] **為空時一律 no-op**。TWSE/TPEx client 在
-  /// `decodeResponseData` 回 null 或 `stat != 'OK'` 時是 **return \[\] 而非拋
-  /// 例外**（見 `TwseClient.getTradingWarnings`），因此「今日真的沒有注意股」與
-  /// 「抓取/解析失敗」在此處**無法區分**——兩者都是空清單。若把空清單當權威
+  /// ⚠️ [currentSymbols] **為空時一律 no-op**。TwseClient 在 `stat != 'OK'` 時
+  /// 是 **return \[\] 而非拋例外**（見 `TwseClient.getTradingWarnings`），因此
+  /// 「今日真的沒有注意股」與「來源沒有給名單」在此處**無法區分**——兩者都是
+  /// 空清單。若把空清單當權威
   /// 名單做 full-refresh，一次來源退化就會清空整個市場的注意股旗標，方向正是
   /// 本次修復要消滅的 fail-open（-15 分整批消失、風險徽章不亮、run 仍是綠燈）。
   ///

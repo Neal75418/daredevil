@@ -76,11 +76,11 @@ class TwseClient {
 
       // TWSE 2026-06 起把 STOCK_DAY_ALL 的回應從 JSON 改成 CSV（同一端點、僅
       // 格式變更）。偵測到 CSV 就就地轉成與 JSON 同 shape 的 Map，不動共用的
-      // decodeResponseData（零波及其他端點），且 TWSE 哪天又改回 JSON 也自動相容。
+      // requireMap（零波及其他端點），且 TWSE 哪天又改回 JSON 也自動相容。
       final raw = response.data;
       final data = (raw is String && raw.trimLeft().startsWith('日期'))
           ? parseDailyPriceCsvToMap(raw)
-          : MarketClientMixin.decodeResponseData(raw, _tag, '全市場價格');
+          : MarketClientMixin.requireMap(raw, _tag, '全市場價格');
       if (data == null) return [];
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '全市場價格');
@@ -257,12 +257,7 @@ class TwseClient {
           response.statusCode,
         );
       }
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '歷史全市場價格',
-      );
-      if (data == null) return <TwseDailyPrice>[];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '歷史全市場價格');
 
       final result = parseMiIndexDailyPrices(data, date);
       _cache.put(cacheKey, result);
@@ -403,15 +398,18 @@ class TwseClient {
   /// 收, 漲跌價差, 成交筆數]`。剝掉首欄「日期」後，剩餘 10 欄即與 JSON `data`
   /// row 同佈局（`[代號, 名稱, 成交股數, …]`）。日期改放頂層 `date`（轉 8 碼西元
   /// 字串，供呼叫端以 [TwParseUtils.parseAdDateOrNull] 解析、解析失敗時
-  /// fail-closed 整批丟棄）。無有效資料列時回傳 null。
+  /// fail-closed 整批丟棄）。只有標題列時回傳 null；有資料列、但一列都讀不懂時
+  /// 拋 [ParseException]。
   @visibleForTesting
   static Map<String, dynamic>? parseDailyPriceCsvToMap(String csv) {
     String? adDate;
+    var hasRows = false;
     final dataRows = <List<String>>[];
     for (final line in csv.split(RegExp(r'\r?\n'))) {
       final trimmed = line.trim();
       // 跳過空行與 header（header 以未加引號的「日期」開頭）
       if (trimmed.isEmpty || trimmed.startsWith('日期')) continue;
+      hasRows = true;
       final cells = _splitQuotedCsvLine(trimmed);
       if (cells.length < 11) continue;
       final rocDate = TwParseUtils.parseCompactRocDate(cells[0]);
@@ -423,7 +421,10 @@ class TwseClient {
           '${rocDate.day.toString().padLeft(2, '0')}';
       dataRows.add(cells.sublist(1)); // 剝掉日期欄 → 同 JSON row 佈局
     }
-    if (adDate == null || dataRows.isEmpty) return null;
+    if (adDate == null || dataRows.isEmpty) {
+      if (hasRows) throw const ParseException('$_tag 全市場價格: CSV 沒有一列讀得懂');
+      return null;
+    }
     return {'stat': 'OK', 'date': adDate, 'data': dataRows};
   }
 
@@ -469,12 +470,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '法人資料',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '法人資料');
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '法人資料');
       if (rows == null) return [];
@@ -531,12 +527,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '外資持股',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '外資持股');
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '外資持股');
       if (rows == null) return [];
 
@@ -682,12 +673,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '月價格',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '月價格');
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '月價格');
       if (rows == null) return [];
@@ -760,12 +746,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '融資融券',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '融資融券');
 
       if (data['stat'] != 'OK') return [];
 
@@ -837,27 +818,8 @@ class TwseClient {
       final cached = _cache.get(cacheKey) as List<TwseValuation>?;
       if (cached != null) return cached;
 
-      // 建立獨立的 Dio 以避免基礎 URL 衝突（Open Data baseUrl 不同）
       // Open Data 欄位: Code, Name, PEratio, DividendYield, PBratio
-      final openDataDio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(
-            seconds: ApiConfig.twseConnectTimeoutSec,
-          ),
-          receiveTimeout: const Duration(
-            seconds: ApiConfig.twseReceiveTimeoutSec,
-          ),
-        ),
-      );
-      final Response response;
-      try {
-        response = await openDataDio.get(
-          ApiEndpoints.twseValuation,
-          options: Options(responseType: ResponseType.json),
-        );
-      } finally {
-        openDataDio.close();
-      }
+      final response = await _dio.get(ApiEndpoints.twseValuation);
 
       if (response.statusCode != 200) {
         throw ApiException(
@@ -866,11 +828,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '估值資料: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '估值資料');
 
       final results = parseValuationRows(data);
       if (results == null) {
@@ -975,25 +933,7 @@ class TwseClient {
       final cached = _cache.get(cacheKey) as List<TwseMaterialInfo>?;
       if (cached != null) return cached;
 
-      final openDataDio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(
-            seconds: ApiConfig.twseConnectTimeoutSec,
-          ),
-          receiveTimeout: const Duration(
-            seconds: ApiConfig.twseReceiveTimeoutSec,
-          ),
-        ),
-      );
-      final Response response;
-      try {
-        response = await openDataDio.get(
-          ApiEndpoints.twseMaterialInfo,
-          options: Options(responseType: ResponseType.json),
-        );
-      } finally {
-        openDataDio.close();
-      }
+      final response = await _dio.get(ApiEndpoints.twseMaterialInfo);
 
       if (response.statusCode != 200) {
         throw ApiException(
@@ -1002,11 +942,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '重大訊息: 非預期資料型別');
-        return <TwseMaterialInfo>[];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '重大訊息');
       final results = data
           .map((e) => TwseMaterialInfo.fromJson(e as Map<String, dynamic>))
           .where((e) => e.code.isNotEmpty)
@@ -1028,25 +964,7 @@ class TwseClient {
       final cached = _cache.get(cacheKey) as List<TwseShortSuspension>?;
       if (cached != null) return cached;
 
-      final openDataDio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(
-            seconds: ApiConfig.twseConnectTimeoutSec,
-          ),
-          receiveTimeout: const Duration(
-            seconds: ApiConfig.twseReceiveTimeoutSec,
-          ),
-        ),
-      );
-      final Response response;
-      try {
-        response = await openDataDio.get(
-          ApiEndpoints.twseShortSuspension,
-          options: Options(responseType: ResponseType.json),
-        );
-      } finally {
-        openDataDio.close();
-      }
+      final response = await _dio.get(ApiEndpoints.twseShortSuspension);
 
       if (response.statusCode != 200) {
         throw ApiException(
@@ -1055,11 +973,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '停券預告: 非預期資料型別');
-        return <TwseShortSuspension>[];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '停券預告');
       final results = data
           .map((e) => TwseShortSuspension.fromJson(e as Map<String, dynamic>))
           .where((e) => e.code.isNotEmpty)
@@ -1088,11 +1002,7 @@ class TwseClient {
           response.statusCode,
         );
       }
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '除權息預告: 非預期資料型別');
-        return <ExRightPreannouncement>[];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '除權息預告');
       final results = data
           .whereType<Map<String, dynamic>>()
           .map(ExRightPreannouncement.tryFromTwseJson)
@@ -1360,11 +1270,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '內部人轉讓: 非預期資料型別');
-        return <TpexInsiderTransfer>[];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '內部人轉讓');
 
       final results = <TpexInsiderTransfer>[];
       for (final item in data) {
@@ -1384,16 +1290,17 @@ class TwseClient {
   /// 完整性以此官方事實為基礎,不受自家財報回補進度影響
   /// (2026-08-06,沿月營收 MOPS 源同一設計原則)。
   ///
-  /// 六業別 per-variant 隔離:單一業別失敗記 warning、其餘照收,全部
-  /// 失敗才拋(RateLimitException 一律直接 rethrow)——金融業別平日
+  /// 六業別 per-variant 隔離:單一業別失敗其餘照收、缺的放在 `error`,
+  /// 全部失敗才拋(RateLimitException 一律直接 rethrow)——金融業別平日
   /// 常態零星,單端點異常不該砍掉整份清單。
-  Future<List<QuarterlyReportEntry>> getQuarterlyReports() {
+  Future<IndustryVariants<QuarterlyReportEntry>> getQuarterlyReports() {
     return MarketClientMixin.executeRequest(_tag, '季報', () async {
       const cacheKey = 'quarterlyReports';
-      final cached = _cache.get(cacheKey) as List<QuarterlyReportEntry>?;
+      final cached =
+          _cache.get(cacheKey) as IndustryVariants<QuarterlyReportEntry>?;
       if (cached != null) return cached;
 
-      final results = await MarketClientMixin.fetchIndustryVariants(
+      final result = await MarketClientMixin.fetchIndustryVariants(
         tag: _tag,
         label: '季報',
         dio: _dio,
@@ -1404,8 +1311,8 @@ class TwseClient {
           return parsed == null ? const <QuarterlyReportEntry>[] : [parsed];
         },
       );
-      _cache.put(cacheKey, results);
-      return results;
+      if (result.error == null) _cache.put(cacheKey, result);
+      return result;
     });
   }
 
@@ -1413,15 +1320,15 @@ class TwseClient {
   ///
   /// 免費、一次全市場，只有最新一季。
   ///
-  /// 六業別 per-variant 隔離,與 [getQuarterlyReports] 同設計:單一業別
-  /// 失敗記 warning、其餘照收,全滅才拋。
-  Future<List<MarketWideFinancial>> getAllBalanceSheets() {
+  /// 六業別 per-variant 隔離,與 [getQuarterlyReports] 同設計。
+  Future<IndustryVariants<MarketWideFinancial>> getAllBalanceSheets() {
     return MarketClientMixin.executeRequest(_tag, '資產負債表', () async {
       const cacheKey = 'balanceSheets';
-      final cached = _cache.get(cacheKey) as List<MarketWideFinancial>?;
+      final cached =
+          _cache.get(cacheKey) as IndustryVariants<MarketWideFinancial>?;
       if (cached != null) return cached;
 
-      final results = await MarketClientMixin.fetchIndustryVariants(
+      final result = await MarketClientMixin.fetchIndustryVariants(
         tag: _tag,
         label: '資產負債表',
         dio: _dio,
@@ -1429,8 +1336,8 @@ class TwseClient {
         endpointFor: ApiEndpoints.twseBalanceSheet,
         parseRow: MarketWideFinancial.parseBalance,
       );
-      _cache.put(cacheKey, results);
-      return results;
+      if (result.error == null) _cache.put(cacheKey, result);
+      return result;
     });
   }
 
@@ -1456,11 +1363,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '月營收: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '月營收');
       // 年月合理性過濾(2026-08-05 複審 Low #12):TPEx 版有 month 1..12
       // 檢核、本側原本沒有——單筆髒年月(如 2027/x 或 month=13)落庫會
       // 永久劫持營收總覽的「最新月」錨點且無清理路徑;整批欄位缺失
@@ -1512,12 +1415,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '當沖資料',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '當沖資料');
 
       if (data['stat'] != 'OK') return [];
 
@@ -1631,12 +1529,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '大盤指數',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '大盤指數');
 
       if (data['stat'] != 'OK') {
         AppLogger.warning(_tag, '大盤指數: stat=${data['stat']}，可能為非交易日或盤中');
@@ -1793,12 +1686,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        operation,
-      );
-      if (data == null) return {};
+      final data = MarketClientMixin.requireMap(response.data, _tag, operation);
       final rows = MarketClientMixin.validateTwseStat(data, _tag, operation);
       if (rows == null) return {};
 
@@ -1856,12 +1744,7 @@ class TwseClient {
 
       if (response.statusCode != 200) return null;
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '法人金額統計',
-      );
-      if (data == null) return null;
+      final data = MarketClientMixin.requireMap(response.data, _tag, '法人金額統計');
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '法人金額統計');
       if (rows == null) return null;
@@ -1938,12 +1821,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '注意股票',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '注意股票');
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '注意股票');
       if (rows == null) return [];
@@ -2009,12 +1887,7 @@ class TwseClient {
         );
       }
 
-      final data = MarketClientMixin.decodeResponseData(
-        response.data,
-        _tag,
-        '處置股票',
-      );
-      if (data == null) return [];
+      final data = MarketClientMixin.requireMap(response.data, _tag, '處置股票');
 
       final rows = MarketClientMixin.validateTwseStat(data, _tag, '處置股票');
       if (rows == null) return [];
@@ -2115,7 +1988,11 @@ class TwseClient {
 
     final issuedSharesMap = stockInfoResponse.statusCode == 200
         ? InsiderHoldingAggregator.parseIssuedShares(
-            stockInfoResponse.data,
+            MarketClientMixin.requireList(
+              stockInfoResponse.data,
+              _tag,
+              '已發行股數',
+            ),
             codeKey: '公司代號',
             sharesKey: '已發行普通股數或TDR原股發行股數',
           )
@@ -2145,11 +2022,7 @@ class TwseClient {
     }
 
     // 董監持股 API 回傳 List（Dio responseType: json 會自動解析）
-    final data = response.data;
-    if (data is! List) {
-      AppLogger.warning(_tag, '董監持股: 非預期資料型別');
-      return {};
-    }
+    final data = MarketClientMixin.requireList(response.data, _tag, '董監持股');
 
     // 彙總計算每家公司的董監持股（共用 aggregator，與 TPEx 同一套業務規則）
     return InsiderHoldingAggregator.aggregateRecords(
@@ -2201,11 +2074,7 @@ class TwseClient {
         );
       }
 
-      final data = response.data;
-      if (data is! List) {
-        AppLogger.warning(_tag, '已宣告股利: 非預期資料型別');
-        return [];
-      }
+      final data = MarketClientMixin.requireList(response.data, _tag, '已宣告股利');
 
       final results = <TwseDeclaredDividend>[];
       for (final item in data) {

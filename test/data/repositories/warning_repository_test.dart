@@ -183,8 +183,8 @@ void main() {
     }
 
     test('🚨 來源回空清單的市場不得進 syncedMarkets（否則整市場被清空）', () async {
-      // client 在 decodeResponseData 回 null 或 stat != 'OK' 時是 return []
-      // 而非拋例外 → 呼叫端收不到例外、會誤判為同步成功。
+      // client 在 stat != 'OK' 時是 return [] 而非拋例外 → 呼叫端收不到例外、
+      // 會誤判為同步成功。
       when(
         () => mockTwseClient.getTradingWarnings(date: any(named: 'date')),
       ).thenAnswer((_) async => []);
@@ -254,6 +254,105 @@ void main() {
       await repo.syncAllMarketWarnings();
 
       expect(capturedSyncedMarkets(), {MarketCode.twse, MarketCode.tpex});
+    });
+
+    group('一個來源失敗：其餘照寫，寫完才拋', () {
+      const gone = ApiException('資料來源的網址已失效', 404);
+
+      setUp(() {
+        when(() => mockDb.getAllActiveStocks()).thenAnswer(
+          (_) async => [
+            for (final symbol in const ['2330', '3088'])
+              StockMasterEntry(
+                symbol: symbol,
+                name: symbol,
+                market: symbol == '2330' ? MarketCode.twse : MarketCode.tpex,
+                isActive: true,
+                updatedAt: tradingDay,
+              ),
+          ],
+        );
+        when(
+          () => mockTwseClient.getTradingWarnings(date: any(named: 'date')),
+        ).thenAnswer(
+          (_) async => [
+            TwseTradingWarning(
+              date: tradingDay,
+              code: '2330',
+              warningType: 'ATTENTION',
+            ),
+          ],
+        );
+        when(() => mockTpexClient.getTradingWarnings()).thenAnswer(
+          (_) async => [
+            TpexTradingWarning(
+              date: tradingDay,
+              code: '3088',
+              warningType: 'ATTENTION',
+            ),
+          ],
+        );
+      });
+
+      List<String> writtenSymbols() => [
+        for (final c
+            in verify(
+                  () => mockDb.insertWarningData(captureAny()),
+                ).captured.single
+                as List<TradingWarningCompanion>)
+          c.symbol.value,
+      ];
+
+      Matcher failsWith(Object cause) => throwsA(
+        isA<DatabaseException>().having((e) => e.cause, 'cause', same(cause)),
+      );
+
+      final sources = <String, void Function()>{
+        '上市注意': () => when(
+          () => mockTwseClient.getTradingWarnings(date: any(named: 'date')),
+        ).thenAnswer((_) async => throw gone),
+        '上市處置': () => when(
+          () => mockTwseClient.getDisposalInfo(date: any(named: 'date')),
+        ).thenAnswer((_) async => throw gone),
+        '上櫃注意': () => when(
+          () => mockTpexClient.getTradingWarnings(),
+        ).thenAnswer((_) async => throw gone),
+        '上櫃處置': () => when(
+          () => mockTpexClient.getDisposalInfo(),
+        ).thenAnswer((_) async => throw gone),
+      };
+      for (final MapEntry(key: name, value: stubFailure) in sources.entries) {
+        test(name, () async {
+          stubFailure();
+          await expectLater(repo.syncAllMarketWarnings(), failsWith(gone));
+          expect(writtenSymbols(), [
+            if (name != '上市注意') '2330',
+            if (name != '上櫃注意') '3088',
+          ]);
+          verify(
+            () => mockDb.updateExpiredWarnings(now: any(named: 'now')),
+          ).called(1);
+        });
+      }
+
+      test('寫入是空的也要拋', () async {
+        when(
+          () => mockTwseClient.getTradingWarnings(date: any(named: 'date')),
+        ).thenAnswer((_) async => []);
+        when(
+          () => mockTpexClient.getTradingWarnings(),
+        ).thenAnswer((_) async => throw gone);
+        await expectLater(repo.syncAllMarketWarnings(), failsWith(gone));
+      });
+
+      test('全部失敗：既有名單不動，也不當成網路錯誤（同一步的董監持股要照抓）', () async {
+        for (final stubFailure in sources.values) {
+          stubFailure();
+        }
+        await expectLater(repo.syncAllMarketWarnings(), failsWith(gone));
+        verifyNever(() => mockDb.insertWarningData(any()));
+        expect(capturedSyncedMarkets(), isEmpty);
+      });
     });
   });
 

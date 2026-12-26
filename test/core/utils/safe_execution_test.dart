@@ -64,7 +64,7 @@ void main() {
     test('generic 失敗各自 fallback,另一邊成功值保留', () async {
       Future<int> ok() async => 42;
       Future<int> generic() async => throw StateError('boom');
-      final (a, b) = await safeAwaitPair(
+      final (a, b, :firstError) = await safeAwaitPair(
         ok(),
         generic(),
         firstDefault: -1,
@@ -75,10 +75,25 @@ void main() {
       );
       expect(a, 42);
       expect(b, -1);
+      expect(firstError, isA<StateError>(), reason: '呼叫端要能回報');
+    });
+
+    test('兩邊都失敗：帶回第一個錯誤', () async {
+      Future<int> fail(String m) async => throw FormatException(m);
+      final (_, _, :firstError) = await safeAwaitPair(
+        fail('a'),
+        fail('b'),
+        firstDefault: -1,
+        secondDefault: -1,
+        tag: 'T',
+        firstDescription: 'a',
+        secondDescription: 'b',
+      );
+      expect((firstError! as FormatException).message, 'a');
     });
 
     test('兩邊皆成功直接回傳', () async {
-      final (a, b) = await safeAwaitPair(
+      final (a, b, :firstError) = await safeAwaitPair(
         Future.value(1),
         Future.value('x'),
         firstDefault: 0,
@@ -88,6 +103,7 @@ void main() {
         secondDescription: 'b',
       );
       expect((a, b), (1, 'x'));
+      expect(firstError, isNull);
     });
 
     test('awaitPairSettled 提供 per-source 錯誤(呼叫端要旗標的場景)', () async {

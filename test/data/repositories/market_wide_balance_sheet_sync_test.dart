@@ -44,12 +44,13 @@ void main() {
       twseClient: twse,
       tpexClient: tpex,
     );
-    when(
-      () => twse.getAllBalanceSheets(),
-    ).thenAnswer((_) async => [equity('1111', 100), equity('9999', 1)]);
+    when(() => twse.getAllBalanceSheets()).thenAnswer(
+      (_) async =>
+          (rows: [equity('1111', 100), equity('9999', 1)], error: null),
+    );
     when(
       () => tpex.getAllBalanceSheets(),
-    ).thenAnswer((_) async => [equity('6666', 200)]);
+    ).thenAnswer((_) async => (rows: [equity('6666', 200)], error: null));
   });
 
   tearDown(() => db.close());
@@ -70,6 +71,18 @@ void main() {
     expect(await stored(), {'6666': 200});
   });
 
+  test('缺一個業別：抓到的照寫，寫完才拋', () async {
+    const partial = NetworkException('TWSE 資產負債表：1/6 個業別取得失敗（ci）');
+    when(
+      () => twse.getAllBalanceSheets(),
+    ).thenAnswer((_) async => (rows: [equity('1111', 100)], error: partial));
+    await expectLater(
+      repo.syncMarketWideBalanceSheets(),
+      throwsA(same(partial)),
+    );
+    expect(await stored(), {'1111': 100, '6666': 200});
+  });
+
   test('上櫃失敗：上市照寫，錯誤往上拋', () async {
     when(
       () => tpex.getAllBalanceSheets(),
@@ -85,7 +98,9 @@ void main() {
     when(
       () => twse.getAllBalanceSheets(),
     ).thenAnswer((_) async => throw const NetworkException('斷線'));
-    when(() => tpex.getAllBalanceSheets()).thenAnswer((_) async => []);
+    when(
+      () => tpex.getAllBalanceSheets(),
+    ).thenAnswer((_) async => (rows: <MarketWideFinancial>[], error: null));
     await expectLater(
       repo.syncMarketWideBalanceSheets(),
       throwsA(isA<NetworkException>()),

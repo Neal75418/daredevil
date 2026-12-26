@@ -61,7 +61,9 @@
 // - 單日／單批失敗：log + continue，記錄到 failed symbols list
 // - `RateLimitException`：立即 abort（超過 API 額度）
 // - `NetworkException`：立即 abort（網路斷線）
-// - 其他：log + continue
+// - 其他：log + continue。價格、當沖、估值連續 10 個交易日沒有資料或失敗就停掉
+//   那個 phase；價格與當沖的網址不存在時立刻停（每一天都是同一個網址）；法人
+//   一次抓兩個市場，另一個還抓得到、不停
 
 import 'dart:async';
 import 'dart:io';
@@ -813,7 +815,7 @@ class Backfiller {
     var daysProcessed = 0;
     var daysSucceeded = 0;
     var apiCalls = 0;
-    var consecutiveZeroDays = 0;
+    var missedDays = 0;
     var lastLogAt = DeviceTime.now();
 
     // 由新至舊走訪（同 MarketIndexSyncer.backfillDeepHistory）：限流中止時
@@ -843,6 +845,7 @@ class Backfiller {
       if (existing > DataFreshness.twseBatchThreshold) {
         daysSucceeded++;
         daysProcessed++;
+        missedDays = 0;
         current = current.subtract(const Duration(days: 1));
         continue;
       }
@@ -851,28 +854,13 @@ class Backfiller {
         if (apiCalls > 0 && config.interDayDelayMs > 0) {
           await Future.delayed(Duration(milliseconds: config.interDayDelayMs));
         }
+        apiCalls++;
         final count = await tradingRepo.syncAllDayTradingFromTwse(
           date: current,
         );
-        apiCalls++;
         rowsInserted += count;
         daysSucceeded++;
-
-        if (count == 0) {
-          consecutiveZeroDays++;
-          if (consecutiveZeroDays >= _maxConsecutiveZeroDays) {
-            _log(
-              '⛔ Phase [day_trading] 連續 $_maxConsecutiveZeroDays 個交易日 0 筆 — '
-              '疑似端點失效（TWTB4U 若開始忽略 date 參數，TwseClient 的日期'
-              '守衛會整批丟棄）→ abort phase',
-            );
-            failedDays.add('$dayStr(連續零筆中止)');
-            daysProcessed++;
-            break;
-          }
-        } else {
-          consecutiveZeroDays = 0;
-        }
+        missedDays = count == 0 ? missedDays + 1 : 0;
       } on RateLimitException catch (e) {
         _log('⛔ Phase [day_trading] $dayStr 觸發 API rate limit — abort: $e');
         rethrow;
@@ -882,8 +870,23 @@ class Backfiller {
       } catch (e) {
         failedDays.add(dayStr);
         _log('  ⚠️  $dayStr failed: $e');
+        if (isMissingEndpoint(e)) {
+          _log('⛔ Phase [day_trading] 網址不存在，停掉這個 phase');
+          daysProcessed++;
+          break;
+        }
+        missedDays++;
       }
       daysProcessed++;
+      if (missedDays >= _maxConsecutiveZeroDays) {
+        _log(
+          '⛔ Phase [day_trading] 連續 $_maxConsecutiveZeroDays 個交易日沒有資料或'
+          '失敗 — 疑似端點失效（TWTB4U 若開始忽略 date 參數，TwseClient 的日期'
+          '守衛會整批丟棄）或格式改變 → abort phase',
+        );
+        failedDays.add('$dayStr(連續零筆中止)');
+        break;
+      }
 
       final now = DeviceTime.now();
       if (now.difference(lastLogAt).inSeconds >= 10) {
@@ -913,7 +916,7 @@ class Backfiller {
     );
   }
 
-  /// 連續 N 個「日曆判定為交易日」fetch 回 0 rows 即 abort 該 phase。
+  /// 連續 N 個「日曆判定為交易日」fetch 回 0 rows 或失敗即 abort 該 phase。
   ///
   /// 連續 0 的兩種可能：(a) 端點失效（TWSE 2026-06 起 STOCK_DAY_ALL
   /// 忽略 date 參數、repository 按請求日過濾後回 0）——fail-fast 的目標；
@@ -946,7 +949,7 @@ class Backfiller {
     var rowsInserted = 0;
     var daysProcessed = 0;
     var daysSucceeded = 0;
-    var consecutiveZeroDays = 0;
+    var missedDays = 0;
     var lastLogAt = DeviceTime.now();
 
     final totalCalendarDays = endDate.difference(startDate).inDays;
@@ -978,7 +981,7 @@ class Backfiller {
         // skip = 該日已完整 → 歸零連零計數：假日群集（曆表不含的舊年度
         // 春節）之間被完整日隔開，不得跨年累積誤觸 abort（2026-07-13
         // 實測 2022+2023 春節零日跨過一年 skip 疊加到 10 的教訓）。
-        consecutiveZeroDays = 0;
+        missedDays = 0;
         current = current.add(const Duration(days: 1));
         continue;
       }
@@ -993,20 +996,7 @@ class Backfiller {
         )).rows;
         rowsInserted += count;
         daysSucceeded++;
-        if (count == 0) {
-          consecutiveZeroDays++;
-          if (consecutiveZeroDays >= _maxConsecutiveZeroDays) {
-            _log(
-              '⛔ Phase [prices:twse] 連續 $_maxConsecutiveZeroDays 個交易日 0 rows'
-              '（最後: $dayStr）— abort phase。疑似端點失效 / date 參數被忽略'
-              '（TWSE 2026-06 起 STOCK_DAY_ALL 已知不支援歷史查詢）',
-            );
-            failedDays.add('$dayStr(consecutive-zero-abort)');
-            break;
-          }
-        } else {
-          consecutiveZeroDays = 0;
-        }
+        missedDays = count == 0 ? missedDays + 1 : 0;
       } on RateLimitException catch (e) {
         _log('⛔ Phase [prices:twse] $dayStr 觸發 API rate limit — abort: $e');
         rethrow;
@@ -1016,8 +1006,23 @@ class Backfiller {
       } catch (e) {
         failedDays.add(dayStr);
         _log('  ⚠️  $dayStr failed: $e');
+        if (isMissingEndpoint(e)) {
+          _log('⛔ Phase [prices:twse] 網址不存在，停掉這個 phase');
+          daysProcessed++;
+          break;
+        }
+        missedDays++;
       }
       daysProcessed++;
+      if (missedDays >= _maxConsecutiveZeroDays) {
+        _log(
+          '⛔ Phase [prices:twse] 連續 $_maxConsecutiveZeroDays 個交易日沒有資料或'
+          '失敗（最後: $dayStr）— abort phase。疑似端點失效、date 參數被忽略'
+          '（TWSE 2026-06 起 STOCK_DAY_ALL 已知不支援歷史查詢）或格式改變',
+        );
+        failedDays.add('$dayStr(consecutive-zero-abort)');
+        break;
+      }
 
       final now = DeviceTime.now();
       if (now.difference(lastLogAt).inSeconds >= 10 ||
@@ -1062,7 +1067,8 @@ class Backfiller {
   /// 每天 1 次 API call 拿全市場上櫃股票價格，過濾後寫入 DB。
   ///
   /// rate limit / network exception 立即中止整個 backfill；
-  /// 其他例外記入 `failedSymbols`（以日期字串標記）繼續。
+  /// 其他例外記入 `failedSymbols`（以日期字串標記）繼續，網址不存在時停掉
+  /// 這個 phase。
   Future<PhaseResult> _backfillTpexPricesBatch({
     required List<String> tpexSymbols,
     required DateTime startDate,
@@ -1078,7 +1084,7 @@ class Backfiller {
     var rowsInserted = 0;
     var daysProcessed = 0;
     var daysSucceeded = 0;
-    var consecutiveZeroDays = 0;
+    var missedDays = 0;
     var lastLogAt = DeviceTime.now();
 
     final totalCalendarDays = endDate.difference(startDate).inDays;
@@ -1103,7 +1109,7 @@ class Backfiller {
         // skip = 該日已完整 → 歸零連零計數：假日群集（曆表不含的舊年度
         // 春節）之間被完整日隔開，不得跨年累積誤觸 abort（2026-07-13
         // 實測 2022+2023 春節零日跨過一年 skip 疊加到 10 的教訓）。
-        consecutiveZeroDays = 0;
+        missedDays = 0;
         current = current.add(const Duration(days: 1));
         continue;
       }
@@ -1118,20 +1124,7 @@ class Backfiller {
         )).rows;
         rowsInserted += count;
         daysSucceeded++;
-        if (count == 0) {
-          consecutiveZeroDays++;
-          if (consecutiveZeroDays >= _maxConsecutiveZeroDays) {
-            _log(
-              '⛔ Phase [prices:tpex] 連續 $_maxConsecutiveZeroDays 個交易日 0 rows'
-              '（最後: $dayStr）— abort phase。疑似端點失效 / date 參數被忽略'
-              '（TWSE 2026-06 起 STOCK_DAY_ALL 已知不支援歷史查詢）',
-            );
-            failedDays.add('$dayStr(consecutive-zero-abort)');
-            break;
-          }
-        } else {
-          consecutiveZeroDays = 0;
-        }
+        missedDays = count == 0 ? missedDays + 1 : 0;
       } on RateLimitException catch (e) {
         _log('⛔ Phase [prices:tpex] $dayStr 觸發 API rate limit — abort: $e');
         rethrow;
@@ -1141,8 +1134,23 @@ class Backfiller {
       } catch (e) {
         failedDays.add(dayStr);
         _log('  ⚠️  $dayStr failed: $e');
+        if (isMissingEndpoint(e)) {
+          _log('⛔ Phase [prices:tpex] 網址不存在，停掉這個 phase');
+          daysProcessed++;
+          break;
+        }
+        missedDays++;
       }
       daysProcessed++;
+      if (missedDays >= _maxConsecutiveZeroDays) {
+        _log(
+          '⛔ Phase [prices:tpex] 連續 $_maxConsecutiveZeroDays 個交易日沒有資料或'
+          '失敗（最後: $dayStr）— abort phase。疑似端點失效、date 參數被忽略'
+          '（TWSE 2026-06 起 STOCK_DAY_ALL 已知不支援歷史查詢）或格式改變',
+        );
+        failedDays.add('$dayStr(consecutive-zero-abort)');
+        break;
+      }
 
       final now = DeviceTime.now();
       if (now.difference(lastLogAt).inSeconds >= 10 ||

@@ -191,7 +191,7 @@ class MarketSyncResult {
     this.skipped = false,
     this.emptyMarkets = const [],
     this.basePrices = const {},
-    this.networkErrors = const {},
+    this.marketErrors = const {},
   });
 
   final int count;
@@ -206,20 +206,19 @@ class MarketSyncResult {
 
   final bool skipped;
 
-  /// 本輪回傳零筆的市場（`MarketCode` 值）
+  /// 本輪來源回傳零筆的市場（`MarketCode` 值）
   ///
-  /// 來源失敗被 `safeAwait` 吞成空清單，只有**兩個市場皆空**才會被察覺；
-  /// 若僅 TWSE 掛掉，TPEx 非空就不進該分支，等於用半個市場的資料照常評分
-  /// 而無人知曉。呼叫端必須據此 `recordError`，讓 run 降級為 partial。
+  /// 只有一個市場零筆時流程照常走完，等於用半個市場的資料照常評分而無人知曉。
+  /// 呼叫端必須據此 `recordError`，讓 run 降級為 partial。
   ///
   /// 交易日空清單才代表異常——非交易日 TPEx 本就回零筆，故僅在有實際
   /// 抓取行為時填入（快取路徑不填）。
   final List<String> emptyMarkets;
 
-  /// 本輪因網路錯誤沒抓到的市場（`MarketCode` → 原始例外）
+  /// 本輪抓取失敗的市場（`MarketCode` → 原始例外）
   ///
-  /// 只在另一個市場成功且有資料時出現：那個市場照寫，這個市場不寫、也不列進
-  /// [emptyMarkets]。兩個市場都斷、或另一個市場也沒資料時往上拋。呼叫端必須
-  /// 據此 `recordError`（不論日期是否回滾），否則斷線無聲。
-  final Map<String, NetworkException> networkErrors;
+  /// 這個市場不寫、也不列進 [emptyMarkets]，另一個有資料就照寫。限流一律往上
+  /// 拋；網路錯誤在另一個市場也沒資料時往上拋。呼叫端必須據此 `recordError`
+  /// （不論日期是否回滾），否則失敗無聲。
+  final Map<String, Object> marketErrors;
 }
