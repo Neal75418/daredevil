@@ -614,13 +614,90 @@ void main() {
         ];
       });
 
-      // 直接呼叫 backfillDeepHistory（非透過 sync()）：驗證 RateLimitException
-      // 在方法內部就被吸收（break，不 rethrow），不需仰賴外層 try/catch。
-      final inserted = await syncer.backfillDeepHistory();
+      await expectLater(
+        syncer.backfillDeepHistory(),
+        throwsA(isA<RateLimitException>()),
+      );
 
-      // 提前中止前已成功寫入的筆數：5 個交易日 × 1 個指數
-      expect(inserted, succeedBeforeLimit);
+      verify(
+        () => mockDb.upsertMarketIndices(any()),
+      ).called(succeedBeforeLimit);
       expect(callCount, succeedBeforeLimit + 1); // 含觸發限流的那次呼叫
+    });
+
+    test('每日更新（sync）裡被限流：不中斷、不算失敗，下一輪接著補', () async {
+      stubHistoryBatch(deepHistory: [entryAt(DateTime(2026, 6, 10))]);
+      when(() => mockTwse.getMarketIndices()).thenAnswer((_) async => []);
+      when(() => mockTwse.getTotalReturnIndex(any())).thenAnswer(
+        (_) async => {
+          DateTime(2026, 6, 11): 50000,
+          DateTime(2026, 6, 12): 50100,
+        },
+      );
+      var limited = 0;
+      when(
+        () => mockTwse.getMarketIndices(
+          date: any(named: 'date', that: isNotNull),
+        ),
+      ).thenAnswer((_) async {
+        limited++;
+        throw const RateLimitException();
+      });
+
+      // 含息報酬指數的那一筆照寫
+      expect(await syncer.sync(), 1);
+      expect(limited, 1);
+    });
+
+    test('不照每輪上限、逐天回報，喊停就不再打', () async {
+      stubHistoryBatch(deepHistory: [entryAt(fixedNow)]);
+      when(
+        () => mockTwse.getMarketIndices(date: any(named: 'date')),
+      ).thenAnswer((_) async => <TwseMarketIndex>[]);
+      final total = (await syncer.deepHistoryCoverage()).missing;
+      expect(total, greaterThan(ApiConfig.indexBackfillMaxDaysPerRun));
+
+      final reported = <(int, int)>[];
+      await syncer.backfillDeepHistory(
+        maxDays: total,
+        onProgress: (done, total) => reported.add((done, total)),
+      );
+      expect(reported, [for (var i = 1; i <= total; i++) (i, total)]);
+      verify(
+        () => mockTwse.getMarketIndices(date: any(named: 'date')),
+      ).called(total);
+
+      reported.clear();
+      await syncer.backfillDeepHistory(
+        shouldStop: () => reported.length == 3,
+        onProgress: (done, total) => reported.add((done, total)),
+      );
+      verify(
+        () => mockTwse.getMarketIndices(date: any(named: 'date')),
+      ).called(3);
+    });
+
+    test('還缺幾天：最早一筆之前、目標窗之內的交易日', () async {
+      stubHistoryBatch();
+      final empty = await syncer.deepHistoryCoverage();
+      expect(empty.missing, empty.total);
+      expect(empty.total, greaterThan(200));
+
+      // 6/10（三）～6/12（五）三個交易日不用再補
+      stubHistoryBatch(deepHistory: [entryAt(DateTime(2026, 6, 10))]);
+      final partial = await syncer.deepHistoryCoverage();
+      expect(partial, (missing: empty.total - 3, total: empty.total));
+
+      stubHistoryBatch(
+        deepHistory: [
+          entryAt(
+            fixedNow.subtract(
+              const Duration(days: ApiConfig.indexBackfillTargetCalendarDays),
+            ),
+          ),
+        ],
+      );
+      expect((await syncer.deepHistoryCoverage()).missing, 0);
     });
 
     for (final (error, calls) in const [

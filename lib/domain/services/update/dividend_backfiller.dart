@@ -9,7 +9,7 @@ import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/services/update/dividend_coverage.dart';
 import 'package:daredevil/domain/services/update/dividend_syncer.dart';
 
-/// 回補範圍（修復工具用；每輪更新用預設值＝整個回補目標）
+/// 回補範圍（修復工具與一次抓完用；每輪更新用預設值＝整個回補目標）
 class DividendBackfillScope {
   const DividendBackfillScope({
     this.markets,
@@ -40,7 +40,8 @@ class DividendBackfillScope {
 /// 的 skipped_symbols，之後進了主檔該月就重做）。
 ///
 /// 與本月同步（DividendSyncer.syncDistributions）同在更新步驟 6.6，只用本月
-/// 同步剩下的呼叫份額；修復工具以同一套邏輯、不設上限執行。
+/// 同步剩下的呼叫份額；修復工具與一次抓完（`HistoryCatchUp`）以同一套邏輯、
+/// 不設上限執行。
 ///
 /// - 順序：[DividendCoverage.plan]，由新到舊、同月先上櫃；已完成與退避中的
 ///   單位跳過。
@@ -85,11 +86,17 @@ class DividendBackfiller {
   /// [breaker] 省略時每次呼叫各自從零計數（每輪更新）；修復工具逐月呼叫時
   /// 傳同一個，連續失敗才會跨月累積——一個月只打一次列表，各自計數永遠到不
   /// 了上限，端點改版時會把整個範圍白打一遍。
+  ///
+  /// [shouldStop] 每次呼叫前問一次，喊停等同上限用完：做到一半的單位下次
+  /// 接著做。[onProgress] 每處理完一個單位回報（第幾個, 這一輪共幾個），
+  /// 失敗的也算；市場停掉之後略過的不算。
   Future<DividendBackfillSummary> backfill({
     required DateTime now,
     required int maxCalls,
     DividendBackfillScope scope = const DividendBackfillScope(),
     DividendBackfillBreaker? breaker,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
   }) async {
     final currentMonth = CalendarMonth.of(now);
     final to = scope.to;
@@ -105,6 +112,7 @@ class DividendBackfiller {
       maxCalls: maxCalls,
       knownSymbols: knownSymbols,
       breaker: breaker ?? DividendBackfillBreaker(),
+      shouldStop: shouldStop,
     );
 
     for (final market in dividendMarkets) {
@@ -122,16 +130,19 @@ class DividendBackfiller {
       if (reason != null) run.marketStops[market] = reason;
     }
 
-    final plan = coverage.plan(
+    final units = coverage.plan(
       from: scope.from,
       to: scope.to,
       markets: scope.markets,
       recheck: scope.recheck,
       ignoreBackoff: scope.ignoreBackoff,
     );
-    for (final unit in plan) {
-      if (unit.action != DividendUnitAction.process) continue;
-      final key = unit.key;
+    final todo = [
+      for (final unit in units)
+        if (unit.action == DividendUnitAction.process) unit.key,
+    ];
+    var done = 0;
+    for (final key in todo) {
       if (run.marketStops.containsKey(key.market)) continue;
       // 上限只在 _call 檢查：用完時拋 _BudgetExhausted，停在這個單位
       try {
@@ -147,6 +158,7 @@ class DividendBackfiller {
         run.stoppedAt = key;
         break;
       }
+      onProgress?.call(++done, todo.length);
     }
 
     return DividendBackfillSummary(
@@ -157,6 +169,7 @@ class DividendBackfiller {
       marketStops: run.marketStops,
       rateLimitError: run.rateLimitError,
       stoppedAt: run.stoppedAt,
+      unreachable: run.unreachable,
       coverage: await loadDividendCoverage(_db, now: now),
     );
   }
@@ -464,7 +477,9 @@ class DividendBackfiller {
     String market,
     Future<T> Function() fetch,
   ) async {
-    if (run.calls >= run.maxCalls) throw const _BudgetExhausted();
+    if (run.calls >= run.maxCalls || (run.shouldStop?.call() ?? false)) {
+      throw const _BudgetExhausted();
+    }
     await Future<void>.delayed(callDelay);
     run.calls++;
     try {
@@ -473,6 +488,7 @@ class DividendBackfiller {
       rethrow;
     } on NetworkException catch (e) {
       run.marketStops[market] = '$market 網路錯誤，本輪停止: $e';
+      run.unreachable = true;
       throw const _NetworkStop();
     } catch (e) {
       _countFailure(run, market);
@@ -492,6 +508,7 @@ class DividendBackfillSummary {
     required this.rateLimitError,
     required this.stoppedAt,
     required this.coverage,
+    this.unreachable = false,
   });
 
   final int calls;
@@ -508,8 +525,11 @@ class DividendBackfillSummary {
 
   final RateLimitException? rateLimitError;
 
-  /// 呼叫上限用完時，下一個要處理的單位
+  /// 呼叫上限用完或喊停時，下一個要處理的單位
   final DividendMonthKey? stoppedAt;
+
+  /// 有市場因為連不上而停掉
+  final bool unreachable;
 
   /// 結束時重讀的完整度
   final DividendCoverage coverage;
@@ -575,6 +595,7 @@ class _Run {
     required this.maxCalls,
     required this.knownSymbols,
     required this.breaker,
+    this.shouldStop,
   });
 
   final DateTime now;
@@ -585,6 +606,8 @@ class _Run {
   final failures = <({DividendMonthKey key, String error})>[];
   final marketStops = <String, String>{};
   final DividendBackfillBreaker breaker;
+  final bool Function()? shouldStop;
+  bool unreachable = false;
   RateLimitException? rateLimitError;
   DividendMonthKey? stoppedAt;
 }

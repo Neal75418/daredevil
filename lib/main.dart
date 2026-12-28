@@ -14,6 +14,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:daredevil/app/app_lifecycle_coordinator.dart';
 import 'package:daredevil/app/legacy_api_token_cleanup.dart';
 import 'package:daredevil/app/router.dart';
+import 'package:daredevil/app/screen_awake.dart';
 import 'package:daredevil/app/sentry_redaction.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_registry.dart';
@@ -25,6 +26,7 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/database_exit_shutdown.dart';
 import 'package:daredevil/presentation/providers/app_visibility_provider.dart';
+import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
 import 'package:daredevil/presentation/providers/intraday_monitor_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -70,6 +72,7 @@ void main() async {
   // 資料落後交易日 + 嘗試節流 + isUpdating 等 short-circuit 在 TodayNotifier
   // 內處理（見 shouldTriggerColdStartUpdate）。
   TodayNotifier.autoColdStartUpdateEnabled = true;
+  HistoryCatchUpNotifier.enabled = true;
 
   // 不等它：清除慢或失敗都不該擋住啟動
   unawaited(purgeLegacyApiToken());
@@ -229,9 +232,18 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
       AppLogger.info('Lifecycle', '離開超過門檻，重新載入資料');
       ref.read(todayProvider.notifier).reloadAfterResume();
     },
-    stopIntraday: () => ref.read(intradayMonitorProvider.notifier).stop(),
-    startIntraday: () => ref.read(intradayMonitorProvider.notifier).start(),
-    closeDatabase: () => shutDownDatabaseForExit(ref.read(databaseProvider)),
+    onPaused: () {
+      ref.read(intradayMonitorProvider.notifier).stop();
+      ref.read(historyCatchUpProvider.notifier).enterBackground();
+    },
+    onResumedFromPause: () {
+      ref.read(intradayMonitorProvider.notifier).start();
+      ref.read(historyCatchUpProvider.notifier).leaveBackground();
+    },
+    closeDatabase: () {
+      ref.read(historyCatchUpProvider.notifier).shutDown();
+      return shutDownDatabaseForExit(ref.read(databaseProvider));
+    },
     onAppVisibilityChanged: (visible) {
       ref.read(liveQuoteCenterProvider.notifier).setAppVisible(visible);
       ref.read(appVisibilityProvider.notifier).set(visible);
@@ -252,6 +264,8 @@ class _DaredevilAppState extends ConsumerState<DaredevilApp>
     }
     // 盤中提醒輪詢:僅前景執行(iOS/macOS 不保證背景常駐,見 provider 註解)
     ref.read(intradayMonitorProvider.notifier).start();
+    // 在這裡聽：補過去的資料跟開著哪一頁無關
+    ref.listenManual(keepScreenOnProvider, (_, on) => keepScreenOn(on));
   }
 
   @override

@@ -155,6 +155,33 @@ void main() {
       ));
     });
 
+    test('一次抓完時逐檔回報；喊停就停在那裡，已經寫的留著', () async {
+      final reports = <(int, int)>[];
+      await repo.syncRevenueFiles(
+        catchUp: true,
+        onProgress: (done, total) => reports.add((done, total)),
+        shouldStop: () => mops.requests.length == 10,
+      );
+
+      expect(mops.requests, hasLength(10));
+      expect(reports, [for (var i = 1; i <= 10; i++) (i, 167 * 2)]);
+      expect(await repo.revenueFileCoverage(), (
+        missing: 167 * 2 - 10,
+        total: 167 * 2,
+      ));
+    });
+
+    test('缺幾個檔案：只算沒抓過的', () async {
+      expect(await repo.revenueFileCoverage(), (
+        missing: 167 * 2,
+        total: 167 * 2,
+      ));
+
+      await markAllFetched(DateTime(2026, 11));
+
+      expect((await repo.revenueFileCoverage()).missing, 0);
+    });
+
     test('下一輪接著補更早的；最新月每輪都抓', () async {
       await repo.syncRevenueFiles();
       final first = mops.requests.toSet();

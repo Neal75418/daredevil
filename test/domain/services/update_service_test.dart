@@ -393,6 +393,55 @@ void main() {
     );
   }
 
+  group('只重新評分（補進歷史之後）', () {
+    void stubCandidates() => when(
+      () => mockDb.getSymbolsWithSufficientData(
+        minDays: any(named: 'minDays'),
+        startDate: any(named: 'startDate'),
+        endDate: any(named: 'endDate'),
+      ),
+    ).thenAnswer((_) async => ['2330']);
+
+    test('用指定的資料日評分，不抓資料、不留更新紀錄', () async {
+      stubCandidates();
+
+      expect(await buildService().rescore(tradingDay), isTrue);
+
+      final captured = verify(
+        () => mockScoring.scoreStocksInIsolate(
+          candidates: captureAny(named: 'candidates'),
+          date: captureAny(named: 'date'),
+          batchData: any(named: 'batchData'),
+          watchlistSymbols: any(named: 'watchlistSymbols'),
+        ),
+      ).captured;
+      expect(captured, [
+        ['2330'],
+        tradingDay,
+      ]);
+      verifyNever(() => mockDb.createUpdateRun(any(), any()));
+      verifyZeroInteractions(mockPriceRepo);
+    });
+
+    test('有更新在跑 → 不評分，留給那一輪', () async {
+      stubCandidates();
+      final service = buildService();
+      final update = service.runDailyUpdate(forDate: tradingDay);
+
+      expect(await service.rescore(tradingDay), isFalse);
+
+      await update;
+      verify(
+        () => mockScoring.scoreStocksInIsolate(
+          candidates: any(named: 'candidates'),
+          date: any(named: 'date'),
+          batchData: any(named: 'batchData'),
+          watchlistSymbols: any(named: 'watchlistSymbols'),
+        ),
+      ).called(1);
+    });
+  });
+
   // 日曆過期影響的是正在跑的更新，提醒放在每日更新的摘要（不改程式碼的
   // 期間 CI 不會跑）；不算失敗，否則 launchd 每天都回報失敗
   group('交易日曆到期提醒', () {

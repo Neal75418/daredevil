@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
@@ -78,6 +80,9 @@ class MarketIndexSyncer {
 
   /// API 請求間隔，避免 TWSE rate limit（可由建構子覆寫，測試用 [Duration.zero]）
   final Duration _requestDelay;
+
+  @visibleForTesting
+  Duration get requestDelay => _requestDelay;
 
   /// 同步當日大盤指數至 DB
   ///
@@ -304,16 +309,16 @@ class MarketIndexSyncer {
       '開始歷史回補: ${datesToFetch.length} 個交易日需補（已有 ${existingDates.length} 日）',
     );
 
-    final (totalInserted, apiCalls) = await _fetchAndUpsertDates(
+    final (:inserted, :apiCalls, rateLimit: _) = await _fetchAndUpsertDates(
       datesToFetch,
       '回補',
     );
 
     AppLogger.info(
       'MarketIndexSyncer',
-      '歷史回補完成: $totalInserted 筆 ($apiCalls 次 API 呼叫)',
+      '歷史回補完成: $inserted 筆 ($apiCalls 次 API 呼叫)',
     );
-    return totalInserted;
+    return inserted;
   }
 
   /// 深度回補指數歷史，解鎖大盤位階（MA60）所需的長窗深度
@@ -321,7 +326,8 @@ class MarketIndexSyncer {
   /// 從 DB 目前最早的 [MarketIndexNames.taiex] 資料往前一天開始往回走，
   /// 逐日呼叫 TWSE MI_INDEX（含 date 參數），跳過非交易日與已覆蓋日期，
   /// 直到達成 [ApiConfig.indexBackfillTargetCalendarDays] 目標深度或用完
-  /// 本次上限 [ApiConfig.indexBackfillMaxDaysPerRun]。
+  /// 本次上限 [maxDays]。[onProgress] 在每次呼叫前回報（第幾天, 共幾天），
+  /// [shouldStop] 每天開始前問一次。
   ///
   /// 所有 dashboardIndices 皆由同一次 TWSE 回應寫入，日期集合與加權指數
   /// 一致，故以它為代表判斷回補起點與既有覆蓋，無需逐指數查詢。
@@ -331,15 +337,78 @@ class MarketIndexSyncer {
   /// 承接。
   ///
   /// Idempotent：與 [backfill] 共用 (date, name) UNIQUE upsert，重複執行
-  /// 安全。呼叫端（[sync]）以 try/catch 完整包裹本方法，任何例外（含
+  /// 安全。每日更新（[sync]）以 try/catch 完整包裹本方法，任何例外（含
   /// [RateLimitException] / [NetworkException]）皆 fail-soft、不影響當日
   /// 同步結果——這與 [backfill] 內部「NetworkException 仍 rethrow」的
   /// 既有慣例刻意不同：深度回補是「錦上添花」的背景步驟，其例外不應
   /// 讓 `_syncAuxiliaryData` 誤判為限流而連帶中止 TDCC/股利/內部人轉讓等
-  /// 其餘同步器。
+  /// 其餘同步器。一次抓完（`HistoryCatchUp`）也直接呼叫，例外由它自己處理。
   ///
-  /// 回傳本次寫入筆數。
-  Future<int> backfillDeepHistory() async {
+  /// 回傳本次寫入筆數；被限流時拋出，已寫入的留著。
+  Future<int> backfillDeepHistory({
+    int maxDays = ApiConfig.indexBackfillMaxDaysPerRun,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final missing = await _missingDeepHistoryDays();
+    if (missing == null) {
+      AppLogger.debug('MarketIndexSyncer', '指數深度回補: 尚無既有資料，待每日同步或近期回補建立起點後再回補');
+      return 0;
+    }
+    if (missing.isEmpty) {
+      AppLogger.debug(
+        'MarketIndexSyncer',
+        '指數深度回補: 已達目標深度 '
+            '(${ApiConfig.indexBackfillTargetCalendarDays} 天)，略過',
+      );
+      return 0;
+    }
+
+    final (:inserted, :apiCalls, :rateLimit) = await _fetchAndUpsertDates(
+      missing.take(maxDays).toList(),
+      '深度回補',
+      shouldStop: shouldStop,
+      onProgress: onProgress,
+    );
+
+    // 剩餘以實際呼叫數計：中途限流或網址不存在會提早中止，沒試到的日子仍算
+    // 剩餘（2026-07-16 實測：60 天排隊、50 次呼叫後撞限流中止）
+    AppLogger.info(
+      'MarketIndexSyncer',
+      '指數回補 $apiCalls 天（剩餘 ~${missing.length - apiCalls}）',
+    );
+    if (rateLimit != null) throw rateLimit;
+    return inserted;
+  }
+
+  /// 深度回補還缺幾個交易日、目標共幾個（一次抓完的進度用）
+  Future<({int missing, int total})> deepHistoryCoverage() async {
+    final now = _clock.now();
+    final total = _tradingDaysBefore(DateContext.normalize(now)).length;
+    final missing = await _missingDeepHistoryDays();
+    return (missing: missing?.length ?? total, total: total);
+  }
+
+  /// 目標窗內早於 [day] 的交易日，由新到舊
+  List<DateTime> _tradingDaysBefore(DateTime day) {
+    final targetDay = DateContext.normalize(
+      _clock.now().subtract(
+        const Duration(days: ApiConfig.indexBackfillTargetCalendarDays),
+      ),
+    );
+    return [
+      for (
+        var d = DateTime(day.year, day.month, day.day - 1);
+        !d.isBefore(targetDay);
+        d = DateTime(d.year, d.month, d.day - 1)
+      )
+        if (TaiwanCalendar.isTradingDay(d)) d,
+    ];
+  }
+
+  /// 深度回補要抓的日子：既有最早一筆之前的交易日，由新到舊。還沒有任何
+  /// 資料時回 null。
+  Future<List<DateTime>?> _missingDeepHistoryDays() async {
     final now = _clock.now();
 
     final existingHistory = await _db.getIndexHistoryBatch(
@@ -349,98 +418,37 @@ class MarketIndexSyncer {
     );
     final existingRows = existingHistory[MarketIndexNames.taiex] ?? const [];
 
-    if (existingRows.isEmpty) {
-      AppLogger.debug('MarketIndexSyncer', '指數深度回補: 尚無既有資料，待每日同步或近期回補建立起點後再回補');
-      return 0;
-    }
-
+    if (existingRows.isEmpty) return null;
     // getIndexHistoryBatch 已依日期升冪排序，first 即最早日期
-    final earliestDay = DateContext.normalize(existingRows.first.date);
-    final targetDay = DateContext.normalize(
-      now.subtract(
-        const Duration(days: ApiConfig.indexBackfillTargetCalendarDays),
-      ),
-    );
-
-    if (!earliestDay.isAfter(targetDay)) {
-      AppLogger.debug(
-        'MarketIndexSyncer',
-        '指數深度回補: 已達目標深度 '
-            '(${ApiConfig.indexBackfillTargetCalendarDays} 天)，略過',
-      );
-      return 0;
-    }
-
-    final existingDates = <String>{
-      for (final row in existingRows)
-        '${row.date.year}-${row.date.month}-${row.date.day}',
-    };
-
-    // 從既有最早日期前一天開始往回走，跳過非交易日與已覆蓋日期（後者為
-    // 防禦性檢查——正常情況下不會命中，因 earliestDay 本身即既有資料的
-    // 最小值，但可防護未來若資料來源改變導致的不連續缺口）。
-    // 上限 ApiConfig.indexBackfillMaxDaysPerRun 個交易日／次。
-    final datesToFetch = <DateTime>[];
-    var remainingTradingDays = 0;
-    for (
-      var day = earliestDay.subtract(const Duration(days: 1));
-      !day.isBefore(targetDay);
-      day = day.subtract(const Duration(days: 1))
-    ) {
-      if (!TaiwanCalendar.isTradingDay(day)) continue;
-      final key = '${day.year}-${day.month}-${day.day}';
-      if (existingDates.contains(key)) continue;
-
-      if (datesToFetch.length < ApiConfig.indexBackfillMaxDaysPerRun) {
-        datesToFetch.add(day);
-      } else {
-        remainingTradingDays++;
-      }
-    }
-
-    if (datesToFetch.isEmpty) {
-      AppLogger.debug('MarketIndexSyncer', '指數深度回補: 目標窗內已無缺漏交易日，略過');
-      return 0;
-    }
-
-    final (inserted, apiCalls) = await _fetchAndUpsertDates(
-      datesToFetch,
-      '深度回補',
-    );
-
-    // apiCalls 可能因中途限流或網址不存在而少於 datesToFetch.length（見
-    // _fetchAndUpsertDates）；未實際嘗試的排隊日期仍算「剩餘」，否則中止的
-    // 那次會低估剩餘量、誤導下次進度預期（2026-07-16 活體驗證：60 天排隊、
-    // 50 次呼叫後撞限流中止）。
-    final notAttempted = datesToFetch.length - apiCalls;
-    AppLogger.info(
-      'MarketIndexSyncer',
-      '指數回補 $apiCalls 天（剩餘 ~${remainingTradingDays + notAttempted}）',
-    );
-
-    return inserted;
+    return _tradingDaysBefore(DateContext.normalize(existingRows.first.date));
   }
 
   /// 逐日回補共用執行邏輯：依序呼叫 TWSE 取得指定日期指數並 upsert，
   /// 呼叫間依 [_requestDelay] 節流。
   ///
-  /// - [RateLimitException]：中止迴圈但不 rethrow（best-effort 提前結束，
-  ///   見 [backfill] 內原有的不對稱設計說明）。
+  /// - [RateLimitException]：中止迴圈、放進回傳的 rateLimit，由呼叫端決定要
+  ///   不要拋（[backfill] 不拋，見其不對稱設計說明）。
   /// - [NetworkException]：rethrow，交由呼叫端決定是否吸收（[backfill]
-  ///   任其向上傳、[backfillDeepHistory] 由 [sync] 的 try/catch 吸收）。
+  ///   任其向上傳、[backfillDeepHistory] 的呼叫端各自處理）。
   /// - 網址不存在（[ApiException] 404）：中止迴圈，不 rethrow。
   /// - 其餘例外：單日略過，不中斷整體回補。
   ///
-  /// 回傳 (寫入筆數, 實際 API 呼叫數)。
-  Future<(int inserted, int apiCalls)> _fetchAndUpsertDates(
+  /// 回傳寫入筆數與實際 API 呼叫數。
+  Future<({int inserted, int apiCalls, RateLimitException? rateLimit})>
+  _fetchAndUpsertDates(
     List<DateTime> dates,
-    String logLabel,
-  ) async {
-    var totalInserted = 0;
+    String logLabel, {
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    var inserted = 0;
     var apiCalls = 0;
+    RateLimitException? rateLimit;
 
     for (final (i, date) in dates.indexed) {
+      if (shouldStop?.call() ?? false) break;
       if (i > 0) await Future.delayed(_requestDelay);
+      onProgress?.call(i + 1, dates.length);
       try {
         final indices = await _twse.getMarketIndices(date: date);
         apiCalls++;
@@ -451,8 +459,9 @@ class MarketIndexSyncer {
         if (companions.isEmpty) continue;
 
         await _db.upsertMarketIndices(companions);
-        totalInserted += companions.length;
-      } on RateLimitException {
+        inserted += companions.length;
+      } on RateLimitException catch (e) {
+        rateLimit = e;
         AppLogger.warning(
           'MarketIndexSyncer',
           '指數$logLabel API 限流，中止 (已完成 $apiCalls 次呼叫)',
@@ -471,7 +480,7 @@ class MarketIndexSyncer {
       }
     }
 
-    return (totalInserted, apiCalls);
+    return (inserted: inserted, apiCalls: apiCalls, rateLimit: rateLimit);
   }
 
   /// 檢查 DB 資料是否不足，不足則觸發回補

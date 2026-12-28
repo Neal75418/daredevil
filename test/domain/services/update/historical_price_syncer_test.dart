@@ -1209,6 +1209,81 @@ void main() {
         expect(called['TWSE']!.skip(1), called['TPEx']);
       });
 
+      group('一次抓完（syncMissingMarketDays 不照每輪上限）', () {
+        test('給多少次就補多少次；逐筆回報補到第幾個、總共幾個、補的是哪一天', () async {
+          setupDayCounts(
+            missingTwseDays: daysBefore(60),
+            missingTpexDays: daysBefore(60),
+          );
+          final called = recordBackfills((_, _) => 10);
+          final reports = <(int, int, DateTime)>[];
+
+          final result = await fastSyncer.syncMissingMarketDays(
+            date: testDate,
+            maxCalls: 1000,
+            onProgress: (done, total, day) => reports.add((done, total, day)),
+          );
+
+          final total = called['TWSE']!.length + called['TPEx']!.length;
+          expect(
+            total,
+            greaterThan(ApiConfig.historicalMarketDayMaxCallsPerRun),
+          );
+          expect(result.rows, total * 10);
+          expect(result.error, isNull);
+          expect(reports.map((r) => r.$1), [
+            for (var i = 1; i <= total; i++) i,
+          ]);
+          expect(reports.map((r) => r.$2).toSet(), {total});
+          expect(reports.first.$3, tue);
+          expect(reports.last.$3, called['TWSE']!.last);
+        });
+
+        test('回報做完才送出那次請求（補行情途中會停下來評分）', () async {
+          setupDayCounts(missingTwseDays: {tue}, missingTpexDays: {tue});
+          final log = <String>[];
+          recordBackfills((market, _) {
+            log.add(market);
+            return 10;
+          });
+
+          await fastSyncer.syncMissingMarketDays(
+            date: testDate,
+            maxCalls: 1000,
+            onProgress: (done, _, _) async {
+              log.add('$done 開始');
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+              log.add('$done 做完');
+            },
+          );
+
+          expect(log, ['1 開始', '1 做完', 'TWSE', '2 開始', '2 做完', 'TPEx']);
+        });
+
+        test('中途喊停 → 補完手上這一天就停，不算出錯', () async {
+          setupDayCounts(
+            missingTwseDays: daysBefore(60),
+            missingTpexDays: daysBefore(60),
+          );
+          var stop = false;
+          final called = recordBackfills((market, day) {
+            if (day == mon) stop = true;
+            return 10;
+          });
+
+          final result = await fastSyncer.syncMissingMarketDays(
+            date: testDate,
+            maxCalls: 1000,
+            shouldStop: () => stop,
+          );
+
+          expect(called['TWSE'], [tue, mon]);
+          expect(called['TPEx'], [tue, mon]);
+          expect(result.rows, 40);
+          expect(result.error, isNull);
+        });
+      });
+
       test('上市連不上、phase 1 有檔要補 → 兩段的結果都帶出', () async {
         setupDayCounts(missingTwseDays: {tue});
         setupPriceHistoryBatch({'2330': createPrices('2330', 5)});

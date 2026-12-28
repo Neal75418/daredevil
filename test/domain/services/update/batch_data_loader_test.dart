@@ -1,4 +1,5 @@
 import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
@@ -14,6 +15,13 @@ class _MockNewsRepo extends Mock implements NewsRepository {}
 class _MockInstRepo extends Mock implements InstitutionalRepository {}
 
 class _MockInsiderRepo extends Mock implements InsiderRepository {}
+
+class _FixedClock implements AppClock {
+  const _FixedClock(this._now);
+  final DateTime _now;
+  @override
+  DateTime now() => _now;
+}
 
 void main() {
   late _MockDb db;
@@ -143,6 +151,30 @@ void main() {
           '「syncer 判定夠、規則拿不到」的縫隙',
     );
   });
+
+  for (final (name, now, days) in [
+    ('評分日當天', DateTime(2026, 7, 9, 18), 2),
+    ('隔三天才評分', DateTime(2026, 7, 12, 9), 5),
+    ('評分日比現在晚', DateTime(2026, 7, 1), 2),
+  ]) {
+    test('新聞窗跟著評分日，不是跟著現在：$name', () async {
+      final loader = BatchDataLoader(
+        database: db,
+        newsRepository: newsRepo,
+        clock: _FixedClock(now),
+      );
+
+      await loader.loadBatchData(DateTime(2026, 7, 9), ['2330']);
+
+      final captured = verify(
+        () => newsRepo.getNewsForStocksBatch(
+          any(),
+          days: captureAny(named: 'days'),
+        ),
+      ).captured;
+      expect(captured.single, days);
+    });
+  }
 
   test('法人載入窗口必須用 streak 專用窗，不得用顯示窗', () async {
     // 回歸背景（P1-6）：loader 原用 institutionalLookbackDays（10 日曆日）

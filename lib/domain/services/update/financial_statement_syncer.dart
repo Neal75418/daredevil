@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:drift/drift.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
@@ -50,14 +52,20 @@ class FinancialStatementSyncer {
   /// 補單季損益，回傳寫入的公司數。
   ///
   /// 對象是 [date] 有成交、或已申報最新一季的公司；已申報的要有最新一季，
-  /// 還沒申報的有前一季就夠。[priority]（自選＋熱門）排最前面，一輪最多
-  /// [ApiConfig.financialMaxBatchesPerRun] 批，其餘下一輪接續。
+  /// 還沒申報的有前一季就夠。[priority]（自選＋熱門）排最前面，一次最多
+  /// [maxBatches] 批，其餘下一次接續。
   ///
   /// 網站比公開資訊觀測站晚一天，剛申報的公司當晚查不到，隔天才補上。申報
   /// 期限過後還缺很多家、這一輪又沒有寫入時拋 [ParseException]。
+  ///
+  /// [shouldStop] 每批開始前問一次，喊停時已寫的留著。[onProgress] 每查完一批
+  /// 回報（查了幾家, 共幾家），網站上查不到的也算查過。
   Future<int> syncMissingIncome({
     required DateTime date,
     Set<String> priority = const {},
+    int maxBatches = ApiConfig.financialMaxBatchesPerRun,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
   }) async {
     final latest = await _db.getLatestReportedQuarter();
     if (latest == null) return 0;
@@ -83,16 +91,16 @@ class FinancialStatementSyncer {
       ...missing.where(priority.contains),
       ...missing.where((s) => !priority.contains(s)),
     ];
-    const limit =
-        ApiConfig.financialBatchSize * ApiConfig.financialMaxBatchesPerRun;
     final (:companies, rows: _, :error) = await _syncIncomeBatches(
-      targets.take(limit).toList(),
+      targets.take(ApiConfig.financialBatchSize * maxBatches).toList(),
       since: DateContext.quarterEnd(
         latest.year - ApiConfig.financialHistoryYears,
         latest.quarter,
       ),
       synced: synced,
       reported: (quarterEnd: latestEnd, netIncome: reported),
+      shouldStop: shouldStop,
+      onProgress: onProgress,
     );
     AppLogger.info(_tag, '單季財報: 缺 ${missing.length} 家，寫入 $companies 家');
     if (error != null) throw error;
@@ -133,12 +141,15 @@ class FinancialStatementSyncer {
     required DateTime since,
     Map<String, DateTime> synced = const {},
     ({DateTime quarterEnd, Map<String, double?> netIncome})? reported,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
   }) async {
     var companies = 0;
     var rows = 0;
     ParseException? firstError;
     const size = ApiConfig.financialBatchSize;
     for (var i = 0; i < symbols.length; i += size) {
+      if (shouldStop?.call() ?? false) break;
       try {
         final batch = await _syncIncomeBatch(
           symbols.skip(i).take(size).toList(),
@@ -152,6 +163,7 @@ class FinancialStatementSyncer {
         AppLogger.warning(_tag, '單季財報有一批不收，其餘照抓', e);
         firstError ??= e;
       }
+      onProgress?.call(min(i + size, symbols.length), symbols.length);
     }
     return (companies: companies, rows: rows, error: firstError);
   }

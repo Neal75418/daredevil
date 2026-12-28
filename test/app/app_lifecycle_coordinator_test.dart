@@ -19,8 +19,8 @@ void main() {
     c = AppLifecycleCoordinator(
       staleAfter: const Duration(minutes: 30),
       reload: () => calls.add('reload'),
-      stopIntraday: () => calls.add('stop'),
-      startIntraday: () => calls.add('start'),
+      onPaused: () => calls.add('stop'),
+      onResumedFromPause: () => calls.add('start'),
       closeDatabase: () async => calls.add('close'),
     );
   });
@@ -51,6 +51,11 @@ void main() {
       calls.clear();
       go(AppLifecycleState.resumed, const Duration(minutes: 5));
       expect(calls, ['start'], reason: '未滿門檻不重載，但輪詢要恢復');
+
+      calls.clear();
+      go(AppLifecycleState.inactive, const Duration(minutes: 6));
+      go(AppLifecycleState.resumed, const Duration(minutes: 6));
+      expect(calls, isEmpty, reason: '只有退過背景的那次要恢復');
     });
 
     test('拉下通知列又收回（inactive↔resumed）→ 不重啟盤中輪詢', () {
@@ -75,8 +80,8 @@ void main() {
       c = AppLifecycleCoordinator(
         staleAfter: const Duration(minutes: 30),
         reload: () {},
-        stopIntraday: () {},
-        startIntraday: () {},
+        onPaused: () {},
+        onResumedFromPause: () {},
         closeDatabase: () async {},
         onAppVisibilityChanged: visible.add,
       );
@@ -137,8 +142,8 @@ void main() {
       c = AppLifecycleCoordinator(
         staleAfter: const Duration(minutes: 30),
         reload: () {},
-        stopIntraday: () {},
-        startIntraday: () {},
+        onPaused: () {},
+        onResumedFromPause: () {},
         closeDatabase: () => closing.future,
       );
 
@@ -172,8 +177,12 @@ void main() {
       expect(
         source,
         contains(
-          'closeDatabase: () => shutDownDatabaseForExit(ref.read(databaseProvider)),',
+          '    closeDatabase: () {\n'
+          '      ref.read(historyCatchUpProvider.notifier).shutDown();\n'
+          '      return shutDownDatabaseForExit(ref.read(databaseProvider));\n'
+          '    },\n',
         ),
+        reason: '補過去的資料要先停：資料庫關掉後還在寫會拋錯',
       );
     });
 

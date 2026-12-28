@@ -14,7 +14,7 @@ int coverageThreshold(int marketStockCount) =>
 /// 「歷史資料補齊」的**唯一定義**：窗 `[endDay - historyRequiredDays,
 /// endDay - 1]` 內每個交易日、每個有門檻的市場，該日筆數達
 /// [thresholds]（市場股數 × [ApiConfig.historicalMarketDayMinCoverageRatio]）
-/// 才算補齊。市場日回補（決定要補哪些）與今日頁的建置進度共用這一份，
+/// 才算補齊。每日更新的市場日回補與一次抓完（`HistoryCatchUp`）共用這一份，
 /// 兩邊才不會一個說補齊了、另一個還在補。
 ///
 /// [dayCounts]：市場 → `yyyy-MM-dd` → 筆數。
@@ -43,7 +43,7 @@ List<(DateTime, String)> findMissingMarketDays({
   return missing;
 }
 
-/// 歷史資料建置進度（已補齊的（日, 市場）數 / 回補窗內總數）
+/// 過去的行情補了多少（已補齊的（日, 市場）數 / 回補窗內總數）
 class HistoryCoverage {
   const HistoryCoverage({required this.covered, required this.total});
 
@@ -69,30 +69,19 @@ class HistoryCoverage {
   final int total;
 
   int get missing => total - covered;
-
-  /// 股票主檔都還沒有（total 為 0）不算補齊
-  bool get isComplete => total > 0 && missing == 0;
-
-  /// 今日頁「建置中」提示的判準：缺漏超過一輪回補上限才算。
-  ///
-  /// 容忍是為了日曆漏標的休市日（颱風停市、新增國定假日、預估錯的農曆
-  /// 假日；2026-07-13 就一次補進 4 天）：官方端點回 0 筆，那個（日, 市場）永遠補不齊，嚴格用 [isComplete]
-  /// 會讓已補齊的使用者常駐看到「99%（約再 1 次更新）」直到滑出回補窗
-  /// （約 13 個月）。新安裝缺上百個照樣顯示；代價是最後一輪前提示先消失。
-  bool get isBuilding => missing > ApiConfig.historicalMarketDayMaxCallsPerRun;
-
-  /// 無條件捨去：差一點補齊時不會顯示成 100%
-  int get percent => total == 0 ? 0 : covered * 100 ~/ total;
-
-  /// 依回補單次上限估算還要幾次更新
-  int get remainingRuns =>
-      (missing / ApiConfig.historicalMarketDayMaxCallsPerRun).ceil();
 }
 
-/// 從 DB 計算目前的歷史資料建置進度（今日頁顯示用）。
+/// 回補窗的右端（不含）：`min(今天, dataDate 隔天)`。
 ///
-/// 窗口右端取 `min(今天, dataDate 隔天)`：資料只是落後幾天時，最近幾天的
-/// 0 筆是落後提示的事、不是「歷史沒補齊」，算進來會讓兩條提示同時出現。
+/// 資料只是落後幾天時，最近幾天的 0 筆是落後提示的事、不是「歷史沒補齊」，
+/// 算進來會讓兩條提示同時出現。
+DateTime historyEndDay(DateTime now, {required DateTime dataDate}) {
+  final today = DateTime(now.year, now.month, now.day);
+  final afterData = DateTime(dataDate.year, dataDate.month, dataDate.day + 1);
+  return afterData.isBefore(today) ? afterData : today;
+}
+
+/// 從 DB 計算目前補了多少，窗口右端見 [historyEndDay]。
 ///
 /// 一次 GROUP BY 查詢（實測 660 MB DB 熱快取約 0.4 秒，在 drift 背景
 /// isolate），呼叫端只在 DB 有變時重算。
@@ -101,15 +90,8 @@ Future<HistoryCoverage> loadHistoryCoverage(
   DateTime now, {
   required DateTime dataDate,
 }) async {
-  final today = DateTime(now.year, now.month, now.day);
-  final afterData = DateTime(dataDate.year, dataDate.month, dataDate.day + 1);
-  final endDay = afterData.isBefore(today) ? afterData : today;
-  final thresholds = <String, int>{};
-  for (final market in [MarketCode.twse, MarketCode.tpex]) {
-    final stocks = await db.getStocksByMarket(market);
-    if (stocks.isEmpty) continue;
-    thresholds[market] = coverageThreshold(stocks.length);
-  }
+  final endDay = historyEndDay(now, dataDate: dataDate);
+  final thresholds = await _loadThresholds(db);
   if (thresholds.isEmpty) return const HistoryCoverage(covered: 0, total: 0);
   final dayCounts = await db.getPriceCountsByDayAndMarket(
     startDate: endDay.subtract(
@@ -122,4 +104,38 @@ Future<HistoryCoverage> loadHistoryCoverage(
     thresholds: thresholds,
     dayCounts: dayCounts,
   );
+}
+
+/// [from]～[to]（都含）之間，每個市場的行情都到齊的最新一天；沒有時是 null。
+Future<DateTime?> loadLatestCompleteDay(
+  AppDatabase db, {
+  required DateTime from,
+  required DateTime to,
+}) async {
+  final thresholds = await _loadThresholds(db);
+  final dayCounts = await db.getPriceCountsByDayAndMarket(
+    startDate: from,
+    endDate: to,
+  );
+  final days = {for (final counts in dayCounts.values) ...counts.keys}.toList()
+    ..sort();
+  for (final day in days.reversed) {
+    if (thresholds.entries.every(
+      (e) => (dayCounts[e.key]?[day] ?? 0) >= e.value,
+    )) {
+      return DateTime.parse(day);
+    }
+  }
+  return null;
+}
+
+/// 市場 → 一天要有幾筆才算齊。主檔還沒有股票的市場不列
+Future<Map<String, int>> _loadThresholds(AppDatabase db) async {
+  final thresholds = <String, int>{};
+  for (final market in [MarketCode.twse, MarketCode.tpex]) {
+    final stocks = await db.getStocksByMarket(market);
+    if (stocks.isEmpty) continue;
+    thresholds[market] = coverageThreshold(stocks.length);
+  }
+  return thresholds;
 }

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/presentation/providers/close_summary_provider.dart';
-import 'package:daredevil/presentation/providers/history_coverage_provider.dart';
+import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
 import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
@@ -22,14 +22,19 @@ final todayFirstScreenReadyProvider = Provider.autoDispose<bool>((ref) {
   // 失敗後自動重試的期間是「載入中＋錯誤」，不等它重試完
   bool done(AsyncValue<Object?> load) => !load.isLoading || load.hasError;
 
+  // 補過去資料的提示。沒有資料時不判斷要不要補，也不顯示
+  final hasNoData = ref.watch(todayProvider.select((s) => s.dataDate == null));
+  final isCatchUpKnown = ref.watch(
+    historyCatchUpProvider.select((s) => s.checked),
+  );
+
   // 每一項都要 watch 到，不能用 && 串：首次載入時整頁會先換成骨架，沒有這裡
   // 接著聽的話，收盤摘要（autoDispose）會被丟掉、回來再從頭算一次
   final parts = [
     ref.watch(modeRecommendationsReadyProvider),
-    // 資料日要等它：歷史建置進度在那之前只回預設值
     !ref.watch(todayProvider.select((s) => s.isLoading)),
     !ref.watch(watchlistProvider.select((s) => s.isLoading)),
-    ref.watch(historyCoverageProvider.select(done)),
+    hasNoData || isCatchUpKnown,
     ref.watch(closeSummaryProvider.select(done)),
     ref.watch(pinnedThesisProvider.select(done)),
   ];

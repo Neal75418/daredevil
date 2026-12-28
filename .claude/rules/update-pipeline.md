@@ -52,7 +52,7 @@ flowchart LR
 
 `UpdateService` — 協調所有 syncer 執行順序 + 錯誤處理。
 住在 `lib/domain/services/`，**不在 `update/` 底下**（`update/update.dart` 只是 barrel export）。
-`market_day_refetcher`／`financial_statement_syncer`／`news_mention_snapshot_service`／`history_coverage`／`zeroing_impact_reporter`／`dividend_backfiller`／`dividend_coverage` 刻意不進 barrel，由使用者直接 import。
+`market_day_refetcher`／`financial_statement_syncer`／`news_mention_snapshot_service`／`history_coverage`／`history_catch_up`／`zeroing_impact_reporter`／`dividend_backfiller`／`dividend_coverage` 刻意不進 barrel，由使用者直接 import。
 
 ### 12 Syncer / Updater
 
@@ -78,10 +78,10 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - **Phase 0 市場日快照**：lookback 窗內整市場缺漏的交易日，1 次呼叫補該市場全部股票一天
   （TWSE MI_INDEX／TPEx afterTrading/dailyQuotes 歷史端點）。單次上限與停止條件見
   `ApiConfig.historicalMarketDay*`
-- **「缺漏」的定義與今日頁共用**：`history_coverage.dart` 的 `findMissingMarketDays`
-  同時決定 Phase 0 要補哪些、今日頁「歷史資料建置中 N%」顯示多少——改門檻或窗口兩邊一起變。
+- **「缺漏」的定義與「一次抓完」共用**：`history_coverage.dart` 的 `findMissingMarketDays`
+  同時決定 Phase 0 要補哪些、今日頁顯示還剩多少——改門檻或窗口兩邊一起變。
   ⚠️ 日曆漏標的休市日（颱風停市、新增國定假日、預估錯的農曆假日）在官方端點回 0 筆，
-  **永遠算缺漏**；畫面端以 `HistoryCoverage.isBuilding`（缺漏 > 一輪上限才顯示）容忍，
+  **永遠算缺漏**；一次抓完以 `HistoryCatchUpWork.exceedsDailyUpdate`（缺漏 > 一輪上限才跑）容忍，
   回補端則每輪仍會重試（兩個市場各 1 次呼叫回 0 筆，佔掉名額）
 - **有沒有開盤要兩個市場一起看**：同一天兩邊都沒有資料＝漏標的休市日，跳過、繼續往舊的補；只有一邊
   沒有（另一邊補到了、或本來就有）才算那個市場失敗，連續
@@ -337,6 +337,31 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   `dividend_listing`、`dividend_unresolved`）同生共死：fingerprint reset 一起清空；若之後
   加保留期清理，五張表的規則必須一致——只刪配發資料而留下完成紀錄或事實，缺洞會被
   當成已完成、永遠補不回來
+
+### 一次抓完（`HistoryCatchUp`，不在每日更新裡）
+
+每日更新一輪只補一部分歷史，全新安裝要十幾輪才齊。App 開著時由 `historyCatchUpProvider` 叫 `HistoryCatchUp`，
+把**同一批回補函式**接連跑到底；launchd 與 WorkManager 不跑它。
+
+- 階段依序跑：行情 → 近 13 個月除權息 → 月營收 → 單季財報與過去權益 → 大盤指數 → 更早的除權息。前四個評分會
+  用到（`feedsScoring`），補到約 60 個交易日、行情補完、四個都補完時各重新評分一次（`UpdateService.rescore`）
+- **不記進度**：要補什麼每次從資料庫算。缺的比一輪每日更新補得完的還多才跑（`exceedsDailyUpdate`），沒超過的留給
+  每日更新——來源本來就沒有的日子永遠算缺，看「有沒有缺」的話每次打開都會跑
+- **只記「還沒評分」**（`DataFreshness.historyCatchUpUnscoredKey`，值是要評的那一天）：補評分要用的資料、或評還沒評過的
+  一天之前寫，評分成功才清，下次 `run()` 一開始先評；最近評過的那天已經比它新就不算（那次評分用上了）。手機每次
+  只開幾分鐘時，沒有它會補了一堆卻一直沒評分
+- **評哪一天**（`_scoringDate`）：最近評過的那天；之後還有兩個市場的行情都到齊的一天時，評那一天。⚠️ 別改成最新的
+  行情日：下午上櫃先到、上市未到時，會寫出只有上櫃的清單、蓋掉完整的。也別改成只看最近評過的那天：每日更新寫完
+  行情、還沒評分就被關掉時，新的一天要等下一次更新才有人評。從來沒評過時評到齊的最新一天。只看到 `run()`
+  開始時的最新行情日，補到一半才寫進來的新一天是排程正在更新，由它自己評。隔幾天才評時 `BatchDataLoader` 的
+  新聞窗跟著往回移，否則新聞訊號會全部消失
+- 連不上或被限流時先做下一個階段；被交易所限流時，這一次不再打證交所與櫃買，只做另外兩個網站。最後回報
+  `blocked`／`stuck`，由 provider 過 `ApiConfig.historyCatchUpRetryMinutes` 分鐘再叫一次
+- 給回補函式加上限或停止條件時，兩個呼叫端都要看：這裡傳進去的上限等於沒有上限，每一小步前問 `shouldStop`
+- **什麼時候停由 provider 決定**（`HistoryCatchUpNotifier`）：每日更新開始、按暫停、網路種類改變或斷線、手機退到背景、App 要結束。
+  App 內的更新在跑時不跑。launchd、WorkManager 的更新，與逾時後還在背景跑的那一輪擋不到，剛好同時跑時一邊
+  可能被限流，下一輪補回
+- iPhone 開著 VPN 時分不出底下是 Wi-Fi 還是行動網路（`networkKindProvider`），當成行動網路、先問
 
 ### 3 Helpers
 

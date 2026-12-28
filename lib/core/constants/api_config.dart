@@ -137,8 +137,8 @@ abstract final class ApiConfig {
   /// 市場日快照回補：單次更新最多補幾個（日, 市場）
   ///
   /// 一個缺漏市場日 = 1 次 TWSE MI_INDEX 或 TPEx afterTrading 呼叫，
-  /// 即可補齊該市場**全部**股票當日價格。30 × 每日更新 → 380 天窗
-  /// 全缺（fresh DB）約 17 個更新日收斂。
+  /// 即可補齊該市場**全部**股票當日價格。400 天窗全缺（全新安裝）要約 18 輪；
+  /// App 開著時由 `HistoryCatchUp` 接連補完，不受這個上限。
   /// 除權息漲跌修正（2026-10）後上市每一天是 2 個請求（MI_INDEX＋TWT84U
   /// 平盤價，之間等 [basePriceCallDelayMs]）；上櫃只有除權息列才多 1 個。
   /// 上限仍以（日, 市場）計。
@@ -321,6 +321,28 @@ abstract final class ApiConfig {
   /// 日曆漏標的休市日（颱風停市）來源沒有資料，永遠算缺；不容忍的話每輪都會
   /// 重抓那個月。
   static const int tpexIndexMonthMaxMissingDays = 2;
+
+  // ==================================================
+  // 一次抓完（HistoryCatchUp）
+  // ==================================================
+
+  /// 補了幾個（日, 市場）先評分一次：加上第一次更新的約 16 天超過 60 個
+  /// 交易日，回檔規則要用的季線才算得出來
+  static const int historyCatchUpFirstScoreCalls = 100;
+
+  /// 還缺幾個（市場, 月）的除權息才值得連續補。每個月初本來就會多出兩個，
+  /// 每日更新自己補得完。
+  static const int historyCatchUpMinDividendUnits = 12;
+
+  /// 連續回補大盤指數的請求間隔（毫秒）。每日更新那種間隔連打 200 天會被
+  /// 證交所擋（見 [indexBackfillMaxDaysPerRun]）。
+  static const int historyCatchUpIndexDelayMs = 1000;
+
+  /// 來源擋住、連不上或出錯時，隔幾分鐘再接著補
+  static const int historyCatchUpRetryMinutes = 5;
+
+  /// 連續幾次什麼都沒補到就不再自動重試，等下一次更新、換網路或使用者再試一次
+  static const int historyCatchUpMaxStuckRuns = 3;
 
   // ==================================================
   // 排程設定

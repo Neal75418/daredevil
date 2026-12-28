@@ -1,5 +1,6 @@
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
@@ -23,17 +24,33 @@ class BatchDataLoader {
     InstitutionalRepository? institutionalRepository,
     ShareholdingRepository? shareholdingRepository,
     InsiderRepository? insiderRepository,
+    AppClock clock = const SystemClock(),
   }) : _db = database,
        _newsRepo = newsRepository,
        _institutionalRepo = institutionalRepository,
        _shareholdingRepo = shareholdingRepository,
-       _insiderRepo = insiderRepository;
+       _insiderRepo = insiderRepository,
+       _clock = clock;
 
   final AppDatabase _db;
   final NewsRepository _newsRepo;
   final InstitutionalRepository? _institutionalRepo;
   final ShareholdingRepository? _shareholdingRepo;
   final InsiderRepository? _insiderRepo;
+  final AppClock _clock;
+
+  /// 評分日之後過了幾天。新聞從現在往回讀、規則只看評分日以前的：隔幾天
+  /// 才評分時不多讀這幾天，新聞訊號會整個消失。
+  int _daysSince(DateTime date) {
+    final now = _clock.now();
+    // 用 UTC 算日曆天：裝置在有日光節約的時區時，兩個午夜不一定差 24 小時
+    final days = DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+    return days > 0 ? days : 0;
+  }
 
   /// 平行載入所有評分所需的批次資料
   ///
@@ -77,7 +94,7 @@ class BatchDataLoader {
     );
     final newsFuture = timed(
       'news',
-      _newsRepo.getNewsForStocksBatch(candidates, days: 2),
+      _newsRepo.getNewsForStocksBatch(candidates, days: 2 + _daysSince(date)),
     );
     final instFuture = timed(
       'institutional',

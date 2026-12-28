@@ -17,6 +17,13 @@ abstract final class DataFreshness {
   /// 最多晚 30 天補上——歷史資料的時效壓力本來就低。
   static const int historicalBackfillBackoffDays = 30;
 
+  /// 一次抓完：app_settings key，補了評分要用的資料、或有新的一天沒評過，
+  /// 還沒評分時，值是要評的那一天（`YYYY-MM-DD`），評分完清成空字串。
+  ///
+  /// 要補什麼每次都從資料庫算，只有這件事算不出來：補完、評分前就被關掉時，
+  /// 沒有這個記號就再也不會重新評分。
+  static const String historyCatchUpUnscoredKey = 'history_catch_up_unscored';
+
   /// TDCC 股權分散表的公布週期（日曆天）。最新一期未滿這個天數就不重抓。
   static const int tdccIssueIntervalDays = 7;
 

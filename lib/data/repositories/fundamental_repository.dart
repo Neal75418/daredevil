@@ -250,9 +250,15 @@ class FundamentalRepository implements IFundamentalRepository {
   /// [ParseException]。只有最新月在申報期限（[ApiConfig.mopsRevenueDeadlineDay]）
   /// 以前例外：可能還沒有人申報，空的不算失敗。
   ///
-  /// [catchUp]：沒抓過的不分輪、一次抓完（校準工具用）。
+  /// [catchUp]：沒抓過的不分輪、一次抓完（一次抓完與校準工具用）。
+  /// [onProgress] 在每個檔案處理前回報（第幾個, 共幾個）；[shouldStop] 每個
+  /// 檔案前問一次，喊停時已寫的留著。
   @override
-  Future<int> syncRevenueFiles({bool catchUp = false}) async {
+  Future<int> syncRevenueFiles({
+    bool catchUp = false,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
+  }) async {
     final now = _clock.now();
     final latest = DateTime(now.year, now.month - 1);
     final latestIsDue = now.day > ApiConfig.mopsRevenueDeadlineDay;
@@ -268,7 +274,9 @@ class FundamentalRepository implements IFundamentalRepository {
     var written = 0;
     ParseException? firstError;
     for (final (index, (:month, :market)) in plan.indexed) {
+      if (shouldStop?.call() ?? false) break;
       if (index > 0) await Future<void>.delayed(_mopsRequestDelay);
+      onProgress?.call(index + 1, plan.length);
       final label = '${month.year}/${month.month}(${market.name})';
       final List<MopsMonthlyRevenue> rows;
       try {
@@ -307,35 +315,53 @@ class FundamentalRepository implements IFundamentalRepository {
     return written;
   }
 
+  @override
+  Future<({int missing, int total})> revenueFileCoverage() async {
+    final now = _clock.now();
+    final fetchedAt = await _revenueFetchTimes();
+    final files = _revenueFilesThrough(DateTime(now.year, now.month - 1));
+    return (
+      missing: files.where((f) => fetchedAt[_fetchKey(f)] == null).length,
+      total: files.length,
+    );
+  }
+
+  /// 各檔案上次抓的時間，鍵見 [_fetchKey]
+  Future<Map<(DateTime, String), DateTime>> _revenueFetchTimes() async => {
+    for (final f in await _db.getMarketDayFetchesSince(
+      DateTime(ApiConfig.mopsRevenueFirstYear),
+    ))
+      if (f.dataset == monthlyRevenueDataset) (f.date, f.market): f.fetchedAt,
+  };
+
+  static (DateTime, String) _fetchKey(_RevenueFile file) =>
+      (file.month, _marketCode(file.market));
+
+  /// [latest] 往回到最早那個月的檔案，由近到遠、每月兩個市場
+  static List<_RevenueFile> _revenueFilesThrough(DateTime latest) => [
+    for (
+      var month = latest;
+      !month.isBefore(DateTime(ApiConfig.mopsRevenueFirstYear));
+      month = DateTime(month.year, month.month - 1)
+    )
+      for (final market in MopsMarket.values) (month: month, market: market),
+  ];
+
   /// 這一輪要抓哪些檔案，見 [syncRevenueFiles]
   Future<List<_RevenueFile>> _planRevenueFiles(
     DateTime latest, {
     required bool catchUp,
   }) async {
-    final first = DateTime(ApiConfig.mopsRevenueFirstYear);
-    final fetchedAt = {
-      for (final f in await _db.getMarketDayFetchesSince(first))
-        if (f.dataset == monthlyRevenueDataset) (f.date, f.market): f.fetchedAt,
-    };
-    DateTime? at(_RevenueFile file) =>
-        fetchedAt[(file.month, _marketCode(file.market))];
+    final fetchedAt = await _revenueFetchTimes();
+    DateTime? at(_RevenueFile file) => fetchedAt[_fetchKey(file)];
 
-    List<_RevenueFile> bothMarkets(DateTime month) => [
-      for (final market in MopsMarket.values) (month: month, market: market),
-    ];
-    final older = [
-      for (
-        var month = DateTime(latest.year, latest.month - 1);
-        !month.isBefore(first);
-        month = DateTime(month.year, month.month - 1)
-      )
-        ...bothMarkets(month),
-    ];
+    final files = _revenueFilesThrough(latest);
+    final older = files.where((f) => f.month != latest);
     final missing = older.where((f) => at(f) == null);
     final fetched = older.where((f) => at(f) != null).toList()
       ..sort((a, b) => at(a)!.compareTo(at(b)!));
     return [
-      ...bothMarkets(latest),
+      ...files.where((f) => f.month == latest),
       ...catchUp ? missing : missing.take(ApiConfig.mopsRevenueMissingPerRun),
       ...fetched.take(ApiConfig.mopsRevenueRefreshPerRun),
     ];

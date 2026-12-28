@@ -10,9 +10,8 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/domain/models/close_summary.dart';
-import 'package:daredevil/domain/services/update/history_coverage.dart';
 import 'package:daredevil/presentation/providers/close_summary_provider.dart';
-import 'package:daredevil/presentation/providers/history_coverage_provider.dart';
+import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
 import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -40,6 +39,14 @@ class _Watchlist extends WatchlistNotifier {
   void set(WatchlistState next) => state = next;
 }
 
+class _CatchUp extends HistoryCatchUpNotifier {
+  _CatchUp(this.initial);
+  final HistoryCatchUpState initial;
+  @override
+  HistoryCatchUpState build() => initial;
+  void set(HistoryCatchUpState next) => state = next;
+}
+
 class _Pinned extends PinnedThesisNotifier {
   _Pinned(this.load);
   final Future<PinnedThesisState> Function() load;
@@ -48,14 +55,12 @@ class _Pinned extends PinnedThesisNotifier {
 }
 
 void main() {
-  const coverage = HistoryCoverage(covered: 1, total: 1);
-
   /// 每一塊預設都已載完；用正式環境的重試設定（不傳 `retry`）
   ProviderContainer build({
     TodayState today = const TodayState(),
     WatchlistState? watchlist,
     Future<CloseSummary?> Function()? closeSummary,
-    Future<HistoryCoverage> Function(Ref)? historyCoverage,
+    HistoryCatchUpState catchUp = const HistoryCatchUpState(checked: true),
     Future<PinnedThesisState> Function()? pinned,
     bool signalsReady = true,
   }) {
@@ -69,9 +74,7 @@ void main() {
         closeSummaryProvider.overrideWith(
           (ref) => closeSummary?.call() ?? SynchronousFuture(null),
         ),
-        historyCoverageProvider.overrideWith(
-          (ref) => historyCoverage?.call(ref) ?? SynchronousFuture(coverage),
-        ),
+        historyCatchUpProvider.overrideWith(() => _CatchUp(catchUp)),
         pinnedThesisProvider.overrideWith(
           () => _Pinned(
             pinned ?? () => SynchronousFuture(const PinnedThesisState()),
@@ -134,25 +137,22 @@ void main() {
       expect(isReady(), isTrue);
     });
 
-    test('🚨 歷史建置進度：資料日出來後才真的開始算，那一次也要等', () async {
-      final load = Completer<HistoryCoverage>();
+    test('要不要補過去的資料', () {
       final container = build(
-        today: const TodayState(isLoading: true),
-        historyCoverage: (ref) {
-          final day = ref.watch(todayProvider.select((s) => s.dataDate));
-          return day == null ? SynchronousFuture(coverage) : load.future;
-        },
+        today: TodayState(dataDate: DateTime(2026, 7, 16)),
+        catchUp: const HistoryCatchUpState(),
       );
       final isReady = ready(container);
       expect(isReady(), isFalse);
-      (container.read(todayProvider.notifier) as _Today).set(
-        TodayState(dataDate: DateTime(2026, 7, 16)),
+      (container.read(historyCatchUpProvider.notifier) as _CatchUp).set(
+        const HistoryCatchUpState(checked: true),
       );
-      expect(isReady(), isFalse);
-      load.complete(coverage);
-      await pumpEventQueue();
       expect(isReady(), isTrue);
     });
+  });
+
+  test('沒有資料時不判斷要不要補，不等它', () {
+    expect(ready(build(catchUp: const HistoryCatchUpState()))(), isTrue);
   });
 
   // Riverpod 會自動重試 Exception，全部試完要幾十秒
@@ -167,12 +167,6 @@ void main() {
 
     test('釘選論點', () async {
       final isReady = ready(build(pinned: fail));
-      await pumpEventQueue();
-      expect(isReady(), isTrue);
-    });
-
-    test('歷史建置進度', () async {
-      final isReady = ready(build(historyCoverage: (_) => fail()));
       await pumpEventQueue();
       expect(isReady(), isTrue);
     });

@@ -150,10 +150,14 @@ void main() {
     ),
     DividendBackfiller? b,
     DateTime? at,
+    bool Function()? shouldStop,
+    void Function(int done, int total)? onProgress,
   }) => (b ?? backfiller()).backfill(
     now: at ?? now,
     maxCalls: maxCalls,
     scope: scope,
+    shouldStop: shouldStop,
+    onProgress: onProgress,
   );
 
   Future<Set<String>> ledgerKeys() async => {
@@ -1165,6 +1169,81 @@ void main() {
       );
       expect(await ledgerKeys(), {'TPEx 2026-08', 'TPEx 2026-07'});
       expect(summary.marketStops[MarketCode.twse], contains('網路'));
+    });
+
+    test('每處理完一個月回報：失敗的也算，停掉的市場略過的不算', () async {
+      stubHealthyMonths();
+      final reports = <(int, int)>[];
+      listTpex(aug, []);
+
+      await run(onProgress: (done, total) => reports.add((done, total)));
+      expect(reports, [(1, 4), (2, 4), (3, 4), (4, 4)]);
+
+      // 只剩上櫃 8 月沒完成
+      reports.clear();
+      await run(onProgress: (done, total) => reports.add((done, total)));
+      expect(reports, [(1, 1)]);
+    });
+
+    test('有市場連不上：之後略過的月份不回報', () async {
+      stubHealthyMonths();
+      when(
+        () => twse.getExRightResults(
+          startDate: aug.firstDay,
+          endDate: aug.lastDay,
+        ),
+      ).thenThrow(const NetworkException('timeout'));
+      final reports = <(int, int)>[];
+
+      await run(onProgress: (done, total) => reports.add((done, total)));
+
+      expect(reports, [(1, 4), (2, 4), (3, 4)]);
+    });
+
+    test('連不上：摘要看得出來（呼叫端要分得出「補完了」與「等一下再試」）', () async {
+      stubHealthyMonths();
+      when(
+        () => twse.getExRightResults(
+          startDate: aug.firstDay,
+          endDate: aug.lastDay,
+        ),
+      ).thenThrow(const NetworkException('timeout'));
+      expect((await run()).unreachable, isTrue);
+
+      stubHealthyMonths();
+      expect((await run()).unreachable, isFalse);
+    });
+
+    test('喊停：手上這次請求做完就停，做到一半的月份下次接著做', () async {
+      listTwse(aug, [
+        _rightsAndCash('2836', DateTime(2026, 8, 13)),
+        _rightsIssue('4108', DateTime(2026, 8, 14)),
+      ]);
+      detail('2836', _detailOk);
+      const scope = DividendBackfillScope(
+        from: aug,
+        to: aug,
+        markets: {MarketCode.twse},
+      );
+      var requests = 0;
+
+      final summary = await run(
+        scope: scope,
+        // 列表、第一筆明細之後喊停
+        shouldStop: () => requests++ == 2,
+      );
+
+      expect(summary.calls, 2);
+      expect(summary.stoppedAt, (market: MarketCode.twse, month: aug));
+      expect(await ledgerKeys(), isEmpty);
+      expect(await failures(), isEmpty);
+      expect(
+        await db.getDividendDistributionKeys(
+          from: aug.firstDay,
+          to: aug.lastDay,
+        ),
+        {('2836', DateTime(2026, 8, 13))},
+      );
     });
 
     test('限流：整輪停止，先前完成的保留，被打斷的單位不記失敗', () async {

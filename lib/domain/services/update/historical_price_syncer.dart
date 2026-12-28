@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:daredevil/core/constants/api_config.dart';
@@ -58,9 +59,9 @@ class HistoricalPriceSyncer {
     final phaseTimer = Stopwatch()..start();
 
     // Phase 0：市場日快照回補（整市場缺漏日，1 呼叫補全市場一天）
-    final marketDays = await _syncMissingMarketDays(
+    final marketDays = await syncMissingMarketDays(
       date: date,
-      onProgress: onProgress,
+      onProgress: (done, total, _) => onProgress?.call('市場日回補 ($done/$total)'),
       ledger: ledger,
     );
     final phase0Ms = phaseTimer.elapsedMilliseconds;
@@ -191,7 +192,8 @@ class HistoricalPriceSyncer {
   /// [PriceRepository.backfillTpexPricesByDate] 一次補齊該市場一天。
   ///
   /// 防護：
-  /// - 單次上限 [ApiConfig.historicalMarketDayMaxCallsPerRun]
+  /// - 單次上限 [maxCalls]，每日更新用
+  ///   [ApiConfig.historicalMarketDayMaxCallsPerRun]
   /// - 一個市場連續 [ApiConfig.historicalMarketDayMaxConsecutiveZeroDays] 個
   ///   開盤日沒補到 → 只停那個市場（端點失效）
   /// - 兩個市場都沒有資料的日子當成沒開盤（日曆漏標的颱風停市），跳過、繼續往
@@ -201,11 +203,18 @@ class HistoricalPriceSyncer {
   ///   TWSE，上市被限流時不見得躲得過
   /// - 股票主檔為空（fresh DB 首次更新，尚未同步股票清單）→ 跳過
   ///
+  /// [onProgress] 在每次呼叫前回報（第幾個, 這一輪共幾個, 哪一天），等它做完
+  /// 才送出請求。
+  /// [shouldStop] 每天開始前問一次：同一天的兩個市場要一起看才知道有沒有
+  /// 開盤，不在中間停。
+  ///
   /// 回傳實際寫入的價格列數，與沒補齊的原因（見
-  /// [HistoricalPriceSyncResult.marketDayError]）。
-  Future<({int rows, Object? error})> _syncMissingMarketDays({
+  /// [HistoricalPriceSyncResult.marketDayError]）；喊停不算原因。
+  Future<({int rows, Object? error})> syncMissingMarketDays({
     required DateTime date,
-    void Function(String message)? onProgress,
+    int maxCalls = ApiConfig.historicalMarketDayMaxCallsPerRun,
+    bool Function()? shouldStop,
+    FutureOr<void> Function(int done, int total, DateTime day)? onProgress,
     MarketDayFetchLedger? ledger,
   }) async {
     // 各市場目標股票集合與缺漏門檻
@@ -231,7 +240,7 @@ class HistoricalPriceSyncer {
       startDate: windowStart,
       endDate: endDay,
     );
-    // 與今日頁建置進度共用同一份「補齊」定義（history_coverage.dart）
+    // 與一次抓完共用同一份「補齊」定義（history_coverage.dart）
     final missing = findMissingMarketDays(
       endDay: endDay,
       thresholds: thresholds,
@@ -248,7 +257,6 @@ class HistoricalPriceSyncer {
       '市場日快照回補: ${missing.length} 個(日,市場)缺漏，開始逐日回補',
     );
 
-    const maxCalls = ApiConfig.historicalMarketDayMaxCallsPerRun;
     final total = missing.length < maxCalls ? missing.length : maxCalls;
     var totalRows = 0;
     var processed = 0;
@@ -267,6 +275,7 @@ class HistoricalPriceSyncer {
       ];
       // 有沒有開盤要兩個市場一起看，剩下的次數不夠問完就留給下一輪
       if (processed + todo.length > maxCalls) break;
+      if (shouldStop?.call() ?? false) break;
 
       // 另一個市場已經有那天的資料 → 有開盤
       var isOpen = markets.length < targets.length;
@@ -275,7 +284,7 @@ class HistoricalPriceSyncer {
       for (final market in todo) {
         if (processed > 0) await Future.delayed(marketDayCallDelay);
         processed++;
-        onProgress?.call('市場日回補 ($processed/$total)');
+        await onProgress?.call(processed, total, day);
         try {
           final backfilled = market == MarketCode.twse
               ? await _priceRepo.backfillTwsePricesByDate(

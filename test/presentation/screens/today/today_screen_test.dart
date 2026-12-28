@@ -18,6 +18,7 @@ import 'package:daredevil/data/models/twse/twse_market_index.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 import 'package:daredevil/presentation/widgets/market_dashboard/market_dashboard.dart';
 import 'package:daredevil/presentation/widgets/industry_ranking_section.dart';
+import 'package:daredevil/presentation/screens/today/widgets/history_catch_up_banner.dart';
 import 'package:daredevil/presentation/screens/today/widgets/market_summary_strip.dart';
 import 'package:daredevil/presentation/screens/today/widgets/signal_card_guide_sheet.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
@@ -27,9 +28,9 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/domain/services/update_service.dart';
-import 'package:daredevil/domain/services/update/history_coverage.dart';
+import 'package:daredevil/domain/services/update/history_catch_up.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
-import 'package:daredevil/presentation/providers/history_coverage_provider.dart';
+import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
 import 'package:daredevil/presentation/providers/market_overview_provider.dart';
@@ -99,6 +100,37 @@ class _SettableTodayNotifier extends FakeTodayNotifier {
 class _PullbackModeNotifier extends SelectedModeNotifier {
   @override
   ScoringMode build() => ScoringMode.weaknessObserve;
+}
+
+final _catchUpRunning = HistoryCatchUpState(
+  phase: HistoryCatchUpPhase.running,
+  checked: true,
+  work: HistoryCatchUpWork({
+    for (final stage in HistoryCatchUpStage.values)
+      stage: (remaining: 60, total: 100),
+  }),
+  stage: HistoryCatchUpStage.prices,
+  day: DateTime(2026, 3, 2),
+);
+
+class _CatchUp extends HistoryCatchUpNotifier {
+  _CatchUp(this.initial);
+  final HistoryCatchUpState initial;
+  final calls = <String>[];
+  @override
+  HistoryCatchUpState build() => initial;
+  @override
+  void pause() {
+    calls.add('pause');
+    state = HistoryCatchUpState(
+      phase: HistoryCatchUpPhase.paused,
+      checked: true,
+      work: state.work,
+    );
+  }
+
+  @override
+  void start() => calls.add('start');
 }
 
 class _FixedClock implements AppClock {
@@ -240,8 +272,7 @@ void main() {
     AppClock? clock,
     FakeTodayNotifier? todayNotifier,
     MarketOverviewNotifier? marketNotifier,
-    HistoryCoverage? coverage,
-    Future<HistoryCoverage> Function(Ref)? coverageFn,
+    _CatchUp? catchUp,
     GoRouter? router,
     List<Override> extraOverrides = const [],
     Widget Function(Widget screen)? wrap,
@@ -266,13 +297,7 @@ void main() {
           return n;
         }),
         if (clock != null) appClockProvider.overrideWithValue(clock),
-        // 預設已補齊（不顯示建置橫幅），個別測試再覆寫
-        historyCoverageProvider.overrideWith(
-          coverageFn ??
-              (ref) => SynchronousFuture(
-                coverage ?? const HistoryCoverage(covered: 10, total: 10),
-              ),
-        ),
+        if (catchUp != null) historyCatchUpProvider.overrideWith(() => catchUp),
         watchlistProvider.overrideWith(() {
           final n = FakeWatchlistNotifier();
           n.initialState = watchlist;
@@ -971,46 +996,6 @@ void main() {
       ),
     ];
 
-    // 接近實機的大盤資料（指數＋走勢、漲跌家數、成交額歷史）：只有漲跌家數
-    // 時舊版儀表板只渲染一小塊，第一屏測試會新舊版面都過、分辨不出來
-    MarketOverviewState realisticMarket() {
-      final history = List.generate(60, (i) => 47000.0 + i * 15);
-      return MarketOverviewState(
-        indices: [
-          TwseMarketIndex(
-            date: DateTime(2026, 9, 24),
-            name: MarketIndexNames.taiex,
-            close: 48024.6,
-            change: -132.69,
-            changePercent: -0.28,
-          ),
-          TwseMarketIndex(
-            date: DateTime(2026, 9, 24),
-            name: MarketIndexNames.tpexIndex,
-            close: 285.3,
-            change: 0.28,
-            changePercent: 0.1,
-          ),
-        ],
-        indexHistory: {MarketIndexNames.taiex: history},
-        advanceDeclineByMarket: const {
-          MarketCode.twse: AdvanceDecline(
-            advance: 408,
-            decline: 667,
-            unchanged: 149,
-          ),
-        },
-        historyTrends: HistoryTrends(
-          turnover: {
-            MarketCode.twse: [
-              for (var i = 0; i < 20; i++)
-                (date: DateTime(2026, 9, 1 + i), value: 7000.0 + i * 10),
-            ],
-          },
-        ),
-      );
-    }
-
     testWidgets('順序：摘要條 → 今日訊號 → 族群排行，完整儀表板不在今日頁', (tester) async {
       // 夠高才能讓三者同時建出來、在同一個捲動位置比較（清單之後的區塊
       // 超出預載範圍就不會建）
@@ -1164,41 +1149,6 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('market-page'), findsOneWidget);
-    });
-
-    // 資料日 9/16、時鐘 9/18 17:00 → 落後 2 個交易日（落後提示）；
-    // 覆蓋率 120/540 → 歷史建置提示。兩條提示是常見的最多情況。
-    testWidgets('🚨 390×844、兩條提示時「今日訊號」標題在第一屏', (tester) async {
-      tester.view.physicalSize = const Size(1170, 2532);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        buildTestWidget(
-          todayState: TodayState(
-            dataDate: DateTime(2026, 9, 16),
-            lastUpdate: DateTime(2026, 9, 16),
-          ),
-          clock: _FixedClock(DateTime(2026, 9, 18, 17)),
-          coverage: const HistoryCoverage(covered: 120, total: 540),
-          marketState: realisticMarket(),
-          // 實機族群排行都有資料（沒資料時是 0 高度，量不到它佔的位置）
-          extraOverrides: withIndustry,
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-      // 族群排行放上畫面後，下一個 frame 才有資料
-      await tester.pump();
-
-      expect(find.byType(DataStaleBanner), findsOneWidget);
-      expect(signalsHeader(), findsOneWidget);
-      expect(find.text('today.historyBuilding'), findsOneWidget);
-      // 底部導覽列約 80pt 會蓋住內容（測試裡沒有 Shell）
-      expect(
-        tester.getBottomLeft(signalsHeader()).dy,
-        lessThanOrEqualTo(844 - 80),
-      );
-      // 族群卡片進場動畫計時器推完
-      await tester.pump(const Duration(seconds: 2));
     });
 
     // 分頁沒有訊號時，空狀態曾用 SliverFillRemaining 撐滿剩下的畫面，族群
@@ -1423,13 +1373,12 @@ void main() {
     });
   });
 
-  // 新安裝要約 18 次更新才補齊一年歷史；這段期間推薦是用不完整的歷史
-  // 算的，原本毫無告知。沒有任何資料時的空狀態也跟「今天沒訊號」同一句。
-  group('全新安裝：建置中', () {
+  // 補過去資料的進度；沒有任何資料時的空狀態不能跟「今天沒訊號」同一句
+  group('全新安裝', () {
     Future<void> pump(
       WidgetTester tester, {
       required DateTime? dataDate,
-      required HistoryCoverage coverage,
+      _CatchUp? catchUp,
       bool isUpdating = false,
     }) async {
       widenViewport(tester);
@@ -1441,70 +1390,49 @@ void main() {
             isUpdating: isUpdating,
           ),
           clock: _FixedClock(DateTime(2026, 9, 18, 17)),
-          coverage: coverage,
+          catchUp: catchUp,
         ),
       );
       await tester.pump(const Duration(seconds: 1));
     }
 
-    testWidgets('🚨 歷史未補齊 → 顯示建置進度', (tester) async {
-      await pump(
-        tester,
-        dataDate: DateTime(2026, 9, 18),
-        coverage: const HistoryCoverage(covered: 120, total: 540),
-      );
-      expect(find.text('today.historyBuilding'), findsOneWidget);
+    testWidgets('正在補過去的資料 → 顯示進度，可以暫停再繼續', (tester) async {
+      final catchUp = _CatchUp(_catchUpRunning);
+      await pump(tester, dataDate: DateTime(2026, 9, 18), catchUp: catchUp);
+      expect(find.byType(HistoryCatchUpBanner), findsOneWidget);
+
+      await tester.tap(find.text('today.catchUp.pause'));
+      await tester.pump();
+      expect(catchUp.calls, ['pause']);
+      await tester.tap(find.text('today.catchUp.resume'));
+      expect(catchUp.calls, ['pause', 'start']);
     });
 
-    testWidgets('只剩零星缺漏（≤ 一輪回補上限）→ 不顯示', (tester) async {
-      await pump(
-        tester,
-        dataDate: DateTime(2026, 9, 18),
-        coverage: const HistoryCoverage(covered: 532, total: 540),
-      );
-      expect(find.text('today.historyBuilding'), findsNothing);
-    });
-
-    testWidgets('已補齊 → 不顯示', (tester) async {
-      await pump(
-        tester,
-        dataDate: DateTime(2026, 9, 18),
-        coverage: const HistoryCoverage(covered: 540, total: 540),
-      );
-      expect(find.text('today.historyBuilding'), findsNothing);
+    testWidgets('不必補 → 不顯示', (tester) async {
+      await pump(tester, dataDate: DateTime(2026, 9, 18));
+      expect(find.byType(HistoryCatchUpBanner), findsNothing);
     });
 
     testWidgets('更新進行中 → 不顯示（進度條已在）', (tester) async {
       await pump(
         tester,
         dataDate: DateTime(2026, 9, 18),
-        coverage: const HistoryCoverage(covered: 120, total: 540),
+        catchUp: _CatchUp(_catchUpRunning),
         isUpdating: true,
       );
-      expect(find.text('today.historyBuilding'), findsNothing);
+      expect(find.byType(HistoryCatchUpBanner), findsNothing);
     });
 
     testWidgets('🚨 完全沒有資料 → 首次建置的空狀態，不是「今日無訊號」', (tester) async {
-      // 股票主檔已同步、價格尚未寫入（0/540）：建置橫幅也不該出現，
-      // 沒資料時由空狀態說明
-      await pump(
-        tester,
-        dataDate: null,
-        coverage: const HistoryCoverage(covered: 0, total: 540),
-      );
+      await pump(tester, dataDate: null, catchUp: _CatchUp(_catchUpRunning));
       expect(find.text('empty.firstBuildIdleTitle'), findsOneWidget);
       expect(find.text('empty.firstBuildStart'), findsOneWidget);
       expect(find.text('empty.noRecommendations'), findsNothing);
-      expect(find.text('today.historyBuilding'), findsNothing);
+      expect(find.byType(HistoryCatchUpBanner), findsNothing);
     });
 
     testWidgets('完全沒有資料且正在跑第一次更新 → 顯示建置中、不給按鈕', (tester) async {
-      await pump(
-        tester,
-        dataDate: null,
-        coverage: const HistoryCoverage(covered: 0, total: 0),
-        isUpdating: true,
-      );
+      await pump(tester, dataDate: null, isUpdating: true);
       expect(find.text('empty.firstBuildRunningTitle'), findsOneWidget);
       expect(find.text('empty.firstBuildStart'), findsNothing);
       // 朗讀文字也不能提到一顆不存在的按鈕
@@ -1516,40 +1444,8 @@ void main() {
       semantics.dispose();
     });
 
-    // 每次 DB 更新都會重算進度；重算期間若當成「沒有進度」，提示會閃掉再出現
-    testWidgets('重算中沿用上一份進度，提示不閃掉', (tester) async {
-      widenViewport(tester);
-      await tester.pumpWidget(
-        buildTestWidget(
-          todayState: TodayState(
-            dataDate: DateTime(2026, 9, 18),
-            lastUpdate: DateTime(2026, 9, 18),
-          ),
-          clock: _FixedClock(DateTime(2026, 9, 18, 17)),
-          coverageFn: (ref) => ref.watch(dataUpdateEpochProvider) == 0
-              ? SynchronousFuture(
-                  const HistoryCoverage(covered: 120, total: 540),
-                )
-              : Completer<HistoryCoverage>().future,
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('today.historyBuilding'), findsOneWidget);
-
-      ProviderScope.containerOf(
-        tester.element(find.byType(TodayScreen)),
-      ).read(dataUpdateEpochProvider.notifier).bump();
-      await tester.pump();
-
-      expect(find.text('today.historyBuilding'), findsOneWidget);
-    });
-
     testWidgets('有資料但今天沒訊號 → 維持原本的「今日無訊號」', (tester) async {
-      await pump(
-        tester,
-        dataDate: DateTime(2026, 9, 18),
-        coverage: const HistoryCoverage(covered: 540, total: 540),
-      );
+      await pump(tester, dataDate: DateTime(2026, 9, 18));
       expect(find.text('empty.noRecommendations'), findsOneWidget);
     });
   });

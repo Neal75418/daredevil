@@ -2,7 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 全 app 通知「資料已寫入新一輪」的單調遞增 epoch counter。
 ///
-/// 用途：每一輪更新完成後 bump（呼叫端見 [DataUpdateEpoch.bump]），依賴
+/// 用途：每一輪更新完成後、一次抓完補到一段落時 bump（呼叫端見
+/// [DataUpdateEpoch.bump]），依賴
 /// `daily_analysis` / `daily_reason` / `daily_price` 的 provider
 /// （scan, watchlist, industryEps, stockDetail）
 /// 用 `ref.listen` 監聽，收到任意值變動就觸發各自的 `loadData()` reload
@@ -25,8 +26,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///    避免多重 reload race（既有 pattern）。個股頁（每檔一個 notifier）只多
 ///    看「這一檔呼叫過 loadData 沒」與「基本面、籌碼、董監各讀過沒」（讀過的
 ///    一起重讀），不看 state 的內容。
-/// 3. **過度頻繁 bump 風險**：只在「一輪更新完成」的時點 bump（見 [DataUpdateEpoch.bump]
-///    的三個呼叫端），避免每筆寫入都 bump。若未來細粒度寫入也想觸發 reload，建議分拆
+/// 3. **過度頻繁 bump 風險**：只在「一輪更新完成」與「一次抓完重新評分、停下來」的
+///    時點 bump（見 [DataUpdateEpoch.bump]），避免每筆寫入都 bump。若未來細粒度寫入也想觸發 reload，建議分拆
 ///    multiple epoch（如 `recommendationsEpoch`、`pricesEpoch`）而非全 app
 ///    一條。
 final dataUpdateEpochProvider = NotifierProvider<DataUpdateEpoch, int>(
@@ -39,7 +40,10 @@ class DataUpdateEpoch extends Notifier<int> {
 
   /// 通知所有 listener「資料已寫入新一輪」。
   ///
-  /// 呼叫端（皆在 today_provider），都不看該輪成敗：
+  /// `history_catch_up_provider`：每次重新評分後，與停下來、不會馬上接著補
+  /// （補完、被擋、按暫停等）時。
+  ///
+  /// `today_provider` 的三處都不看該輪成敗：
   /// - `runUpdate` 等到底層更新回傳後（含 success=false 的失敗輪）
   /// - 逾時後底層更新遲到回傳
   /// - 回前景時偵測到 App 外（launchd CLI 或背景任務）完成的更新——背景

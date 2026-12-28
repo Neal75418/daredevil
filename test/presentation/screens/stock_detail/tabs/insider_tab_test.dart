@@ -166,6 +166,29 @@ void main() {
       expect(find.byType(MetricCard), findsNWidgets(3));
     });
 
+    // 清單放得下 12 個月
+    for (final (months, shown) in [(0, false), (3, true), (12, false)]) {
+      testWidgets('有 $months 個月的持股：${shown ? '說明' : '不說明'}過去的月份會逐月累積', (
+        tester,
+      ) async {
+        widenViewport(tester);
+        final state = const StockDetailState().copyWith(
+          insiderError: months == 0 ? 'x' : null,
+          insiderHistory: [
+            for (var i = 0; i < months; i++)
+              createHolding(date: DateTime(2026, 3 - i, 16), insiderRatio: 25),
+          ],
+        );
+        await tester.pumpWidget(buildTestWidget(state));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text('stockDetail.insiderHistoryAccumulating'),
+          shown ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
     testWidgets('displays insider ratio value', (tester) async {
       widenViewport(tester);
       final state = const StockDetailState().copyWith(insiderHistory: holdings);

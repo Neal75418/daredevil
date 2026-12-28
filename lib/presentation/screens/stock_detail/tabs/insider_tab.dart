@@ -404,6 +404,16 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                 ),
               );
             }),
+            if (displayData.isNotEmpty &&
+                displayData.length < _kMaxDisplayMonths) ...[
+              const SizedBox(height: DesignTokens.spacing8),
+              Text(
+                'stockDetail.insiderHistoryAccumulating'.tr(),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+            ],
           ],
         ),
       ),

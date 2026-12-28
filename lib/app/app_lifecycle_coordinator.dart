@@ -14,15 +14,20 @@ class AppLifecycleCoordinator {
   AppLifecycleCoordinator({
     required Duration staleAfter,
     required this.reload,
-    required this.stopIntraday,
-    required this.startIntraday,
+    required this.onPaused,
+    required this.onResumedFromPause,
     required this.closeDatabase,
     this.onAppVisibilityChanged,
   }) : _reloadPolicy = ForegroundReloadPolicy(staleAfter: staleAfter);
 
   final VoidCallback reload;
-  final VoidCallback stopIntraday;
-  final VoidCallback startIntraday;
+
+  /// 手機切到背景、螢幕關掉：停掉盤中輪詢與補過去的資料。macOS 不會進
+  /// `paused`，失焦或最小化時照常繼續。
+  final VoidCallback onPaused;
+
+  /// 從 [onPaused] 回來
+  final VoidCallback onResumedFromPause;
 
   /// 結束 App 前關好資料庫（為什麼要等它關好，見 `shutDownDatabaseForExit`）
   final Future<void> Function() closeDatabase;
@@ -34,21 +39,19 @@ class AppLifecycleCoordinator {
   final ValueChanged<bool>? onAppVisibilityChanged;
   final ForegroundReloadPolicy _reloadPolicy;
 
-  /// 盤中輪詢是否因 paused 停過（只有停過才在 resumed 重啟：macOS 失焦、
-  /// 手機拉通知列回來都不重啟，免得每次都多一輪 tick）
-  bool _intradayStopped = false;
+  /// 是否因 paused 停過（只有停過才在 resumed 重啟：macOS 失焦、手機拉通知列
+  /// 回來都不重啟，免得盤中輪詢每次都多一輪 tick）
+  bool _isPaused = false;
 
   void onStateChanged(AppLifecycleState state, DateTime now) {
     if (_reloadPolicy.onStateChanged(state, now)) reload();
 
-    // 盤中輪詢只綁 paused：macOS 視窗只是失焦時 app 仍在前景，
-    // 盤中提醒本就該繼續
     if (state == AppLifecycleState.paused) {
-      stopIntraday();
-      _intradayStopped = true;
-    } else if (state == AppLifecycleState.resumed && _intradayStopped) {
-      _intradayStopped = false;
-      startIntraday();
+      _isPaused = true;
+      onPaused();
+    } else if (state == AppLifecycleState.resumed && _isPaused) {
+      _isPaused = false;
+      onResumedFromPause();
     }
 
     onAppVisibilityChanged?.call(isVisible(state));

@@ -41,6 +41,19 @@ mixin AnalysisDaoMixin on $AppDatabase {
         .get();
   }
 
+  /// 最近一次評分的是哪一天；從來沒有評分過時回 null。
+  ///
+  /// 跟最新的行情日可能不同天：上櫃當天的行情已經有了、上市還沒有時，每日
+  /// 更新評的是前一個交易日。
+  Future<DateTime?> getLatestAnalysisDate() async {
+    // 用 customSelect 的原因見 [HeatmapDaoMixin.getLatestFormalPriceDate]
+    final row = await customSelect(
+      'SELECT MAX(date) AS max_date FROM daily_analysis',
+      readsFrom: {dailyAnalysis},
+    ).getSingle();
+    return row.read<DateTime?>('max_date');
+  }
+
   /// 取得股票的分析結果
   Future<DailyAnalysisEntry?> getAnalysis(String symbol, DateTime date) {
     return (select(dailyAnalysis)

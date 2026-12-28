@@ -1,3 +1,5 @@
+import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/default_stocks.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/financial_compare_client.dart';
@@ -19,12 +21,16 @@ import 'package:daredevil/data/repositories/trading_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
 import 'package:daredevil/domain/services/rule_accuracy_service.dart';
 import 'package:daredevil/domain/services/thesis/thesis_monitor_service.dart';
+import 'package:daredevil/domain/services/update/dividend_backfiller.dart';
 import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
+import 'package:daredevil/domain/services/update/historical_price_syncer.dart';
+import 'package:daredevil/domain/services/update/history_catch_up.dart';
+import 'package:daredevil/domain/services/update/market_index_syncer.dart';
 import 'package:daredevil/domain/services/update/news_mention_snapshot_service.dart';
 import 'package:daredevil/domain/services/update_service.dart';
 import 'package:daredevil/domain/services/update_service_deps.dart';
 
-/// 集中組裝 [UpdateService] 與 10+ repository + RuleAccuracyService 依賴。
+/// 集中組裝 [UpdateService]、[HistoryCatchUp] 與 10+ repository + RuleAccuracyService 依賴。
 ///
 /// ## 動機
 ///
@@ -157,6 +163,59 @@ class UpdateServiceFactory {
           mopsClient: mopsClient,
         ),
       ),
+      clock: clock,
+    );
+  }
+
+  /// 一次抓完過去的資料，用跟 [build] 同一套 client 與資料庫；評分交給
+  /// [updateService]。
+  static HistoryCatchUp buildHistoryCatchUp({
+    required AppDatabase database,
+    required TwseClient twseClient,
+    required TpexClient tpexClient,
+    required UpdateService updateService,
+    AppClock clock = const SystemClock(),
+  }) {
+    final mopsClient = MopsClient();
+    return HistoryCatchUp(
+      database: database,
+      prices: HistoricalPriceSyncer(
+        database: database,
+        priceRepository: PriceRepository(
+          database: database,
+          twseClient: twseClient,
+          tpexClient: tpexClient,
+          clock: clock,
+        ),
+      ),
+      revenue: FundamentalRepository(
+        mops: mopsClient,
+        db: database,
+        twse: twseClient,
+        tpex: tpexClient,
+        clock: clock,
+      ),
+      financials: FinancialStatementSyncer(
+        database: database,
+        compareClient: FinancialCompareClient(),
+        mopsClient: mopsClient,
+      ),
+      indices: MarketIndexSyncer(
+        database: database,
+        twseClient: twseClient,
+        tpexClient: tpexClient,
+        clock: clock,
+        requestDelay: const Duration(
+          milliseconds: ApiConfig.historyCatchUpIndexDelayMs,
+        ),
+      ),
+      dividends: DividendBackfiller(
+        database: database,
+        twseClient: twseClient,
+        tpexClient: tpexClient,
+      ),
+      rescore: updateService.rescore,
+      popularStocks: DefaultStocks.popularStocks,
       clock: clock,
     );
   }

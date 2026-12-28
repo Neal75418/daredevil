@@ -49,8 +49,8 @@ import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/market_index_live_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/screens/today/widgets/data_stale_banner.dart';
-import 'package:daredevil/presentation/screens/today/widgets/history_building_banner.dart';
-import 'package:daredevil/presentation/providers/history_coverage_provider.dart';
+import 'package:daredevil/presentation/screens/today/widgets/history_catch_up_banner.dart';
+import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
 import 'package:daredevil/presentation/widgets/pinned_thesis_section.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/widgets/stock_search_delegate.dart';
@@ -824,24 +824,18 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           },
         ),
 
-        // 歷史資料建置中：新安裝約十多次更新才補齊一年歷史，期間訊號以不完整
-        // 歷史計算。沒有任何資料時改由空狀態說明；更新中不顯示（進度條已在）。
+        // 補過去資料的進度。沒有任何資料時由空狀態說明；更新中不顯示（進度條
+        // 已在）。
         Consumer(
           builder: (context, ref, _) {
-            final hasData = ref.watch(
-              todayProvider.select((s) => s.dataDate != null),
+            final hidden = ref.watch(
+              todayProvider.select((s) => s.dataDate == null || s.isUpdating),
             );
-            final isUpdating = ref.watch(
-              todayProvider.select((s) => s.isUpdating),
-            );
-            // .value 而非 .asData：重算中沿用上一份，提示不會閃掉
-            final coverage = ref.watch(historyCoverageProvider).value;
-            if (!hasData ||
-                isUpdating ||
-                coverage == null ||
-                !coverage.isBuilding) {
+            final catchUp = ref.watch(historyCatchUpProvider);
+            if (hidden || catchUp.phase == HistoryCatchUpPhase.idle) {
               return const SliverToBoxAdapter(child: SizedBox.shrink());
             }
+            final notifier = ref.read(historyCatchUpProvider.notifier);
             return SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -850,7 +844,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   DesignTokens.spacing16,
                   DesignTokens.spacing4,
                 ),
-                child: HistoryBuildingBanner(coverage: coverage),
+                child: HistoryCatchUpBanner(
+                  state: catchUp,
+                  onPause: notifier.pause,
+                  onStart: notifier.start,
+                ),
               ),
             );
           },

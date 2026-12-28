@@ -84,6 +84,7 @@ class UpdateService {
          institutionalRepository: repositories.institutional,
          shareholdingRepository: repositories.shareholding,
          insiderRepository: repositories.insider,
+         clock: clock,
        ),
        _candidateSelector = CandidateSelector(
          database: database,
@@ -272,6 +273,21 @@ class UpdateService {
     }
   }
 
+  /// 用資料庫裡現有的資料重新評分 [date]，不抓任何東西：補進歷史之後用。
+  ///
+  /// 有更新在跑時不做、回傳 false：那一輪自己會評分。
+  Future<bool> rescore(DateTime date) async {
+    if (_activeUpdate != null) return false;
+    await _analyzeStocks(
+      date: date,
+      candidates: await _candidateSelector.filterCandidates(
+        date: date,
+        marketCandidates: const [],
+      ),
+    );
+    return true;
+  }
+
   /// 實際執行更新邏輯（由 [runDailyUpdate] 的鎖保護）
   Future<UpdateResult> _executeUpdate({
     DateTime? forDate,
@@ -368,8 +384,9 @@ class UpdateService {
       // 步驟 7-8：執行分析
       ctx.reportProgress(7, 10, '執行分析');
       final scoredStocks = await _analyzeStocks(
-        ctx: ctx,
+        date: ctx.normalizedDate,
         candidates: candidates,
+        onProgress: (message) => ctx.reportProgress(7, 10, message),
       );
       result.stocksAnalyzed = scoredStocks.length;
 
@@ -1166,13 +1183,11 @@ class UpdateService {
   }
 
   Future<List<ScoredStock>> _analyzeStocks({
-    required _UpdateContext ctx,
+    required DateTime date,
     required List<String> candidates,
+    void Function(String message)? onProgress,
   }) async {
-    final batchData = await _batchDataLoader.loadBatchData(
-      ctx.normalizedDate,
-      candidates,
-    );
+    final batchData = await _batchDataLoader.loadBatchData(date, candidates);
 
     // 自選股即使當日零訊號也要留下分析列——畫面上一定看得到那張卡，沒有列
     // 就整張空白（無評分、無標籤、無趨勢），使用者分不出「今日沒訊號」與
@@ -1184,10 +1199,10 @@ class UpdateService {
 
     // 當日舊資料的清除已移入 ScoringService 的寫入 transaction
     // （clear-then-write 原子化，避免中斷留下當日分析真空）
-    ctx.reportProgress(7, 10, '分析中 (${candidates.length} 檔)');
+    onProgress?.call('分析中 (${candidates.length} 檔)');
     final scoredStocks = await _scoring.scoreStocksInIsolate(
       candidates: candidates,
-      date: ctx.normalizedDate,
+      date: date,
       batchData: batchData,
       watchlistSymbols: watchlistSymbols,
     );

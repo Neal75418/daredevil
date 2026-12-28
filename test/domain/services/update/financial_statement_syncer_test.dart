@@ -378,6 +378,50 @@ void main() {
       expect(compare.epsRequested.toSet(), hasLength(500));
     });
 
+    test('喊停後不再查下一批，已寫的留著', () async {
+      final symbols = [
+        for (var i = 0; i <= ApiConfig.financialBatchSize; i++) '${1001 + i}',
+      ];
+      await addStocks(symbols);
+      siteHas(symbols, [q1, q2]);
+      await addReports({for (final s in symbols) s: 2000}, quarter: 2);
+
+      final companies = await syncer.syncMissingIncome(
+        date: tradeDate,
+        shouldStop: () => compare.calls.isNotEmpty,
+      );
+
+      expect(companies, ApiConfig.financialBatchSize);
+      expect(await stored(symbols.first), isNotEmpty);
+      expect(await stored(symbols.last), isEmpty);
+    });
+
+    test('指定批數上限：網站還查不到的公司不會佔住後面的，進度一批一批回報', () async {
+      const perRun =
+          ApiConfig.financialBatchSize * ApiConfig.financialMaxBatchesPerRun;
+      const total = perRun + 30;
+      final symbols = [for (var i = 0; i < total; i++) '${2000 + i}'];
+      await addStocks(symbols);
+      await addReports({symbols.last: 2000}, quarter: 2);
+      // 前面的都還查不到
+      siteHas(symbols.skip(perRun).toList(), [q1, q2]);
+      final progress = <(int, int)>[];
+
+      final companies = await syncer.syncMissingIncome(
+        date: tradeDate,
+        maxBatches: 1 << 30,
+        onProgress: (done, total) => progress.add((done, total)),
+      );
+
+      expect(companies, 30);
+      expect(await stored(symbols.last), isNotEmpty);
+      expect(progress, [
+        for (var i = 1; i <= ApiConfig.financialMaxBatchesPerRun; i++)
+          (i * ApiConfig.financialBatchSize, total),
+        (total, total),
+      ]);
+    });
+
     group('跟官方累計淨利核對', () {
       final five = ['1101', '1102', '1103', '1104', '1108'];
 

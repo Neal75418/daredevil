@@ -31,6 +31,20 @@ void main() {
       await insertTestStocks();
     });
 
+    test('getLatestAnalysisDate：最近一次評分的那一天，沒有評分過回 null', () async {
+      expect(await db.getLatestAnalysisDate(), isNull);
+      for (final day in [DateTime(2026, 12, 23), DateTime(2026, 12, 22)]) {
+        await db.insertAnalysis(
+          DailyAnalysisCompanion.insert(
+            symbol: '2330',
+            date: day,
+            trendState: 'UP',
+          ),
+        );
+      }
+      expect(await db.getLatestAnalysisDate(), DateTime(2026, 12, 23));
+    });
+
     group('getAnalysisForDate', () {
       test('returns analyses sorted by score descending', () async {
         await db.insertAnalysis(

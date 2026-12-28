@@ -10,7 +10,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/update/history_coverage.dart';
 
 /// 「歷史資料補齊」的定義只能有一份：回補（HistoricalPriceSyncer）決定要
-/// 補哪些（日, 市場），今日頁的建置進度也要用同一份判斷，兩邊才不會一個說
+/// 補哪些（日, 市場），一次抓完（HistoryCatchUp）也要用同一份判斷，兩邊才不會一個說
 /// 補齊了、另一個還在補。
 class MockAppDatabase extends Mock implements AppDatabase {}
 
@@ -87,7 +87,7 @@ void main() {
   });
 
   group('HistoryCoverage', () {
-    test('全缺 → 0%，約需「缺漏數 ÷ 單次上限」次更新', () {
+    test('全缺', () {
       final c = HistoryCoverage.from(
         endDay: endDay,
         thresholds: thresholds,
@@ -96,63 +96,26 @@ void main() {
       final total = tradingDaysInWindow().length * 2;
       expect(c.total, total);
       expect(c.covered, 0);
-      expect(c.isComplete, isFalse);
-      expect(
-        c.remainingRuns,
-        (total / ApiConfig.historicalMarketDayMaxCallsPerRun).ceil(),
-      );
+      expect(c.missing, total);
     });
 
-    test('全部補齊 → 完成、剩 0 次', () {
+    test('全部補齊', () {
       final c = HistoryCoverage.from(
         endDay: endDay,
         thresholds: thresholds,
         dayCounts: countsFor(tradingDaysInWindow()),
       );
-      expect(c.isComplete, isTrue);
-      expect(c.remainingRuns, 0);
-      expect(c.percent, 100);
+      expect(c.total, tradingDaysInWindow().length * 2);
+      expect(c.missing, 0);
     });
 
-    test('百分比無條件捨去：差一點補齊時不會顯示成 100%', () {
-      final days = tradingDaysInWindow();
-      final counts = countsFor(days);
-      counts[MarketCode.twse]![DateContext.formatYmd(days.last)] = 0;
-      final c = HistoryCoverage.from(
-        endDay: endDay,
-        thresholds: thresholds,
-        dayCounts: counts,
-      );
-      expect(c.isComplete, isFalse);
-      expect(c.percent, 99);
-      expect(c.remainingRuns, 1);
-    });
-
-    // 日曆漏標的臨時停市日（颱風；2026-07-13 一次補進 4 天），官方端點回
-    // 0 筆，那個（日, 市場）永遠補不齊。不容忍的話已補齊的使用者會常駐看到
-    // 「99%（約再 1 次更新）」長達 13 個月。容忍量＝一輪回補上限：新安裝時
-    // 缺上百個照樣顯示；零星幾天不顯示。
-    test('🚨 缺漏在一輪回補上限內 → 不算建置中（容忍日曆漏標的停市日）', () {
-      const limit = ApiConfig.historicalMarketDayMaxCallsPerRun;
-      expect(
-        const HistoryCoverage(covered: 540 - limit, total: 540).isBuilding,
-        isFalse,
-      );
-      expect(
-        const HistoryCoverage(covered: 540 - limit - 1, total: 540).isBuilding,
-        isTrue,
-      );
-      expect(const HistoryCoverage(covered: 0, total: 0).isBuilding, isFalse);
-    });
-
-    test('沒有任何市場（股票主檔尚未同步）→ 視為 0/0，未完成', () {
+    test('沒有任何市場（股票主檔尚未同步）→ 0/0', () {
       final c = HistoryCoverage.from(
         endDay: endDay,
         thresholds: const {},
         dayCounts: const {},
       );
       expect(c.total, 0);
-      expect(c.isComplete, isFalse, reason: '主檔都還沒有，不能說「已補齊」');
     });
   });
 
@@ -209,7 +172,7 @@ void main() {
     });
 
     // 資料是當天的（收盤後已更新）時，窗口仍與回補一致、右端是今天：
-    // 回補還會去補的最舊那天，進度也得算它缺。
+    // 回補還會去補的最舊那天，這裡也得算它缺。
     test('資料是當天的 → 窗口右端仍是今天（與回補同一個窗）', () async {
       when(
         () => db.getStocksByMarket(MarketCode.twse),
@@ -248,7 +211,7 @@ void main() {
     });
 
     // 資料只是落後幾天（更新失敗／尚未跑）時，最近幾天的 0 筆不是「歷史沒
-    // 補齊」——那是落後提示的事。窗口右端取資料日，建置進度只管歷史深度。
+    // 補齊」——那是落後提示的事。窗口右端取資料日，這裡只管歷史深度。
     test('🚨 窗口以資料日為右端：資料落後的近幾天不算歷史缺漏', () async {
       when(
         () => db.getStocksByMarket(MarketCode.twse),
@@ -284,7 +247,70 @@ void main() {
         dataDate: DateTime(2026, 9, 17),
       );
 
-      expect(c.isComplete, isTrue);
+      expect(c.total, greaterThan(200));
+      expect(c.missing, 0);
+    });
+  });
+
+  group('loadLatestCompleteDay（真的資料庫）', () {
+    late AppDatabase db;
+    final from = DateTime(2026, 12, 21);
+    final to = DateTime(2026, 12, 24, 15);
+
+    setUp(() async {
+      db = AppDatabase.forTesting();
+      await db.upsertStocks([
+        for (final (symbol, market) in [
+          ('2330', MarketCode.twse),
+          ('2317', MarketCode.twse),
+          ('2454', MarketCode.twse),
+          ('6488', MarketCode.tpex),
+        ])
+          StockMasterCompanion.insert(
+            symbol: symbol,
+            name: symbol,
+            market: market,
+          ),
+      ]);
+    });
+    tearDown(() => db.close());
+
+    Future<void> add(int day, List<String> symbols) => db.insertPrices([
+      for (final symbol in symbols)
+        DailyPriceCompanion.insert(
+          symbol: symbol,
+          date: DateTime(2026, 12, day),
+        ),
+    ]);
+
+    test('最新的一天有一個市場沒到齊：用前一天', () async {
+      await add(22, ['2330', '2317', '6488']);
+      await add(23, ['2330', '2317', '6488']);
+      // 上市三檔，要兩檔才算齊
+      await add(24, ['2330', '6488']);
+      expect(
+        await loadLatestCompleteDay(db, from: from, to: to),
+        DateTime(2026, 12, 23),
+      );
+      await add(24, ['2317']);
+      expect(
+        await loadLatestCompleteDay(db, from: from, to: to),
+        DateTime(2026, 12, 24),
+      );
+    });
+
+    test('頭尾兩天都算，範圍外的不算', () async {
+      await add(18, ['2330', '2317', '6488']);
+      expect(await loadLatestCompleteDay(db, from: from, to: to), isNull);
+      await add(25, ['2330', '2317', '6488']);
+      expect(await loadLatestCompleteDay(db, from: from, to: to), isNull);
+      await add(21, ['2330', '2317', '6488']);
+      expect(await loadLatestCompleteDay(db, from: from, to: to), from);
+      await add(24, ['2330', '2317', '6488']);
+      expect(
+        await loadLatestCompleteDay(db, from: from, to: to),
+        DateTime(2026, 12, 24),
+      );
     });
   });
 }
