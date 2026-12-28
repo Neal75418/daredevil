@@ -228,9 +228,14 @@ class AppTheme {
       // 標籤
       chipTheme: ChipThemeData(
         backgroundColor: _cardDarkSurface,
-        labelStyle: const TextStyle(
+        labelStyle: TextStyle(
           fontSize: 12,
-          color: SemanticColors.darkTextPrimary,
+          // 選中時的底色是實心品牌藍，淺灰字疊上去只有 2.31:1
+          color: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? QualityColors.onBrand
+                : SemanticColors.darkTextPrimary,
+          ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         shape: RoundedRectangleBorder(
@@ -352,6 +357,14 @@ class AppTheme {
         indicatorColor: primaryColor.withValues(alpha: 0.15),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 70,
+        // 選中的圖示未指定時是白色（配實心底用的 onSecondaryContainer），
+        // 疊在上面的淡藍底只有 1.14:1
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const IconThemeData(color: Color(0xFF1A1A2E));
+          }
+          return const IconThemeData(color: Color(0xFF666680));
+        }),
       ),
 
       // 按鈕
@@ -398,6 +411,9 @@ class AppTheme {
       chipTheme: ChipThemeData(
         backgroundColor: _surfaceLight,
         selectedColor: primaryColor.withValues(alpha: 0.15),
+        // 選中時的勾與 ✕ 未指定時也是白色，理由同底部導航的 iconTheme
+        checkmarkColor: const Color(0xFF1A1A2E),
+        deleteIconColor: const Color(0xFF666680),
         labelStyle: const TextStyle(
           fontSize: 12,
           color: Color(0xFF1A1A2E), // Ensure visible text in light mode

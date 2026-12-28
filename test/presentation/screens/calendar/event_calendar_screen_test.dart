@@ -1,9 +1,11 @@
 import 'package:easy_localization/easy_localization.dart' show DateFormat;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
 import 'package:daredevil/presentation/screens/calendar/event_calendar_screen.dart';
@@ -308,10 +310,13 @@ void main() {
 
       // 預設全部類型全選會恆常呈彩虹，故兩態 label 皆不得著類型色、
       // avatar 一律為小色點（識別靠色點、選取靠底色＋勾勾）
+      final scheme = Theme.of(
+        tester.element(find.byType(FilterChip).first),
+      ).colorScheme;
       for (final chip in chips) {
         expect(
           chip.labelStyle?.color,
-          isNull,
+          scheme.onSurface,
           reason: 'chip label 不著類型色（選中與否皆同）',
         );
         expect(
@@ -326,6 +331,36 @@ void main() {
         reason: 'exDividend 應為唯一未選中',
       );
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('類型篩選鈕選中時文字看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestWidget(
+            calendarState: EventCalendarState(
+              selectedEventTypes: EventType.values.toSet(),
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        final chip = find.byType(FilterChip).first;
+        final ink = tester.widget<Ink>(
+          find.descendant(of: chip, matching: find.byType(Ink)),
+        );
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(of: chip, matching: find.byType(RichText)).first,
+        );
+        expect(
+          ColorContrast.ratio(
+            text.text.style!.color!,
+            (ink.decoration! as ShapeDecoration).color!,
+          ),
+          greaterThanOrEqualTo(4.5),
+        );
+      });
+    }
 
     testWidgets('wide viewport uses taller calendar rows', (tester) async {
       widenViewport(tester);

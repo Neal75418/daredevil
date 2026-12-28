@@ -634,7 +634,11 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
                   shape: BoxShape.circle,
                 ),
               ),
-              labelStyle: const TextStyle(fontSize: 12),
+              // 這裡的選中底色跟主題不同，字色也要自己指定
+              labelStyle: TextStyle(
+                fontSize: 12,
+                color: theme.colorScheme.onSurface,
+              ),
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),

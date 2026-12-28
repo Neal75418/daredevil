@@ -21,6 +21,7 @@ import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_reg
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/app/background_update_service.dart';
 import 'package:daredevil/core/constants/reason_type.dart';
+import 'package:daredevil/core/constants/sentry_config.dart';
 import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
@@ -91,10 +92,8 @@ void main() async {
         AppLogger.warning('Main', '快取預熱失敗（不影響使用）', error);
       });
 
-  // Sentry DSN 由 --dart-define=SENTRY_DSN=xxx 編譯時注入
-  const sentryDsn = String.fromEnvironment('SENTRY_DSN');
-
-  if (sentryDsn.isNotEmpty) {
+  // 同意免責聲明（裡面寫明會送出什麼）之後才送，從同意後的下次開啟起
+  if (reportsToSentry && isDisclaimerAccepted) {
     await SentryFlutter.init((options) {
       options.dsn = sentryDsn;
       options.environment = kDebugMode ? 'development' : 'production';

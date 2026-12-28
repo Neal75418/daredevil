@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/news/heat_calculator.dart';
@@ -93,6 +95,20 @@ void main() {
     tester.view.physicalSize = const Size(5000, 8000);
     addTearDown(() => tester.view.resetPhysicalSize());
   }
+
+  /// 第一個篩選鈕（預設選中）實際畫出來的字色
+  Color firstChipTextColor(WidgetTester tester) => tester
+      .renderObject<RenderParagraph>(
+        find
+            .descendant(
+              of: find.byType(FilterChip).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      )
+      .text
+      .style!
+      .color!;
 
   Widget buildTestWidget({
     NewsState? newsState,
@@ -221,31 +237,33 @@ void main() {
       expect(find.byType(FilterChip), findsNothing);
     });
 
-    testWidgets('淺色主題選中的來源標籤文字色為 onSurface（非 onSecondaryContainer）', (
-      tester,
-    ) async {
-      // chipTheme.selectedColor（淺色主題）是 primaryColor 疊 15% alpha
-      // 於白之上的淡色，非實心 secondaryContainer；onSecondaryContainer
-      // 對這個合成色對比不足（見 test/core/theme/app_theme_surfaces_test.dart
-      // 的疊色守門測試），故選中標籤文字必須是 onSurface。
-      widenViewport(tester);
-      final newsItems = [
-        createNewsItem(source: '鉅亨網', publishedAt: DateTime.now()),
-      ];
-      await tester.pumpWidget(
-        buildTestWidget(newsState: NewsState(allNews: newsItems)),
-      );
-      await tester.pump(const Duration(seconds: 1));
+    // 字色要跟著選中底色換：淺色主題是淡藍底，深色主題是實心品牌藍
+    for (final (brightness, scheme) in [
+      (Brightness.light, AppTheme.lightTheme.colorScheme),
+      (Brightness.dark, AppTheme.darkTheme.colorScheme),
+    ]) {
+      testWidgets('選中的來源標籤字色跟著底色（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        final newsItems = [
+          createNewsItem(source: '鉅亨網', publishedAt: DeviceTime.now()),
+        ];
+        await tester.pumpWidget(
+          buildTestWidget(
+            newsState: NewsState(allNews: newsItems),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
 
-      // NewsSource.all 恆為第一個顯示的 chip，且預設為選中來源
-      final allChip = tester.widget<FilterChip>(find.byType(FilterChip).first);
-      final labelColor = allChip.labelStyle?.color;
-      expect(labelColor, AppTheme.lightTheme.colorScheme.onSurface);
-      expect(
-        labelColor,
-        isNot(AppTheme.lightTheme.colorScheme.onSecondaryContainer),
-      );
-    });
+        // NewsSource.all 恆為第一個顯示的 chip，且預設為選中來源
+        expect(
+          firstChipTextColor(tester),
+          brightness == Brightness.light
+              ? scheme.onSurface
+              : scheme.onSecondaryContainer,
+        );
+      });
+    }
 
     testWidgets('refreshing with existing news keeps list, no shimmer', (
       tester,

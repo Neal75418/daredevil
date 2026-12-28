@@ -26,12 +26,13 @@ void main() {
       expect(find.byType(PageView), findsOneWidget);
     });
 
-    testWidgets('shows first page icons', (tester) async {
+    testWidgets('第一頁是搜尋清單的圖示，不用 ✦（auto_awesome）', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(buildTestApp(const OnboardingScreen()));
       await tester.pump();
 
-      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+      expect(find.byIcon(Icons.manage_search), findsOneWidget);
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
     });
 
     testWidgets('shows page indicators', (tester) async {

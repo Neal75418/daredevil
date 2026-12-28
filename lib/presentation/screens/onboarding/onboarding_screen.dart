@@ -64,7 +64,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 onPageChanged: (page) => setState(() => _currentPage = page),
                 children: [
                   _OnboardingPage(
-                    icon: Icons.auto_awesome,
+                    icon: Icons.manage_search,
                     iconColor: theme.colorScheme.primary,
                     title: 'onboarding.step1Title'.tr(),
                     description: 'onboarding.step1Desc'.tr(),

@@ -61,8 +61,7 @@ Future<void> completeOnboarding() async {
   _onboardingComplete = true;
 }
 
-/// 目前快取的免責同意狀態（供測試驗證 [initOnboardingStatus] 有讀到）
-@visibleForTesting
+/// 目前快取的免責同意狀態；[initOnboardingStatus] 讀完才準
 bool get isDisclaimerAccepted => _disclaimerAccepted;
 
 /// 記錄使用者已同意免責聲明（持久化 + 更新快取）。

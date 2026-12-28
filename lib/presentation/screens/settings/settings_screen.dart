@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:daredevil/app/background_update_service.dart';
+import 'package:daredevil/core/constants/sentry_config.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
+import 'package:daredevil/presentation/screens/onboarding/disclaimer_screen.dart';
 import 'package:daredevil/presentation/screens/settings/widgets/data_management_tile.dart';
 import 'package:daredevil/presentation/widgets/common/radio_selection_dialog.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
@@ -28,7 +30,9 @@ const _supportedLocales = [
 
 /// 設定畫面
 class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.sendsReports = reportsToSentry});
+
+  final bool sendsReports;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -453,12 +457,9 @@ class SettingsScreen extends ConsumerWidget {
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: DesignTokens.spacing8),
-        for (final key in const [
+        for (final key in [
           'disclaimer.intro',
-          'disclaimer.point1',
-          'disclaimer.point2',
-          'disclaimer.point3',
-          'disclaimer.point4',
+          ...DisclaimerScreen.points(sendsReports: sendsReports),
         ]) ...[
           Text(key.tr(), style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: DesignTokens.spacing4),

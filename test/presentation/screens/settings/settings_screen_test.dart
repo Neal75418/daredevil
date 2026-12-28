@@ -79,6 +79,7 @@ void main() {
   Widget buildTestWidget({
     SettingsState? settingsState,
     Brightness brightness = Brightness.light,
+    bool sendsReports = false,
   }) {
     final s = settingsState ?? const SettingsState();
     return ProviderScope(
@@ -103,7 +104,7 @@ void main() {
             theme: brightness == Brightness.light
                 ? AppTheme.lightTheme
                 : AppTheme.darkTheme,
-            home: const Scaffold(body: SettingsScreen()),
+            home: Scaffold(body: SettingsScreen(sendsReports: sendsReports)),
           ),
         ),
       ),
@@ -153,6 +154,18 @@ void main() {
       ]) {
         expect(find.text(key), findsOneWidget, reason: key);
       }
+      expect(find.text('disclaimer.reports'), findsNothing);
+    });
+
+    testWidgets('🚨 會送資料到 Sentry 的安裝檔，「關於」也要寫明', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(buildTestWidget(sendsReports: true));
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.byIcon(Icons.info_outline_rounded));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('disclaimer.reports'), findsOneWidget);
     });
 
     testWidgets('shows warning badges switch as enabled', (tester) async {

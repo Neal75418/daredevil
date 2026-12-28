@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/market_codes.dart';
@@ -89,6 +90,20 @@ void main() {
   }
 
   FakeScanNotifier? lastScanNotifier;
+
+  /// 第一個篩選鈕（預設選中）實際畫出來的字色
+  Color firstChipTextColor(WidgetTester tester) => tester
+      .renderObject<RenderParagraph>(
+        find
+            .descendant(
+              of: find.byType(FilterChip).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      )
+      .text
+      .style!
+      .color!;
 
   Widget buildTestWidget({
     ScanState? scanState,
@@ -212,35 +227,26 @@ void main() {
     testWidgets('淺色主題選中的「全部」標籤文字色為 onSurface（非 onSecondaryContainer）', (
       tester,
     ) async {
-      // chipTheme.selectedColor（淺色主題）是 primaryColor 疊 15% alpha
-      // 於白之上的淡色，非實心 secondaryContainer；onSecondaryContainer
-      // 對這個合成色對比不足（見 app_theme_surfaces_test.dart 的疊色
-      // 守門測試），故選中標籤文字必須是 onSurface，不能退回
-      // onSecondaryContainer。
+      // 淺色主題的選中底色是淡藍，不是實心 secondaryContainer；字色由
+      // chipTheme 決定（對比見 selected_state_contrast_test.dart）
       widenViewport(tester);
       await tester.pumpWidget(buildTestWidget()); // 預設 filter = all（選中）
       await tester.pump(const Duration(seconds: 1));
 
-      final allChip = tester.widget<FilterChip>(find.byType(FilterChip).first);
-      final labelColor = allChip.labelStyle?.color;
-      expect(labelColor, AppTheme.lightTheme.colorScheme.onSurface);
       expect(
-        labelColor,
-        isNot(AppTheme.lightTheme.colorScheme.onSecondaryContainer),
+        firstChipTextColor(tester),
+        AppTheme.lightTheme.colorScheme.onSurface,
       );
     });
 
-    testWidgets('深色主題選中的「全部」標籤文字色維持 onSecondaryContainer', (tester) async {
-      // 深色主題 chipTheme 沒覆寫 selectedColor，落回 M3 預設實心
-      // secondaryContainer，onSecondaryContainer 對它本來就合格
-      // （6.97:1），不應被本次修復意外改動。
+    testWidgets('深色主題選中的「全部」標籤文字色為 onSecondaryContainer', (tester) async {
+      // 深色主題的選中底色是實心 secondaryContainer
       widenViewport(tester);
       await tester.pumpWidget(buildTestWidget(brightness: Brightness.dark));
       await tester.pump(const Duration(seconds: 1));
 
-      final allChip = tester.widget<FilterChip>(find.byType(FilterChip).first);
       expect(
-        allChip.labelStyle?.color,
+        firstChipTextColor(tester),
         AppTheme.darkTheme.colorScheme.onSecondaryContainer,
       );
     });

@@ -137,7 +137,7 @@ class _EventDetailSheetState extends ConsumerState<EventDetailSheet> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.auto_awesome,
+                        Icons.sync,
                         size: 14,
                         color: theme.colorScheme.outline,
                       ),

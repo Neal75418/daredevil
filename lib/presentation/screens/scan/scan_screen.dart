@@ -225,16 +225,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// 篩選標籤列：全部 / 目前篩選 / 產業 / 更多篩選
   Widget _buildFilterChips(BuildContext context, ScanState state) {
     final theme = Theme.of(context);
-    // FilterChip 選中時的底色是 chipTheme.selectedColor，不是 M3 預設的實心
-    // secondaryContainer——深色主題沒覆寫它，落回實心 secondaryContainer，
-    // onSecondaryContainer 正確（6.97:1）；淺色主題覆寫成
-    // primaryColor@15% 疊白的淡藍色（見 app_theme.dart chipTheme），
-    // onSecondaryContainer 對這個合成色只有 1.14:1（幾乎看不見），故淺色
-    // 主題改用 onSurface（chipTheme.labelStyle 預設色，對淡藍合成色
-    // 15.01:1）。
-    final selectedLabelColor = context.isDark
-        ? theme.colorScheme.onSecondaryContainer
-        : theme.colorScheme.onSurface;
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -248,11 +238,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             // 「全部」標籤
             FilterChip(
               label: Text(ScanFilter.all.labelKey.tr()),
-              labelStyle: TextStyle(
-                color: state.filter == ScanFilter.all
-                    ? selectedLabelColor
-                    : theme.colorScheme.onSurface,
-              ),
               selected: state.filter == ScanFilter.all,
               onSelected: (_) {
                 HapticFeedback.selectionClick();

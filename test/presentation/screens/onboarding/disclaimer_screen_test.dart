@@ -14,8 +14,15 @@ void main() {
     await setupTestLocalization();
   });
 
-  Future<void> pump(WidgetTester tester, VoidCallback onAccept) => tester
-      .pumpWidget(MaterialApp(home: DisclaimerScreen(onAccept: onAccept)));
+  Future<void> pump(
+    WidgetTester tester,
+    VoidCallback onAccept, {
+    bool sendsReports = false,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      home: DisclaimerScreen(onAccept: onAccept, sendsReports: sendsReports),
+    ),
+  );
 
   testWidgets('列出全部四點聲明', (tester) async {
     await pump(tester, () {});
@@ -28,6 +35,16 @@ void main() {
     ]) {
       expect(find.text(key), findsOneWidget, reason: key);
     }
+  });
+
+  testWidgets('🚨 會送資料到 Sentry 的安裝檔要寫明，不會送的不寫', (tester) async {
+    await pump(tester, () {}, sendsReports: true);
+    expect(find.text('disclaimer.point4'), findsOneWidget);
+    expect(find.text('disclaimer.reports'), findsOneWidget);
+
+    await pump(tester, () {});
+    expect(find.text('disclaimer.point4'), findsOneWidget);
+    expect(find.text('disclaimer.reports'), findsNothing);
   });
 
   testWidgets('按下同意才回呼', (tester) async {
@@ -64,7 +81,7 @@ void main() {
             home: MediaQuery.withClampedTextScaling(
               minScaleFactor: 2,
               maxScaleFactor: 2,
-              child: DisclaimerScreen(onAccept: () {}),
+              child: DisclaimerScreen(onAccept: () {}, sendsReports: true),
             ),
           ),
         ),
@@ -77,6 +94,7 @@ void main() {
       findsOneWidget,
       reason: '前提：真實翻譯已載入',
     );
+    expect(find.textContaining('Sentry'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

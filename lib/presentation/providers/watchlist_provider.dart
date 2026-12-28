@@ -569,7 +569,7 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
       await _reloadGroups();
       return id;
     } catch (e) {
-      AppLogger.warning('WatchlistNotifier', '建立分組失敗: $name', e);
+      AppLogger.warning('WatchlistNotifier', '建立分組失敗', e);
       state = state.copyWith(error: ErrorDisplay.message(e));
       return null;
     }
