@@ -117,7 +117,7 @@ void main() {
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     });
 
-    testWidgets('較上月增減是空值 → 顯示 -（outline 色），不顯示 0 股', (tester) async {
+    testWidgets('較上月增減是空值 → 顯示 -（次要文字色），不顯示 0 股', (tester) async {
       widenViewport(tester);
       await pumpSection(
         tester,
@@ -126,10 +126,10 @@ void main() {
 
       expect(find.text('-'), findsOneWidget);
       final dash = tester.widget<Text>(find.text('-'));
-      final outline = Theme.of(
+      final secondary = Theme.of(
         tester.element(find.text('-')),
-      ).colorScheme.outline;
-      expect(dash.style?.color, outline);
+      ).colorScheme.onSurfaceVariant;
+      expect(dash.style?.color, secondary);
       expect(
         find.byWidgetPredicate(
           (w) => w is Text && (w.data?.startsWith('0') ?? false),

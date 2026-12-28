@@ -722,7 +722,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                   _openStockDetail(stock.symbol);
                 },
                 backgroundColor: Theme.of(context).colorScheme.primary,
-                foregroundColor: Colors.white,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
                 icon: Icons.visibility_outlined,
                 label: 'scan.view'.tr(),
                 borderRadius: const BorderRadius.only(
@@ -745,7 +745,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 backgroundColor: stock.isInWatchlist
                     ? AppTheme.errorColor
                     : Colors.amber,
-                foregroundColor: Colors.white,
+                foregroundColor: stock.isInWatchlist
+                    ? Colors.white
+                    : Colors.black,
                 icon: stock.isInWatchlist ? Icons.star_outline : Icons.star,
                 label: stock.isInWatchlist
                     ? 'scan.remove'.tr()

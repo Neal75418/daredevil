@@ -249,9 +249,7 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
                   Text(
                     'stockDetail.currentPrice'.tr(),
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.onPrimaryContainer.withValues(
-                        alpha: 0.7,
-                      ),
+                      color: theme.colorScheme.onPrimaryContainer,
                     ),
                   ),
                   Text(
@@ -285,20 +283,20 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
             Icon(
               Icons.notifications_off_outlined,
               size: 48,
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: DesignTokens.spacing12),
             Text(
               'alert.noAlerts'.tr(),
               style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: DesignTokens.spacing4),
             Text(
               'alert.noAlertsHint'.tr(),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
             ),
@@ -320,7 +318,12 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
       child: Center(
         child: Column(
           children: [
-            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+            Icon(
+              Icons.error_outline,
+              size: 48,
+              // 主題沒有另外設 errorContainer，它就是 error 本身
+              color: theme.colorScheme.onErrorContainer,
+            ),
             const SizedBox(height: DesignTokens.spacing12),
             Text(
               error,
@@ -331,6 +334,9 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
             ),
             const SizedBox(height: DesignTokens.spacing12),
             TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onErrorContainer,
+              ),
               onPressed: () {
                 ref.read(priceAlertProvider.notifier).clearError();
                 ref.read(priceAlertProvider.notifier).loadAlerts();
@@ -427,14 +433,14 @@ class _AlertsTabState extends ConsumerState<AlertsTab> {
               alertType.icon,
               color: alert.isActive
                   ? theme.colorScheme.onPrimaryContainer
-                  : theme.colorScheme.outline,
+                  : theme.colorScheme.onSurfaceVariant,
             ),
           ),
           title: Text(
             description,
             style: TextStyle(
               fontWeight: FontWeight.w500,
-              color: alert.isActive ? null : theme.colorScheme.outline,
+              color: alert.isActive ? null : theme.colorScheme.onSurfaceVariant,
             ),
           ),
           subtitle: _buildAlertSubtitle(theme, alert, currentPrice),

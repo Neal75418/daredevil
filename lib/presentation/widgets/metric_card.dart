@@ -63,7 +63,7 @@ class MetricCard extends StatelessWidget {
           Text(
             subtitle ?? label,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
             textAlign: TextAlign.center,
           ),

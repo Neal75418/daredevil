@@ -458,7 +458,8 @@ class _TotalReturnBadge extends StatelessWidget {
               },
             ),
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onPrimaryContainer,
+              // 底是疊 40% 的 primaryContainer，onPrimaryContainer 對它不到 2.5:1
+              color: theme.colorScheme.onSurface,
               fontSize: DesignTokens.fontSizeXs,
               fontWeight: FontWeight.w600,
               fontFeatures: const [FontFeature.tabularFigures()],

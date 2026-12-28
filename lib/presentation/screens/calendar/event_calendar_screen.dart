@@ -363,7 +363,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
           Text(
             'calendar.noUpcomingWatchlistEvents'.tr(),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           if (state.filter != CalendarFilter.all) ...[
@@ -398,6 +398,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
     required bool isWide,
     double rowHeight = 52,
   }) {
+    final secondaryText = TextStyle(color: theme.colorScheme.onSurfaceVariant);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -472,12 +473,25 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
           ),
           headerStyle: HeaderStyle(
             formatButtonVisible: true,
+            formatButtonDecoration: BoxDecoration(
+              border: Border.all(color: theme.colorScheme.outline),
+              borderRadius: BorderRadius.circular(12),
+            ),
             titleCentered: true,
             titleTextFormatter: (date, locale) =>
                 DateFormat.yMMMM(locale).format(date),
           ),
           // today/selected 外觀由上方 builders 接管（固定 44dp 圈）
-          calendarStyle: const CalendarStyle(outsideDaysVisible: false),
+          // 週末與星期列的字色、切換鈕的外框要自己給：套件預設是寫死的深色，
+          // 深色主題看不見
+          calendarStyle: CalendarStyle(
+            outsideDaysVisible: false,
+            weekendTextStyle: secondaryText,
+          ),
+          daysOfWeekStyle: DaysOfWeekStyle(
+            weekdayStyle: secondaryText,
+            weekendStyle: secondaryText,
+          ),
         ),
         const Divider(height: 1),
         _buildEventTypeFilterChips(state, fabClearance: !isWide),
@@ -553,13 +567,13 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
               Icon(
                 Icons.event_busy,
                 size: 48,
-                color: theme.colorScheme.outline.withValues(alpha: 0.5),
+                color: theme.colorScheme.onSurfaceVariant,
               ),
               const SizedBox(height: 8),
               Text(
                 'calendar.noEvents'.tr(),
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],

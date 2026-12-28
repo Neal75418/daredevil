@@ -137,7 +137,7 @@ class InstitutionalSection extends StatelessWidget {
                       'stockDetail.date'.tr(),
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),

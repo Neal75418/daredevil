@@ -8,11 +8,13 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/presentation/providers/scan_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
+import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/screens/scan/scan_screen.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/institutional_pending_note.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/phone_layout_helpers.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
@@ -130,6 +132,33 @@ void main() {
       ],
       brightness: brightness,
     );
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final (label, offset) in [
+      ('scan.view', const Offset(300, 0)),
+      ('scan.favorite', const Offset(-300, 0)),
+    ]) {
+      testWidgets('滑出來的 $label 看得清楚（${brightness.name}）', (tester) async {
+        tester.view.physicalSize = const Size(1800, 2400);
+        addTearDown(() => tester.view.resetPhysicalSize());
+        await tester.pumpWidget(
+          buildTestWidget(
+            scanState: ScanState(
+              stocks: [ScanStockItem(symbol: '2330', score: 50)],
+              hasMore: false,
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.drag(find.byType(StockCard), offset);
+        await tester.pumpAndSettle();
+
+        expect(find.text(label), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
   }
 
   group('法人未到的提示', () {

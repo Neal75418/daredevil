@@ -86,6 +86,33 @@ class AppTheme {
   static const _backgroundDark = SemanticColors.darkBackground; // Zinc 900
   static const _cardDark = SemanticColors.darkSurface; // Zinc 800
   static const _cardDarkSurface = SemanticColors.darkElevated; // Zinc 700
+  static const _errorDark = Color(0xFFFF6B6B);
+  static final _inputDisabledDark = SemanticColors.darkTextPrimary.withValues(
+    alpha: 0.38,
+  );
+
+  /// 深色輸入框的標籤。要換的只有平常的字色（見
+  /// [SemanticColors.darkTextSecondaryOnElevated]），但設了就得連聚焦、出錯、
+  /// 停用一起給，否則那些狀態也變成平常的字色
+  static final _inputLabelDark = WidgetStateTextStyle.resolveWith(
+    (states) => TextStyle(
+      color: switch (states) {
+        _ when states.contains(WidgetState.disabled) => _inputDisabledDark,
+        _ when states.contains(WidgetState.error) => _errorDark,
+        _ when states.contains(WidgetState.focused) => QualityColors.brand,
+        _ => SemanticColors.darkTextSecondaryOnElevated,
+      },
+    ),
+  );
+
+  /// 深色輸入框的提示；沒有自己指定樣式的前綴與單位也用它
+  static final _inputHintDark = WidgetStateTextStyle.resolveWith(
+    (states) => TextStyle(
+      color: states.contains(WidgetState.disabled)
+          ? _inputDisabledDark
+          : SemanticColors.darkTextSecondaryOnElevated,
+    ),
+  );
 
   // 淺色主題表面顏色——引用 SemanticColors 單一來源(2026-08-15 審計:
   // 原為獨立字面量,與守門測試驗的 lightSurface 可各自漂移;深色系
@@ -113,7 +140,7 @@ class AppTheme {
         surface: _surfaceDark,
         onSurface: SemanticColors.darkTextPrimary,
         onSurfaceVariant: SemanticColors.darkTextSecondary,
-        error: const Color(0xFFFF6B6B),
+        error: _errorDark,
         outline: SemanticColors.darkOutline,
         // 未指定時 ColorScheme.dark() 會經 onBackground 落回 Colors.white
         // （Flutter SDK color_scheme.dart：outlineVariant ??= onBackground，
@@ -207,6 +234,9 @@ class AppTheme {
         // 改用 darkElevated(Zinc 700,1.43:1)——它的語意本來就是「浮起
         // 的表面」,填色輸入框正是這個角色。
         fillColor: _cardDarkSurface,
+        labelStyle: _inputLabelDark,
+        floatingLabelStyle: _inputLabelDark,
+        hintStyle: _inputHintDark,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -258,6 +288,7 @@ class AppTheme {
           color: SemanticColors.darkTextPrimary,
         ),
         actionTextColor: QualityColors.brand,
+        closeIconColor: SemanticColors.darkTextPrimary,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

@@ -293,7 +293,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       'stockDetail.insiderDate'.tr(),
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -304,7 +304,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -315,7 +315,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -326,7 +326,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -410,7 +410,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
               Text(
                 'stockDetail.insiderHistoryAccumulating'.tr(),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -430,9 +430,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
       return Text(
         '-',
         textAlign: TextAlign.end,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.outline,
-        ),
+        style: theme.textTheme.bodySmall,
       );
     }
 
@@ -541,7 +539,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                             '${_formatFullDate(t.validPeriodStart!)} ~ '
                             '${_formatFullDate(t.validPeriodEnd!)}',
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -552,7 +550,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                   Text(
                     _formatFullDate(t.reportDate),
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -577,7 +575,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
         child: Text(
           message,
           style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
       ),

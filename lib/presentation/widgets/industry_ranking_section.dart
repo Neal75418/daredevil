@@ -244,7 +244,7 @@ class _IndustryCard extends ConsumerWidget {
                   Text(
                     '$rank',
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -435,7 +435,7 @@ class _RotationCard extends ConsumerWidget {
         'today.rotationCooling'.tr(),
         AppTheme.getPriceColor(-1, theme.brightness),
       ),
-      RotationCategory.neutral => ('', theme.colorScheme.outline),
+      RotationCategory.neutral => ('', theme.colorScheme.onSurfaceVariant),
     };
     final jumpColor = AppTheme.getPriceColor(
       rotation.rankJump.toDouble(),
@@ -467,7 +467,7 @@ class _RotationCard extends ConsumerWidget {
                       Text(
                         '$rank',
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

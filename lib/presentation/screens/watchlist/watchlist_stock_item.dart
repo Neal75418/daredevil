@@ -60,7 +60,7 @@ class WatchlistStockItem extends StatelessWidget {
                 onView();
               },
               backgroundColor: Theme.of(context).colorScheme.primary,
-              foregroundColor: Colors.white,
+              foregroundColor: Theme.of(context).colorScheme.onPrimary,
               icon: Icons.visibility_outlined,
               label: 'watchlist.view'.tr(),
               borderRadius: const BorderRadius.only(

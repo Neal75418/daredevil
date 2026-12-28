@@ -232,7 +232,7 @@ class _PortfolioTabState extends ConsumerState<PortfolioTab> {
                             },
                           ),
                           style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],

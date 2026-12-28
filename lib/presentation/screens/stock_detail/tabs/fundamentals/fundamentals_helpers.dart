@@ -18,9 +18,7 @@ Widget buildGrowthBadge(BuildContext context, double? growth) {
     return Text(
       '-',
       textAlign: TextAlign.end,
-      style: theme.textTheme.bodySmall?.copyWith(
-        color: theme.colorScheme.outline,
-      ),
+      style: theme.textTheme.bodySmall,
     );
   }
 
@@ -95,14 +93,14 @@ Widget buildEmptyState(BuildContext context, String message) {
           Icon(
             Icons.inbox_outlined,
             size: DesignTokens.iconSizeXl,
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
           const SizedBox(height: DesignTokens.spacing8),
           Text(
             message,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -161,7 +159,7 @@ Widget buildHeaderCell(
       textAlign: textAlign,
       style: theme.textTheme.labelMedium?.copyWith(
         fontWeight: FontWeight.bold,
-        color: theme.colorScheme.outline,
+        color: theme.colorScheme.onSurfaceVariant,
       ),
     ),
   );

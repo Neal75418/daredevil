@@ -4,6 +4,8 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/contrast_helpers.dart';
+
 void main() {
   test('深色主題 primary 對背景達 AA、onPrimary 為深色', () {
     final theme = AppTheme.darkTheme;
@@ -111,16 +113,11 @@ void main() {
   });
 
   group('on-color 與實際疊色底的配對（issue: onSecondary 改白後，疊色底站點反而不合格）', () {
-    test('淺色主題：FilterChip 選中底色與 empty_state 資料需求標籤，onSurface 皆達 AA 4.5:1', () {
-      // 這兩處的實際底色都不是實心 secondaryContainer，而是疊色：
-      // - chipTheme.selectedColor 是 primaryColor 疊 15% alpha 於白之上
-      //   （見 app_theme.dart 淺色 chipTheme）
-      // - empty_state 的資料需求標籤是 secondaryContainer 疊 60% alpha
-      // onSecondaryContainer 是為「文字疊在實心 secondaryContainer 之上」
-      // 校準的（見上面「淺色主題 onSecondary／onTertiary」測試），對這兩個
-      // 疊色合成背景分別只有 1.14:1／2.90:1，故 chipTheme 的字色與
-      // empty_state.dart 的資料需求標籤用 onSurface。這裡只驗淺色主題；
-      // 兩種主題畫出來的選中字色見 selected_state_contrast_test.dart。
+    test('淺色主題：FilterChip 選中底色上 onSurface 達 AA 4.5:1', () {
+      // chipTheme.selectedColor 是 primaryColor 疊 15% alpha 於白之上（見
+      // app_theme.dart 淺色 chipTheme），不是實心 secondaryContainer；
+      // onSecondaryContainer 對它只有 1.14:1，故 chipTheme 的字色用
+      // onSurface。兩種主題畫出來的選中字色見 selected_state_contrast_test。
       final scheme = AppTheme.lightTheme.colorScheme;
 
       final chipSelectedBg = ColorContrast.compositeOver(
@@ -132,18 +129,106 @@ void main() {
         ColorContrast.ratio(scheme.onSurface, chipSelectedBg),
         greaterThanOrEqualTo(4.5),
       );
-
-      final emptyStateTagBg = ColorContrast.compositeOver(
-        scheme.secondaryContainer,
-        SemanticColors.lightBackground,
-        0.6,
-      );
-      expect(
-        ColorContrast.ratio(scheme.onSurface, emptyStateTagBg),
-        greaterThanOrEqualTo(4.5),
-      );
     });
   });
+
+  for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+    testWidgets('訊息列的文字與關閉鈕看得清楚（${theme.brightness.name}）', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: const Scaffold(body: SizedBox()),
+        ),
+      );
+      ScaffoldMessenger.of(
+        tester.element(find.byType(SizedBox)),
+      ).showSnackBar(const SnackBar(content: Text('訊息'), showCloseIcon: true));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('訊息'), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(lowContrastNeutrals(), isEmpty);
+    });
+  }
+
+  for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+    testWidgets('輸入框的標籤、提示與單位看得清楚（${theme.brightness.name}）', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                const TextField(decoration: InputDecoration(labelText: '標籤')),
+                const TextField(decoration: InputDecoration(hintText: '提示')),
+                TextField(
+                  controller: TextEditingController(text: '內容'),
+                  decoration: const InputDecoration(
+                    labelText: '浮動標籤',
+                    suffixText: '單位',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final text in ['標籤', '提示', '浮動標籤', '單位']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      expect(lowContrastNeutrals(), isEmpty);
+    });
+
+    testWidgets('輸入框的標籤在聚焦、出錯與停用時換色，停用的單位也變淡（${theme.brightness.name}）', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                const TextField(
+                  autofocus: true,
+                  decoration: InputDecoration(labelText: '聚焦'),
+                ),
+                const TextField(
+                  decoration: InputDecoration(labelText: '出錯', errorText: '錯'),
+                ),
+                TextField(
+                  enabled: false,
+                  controller: TextEditingController(text: '內容'),
+                  decoration: const InputDecoration(
+                    labelText: '停用',
+                    suffixText: '單位',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Color colorOf(String text) => contrastSamples()
+          .singleWhere((sample) => sample.text == text)
+          .foreground;
+      int labelColor(String text) => colorOf(text).toARGB32();
+      final scheme = theme.colorScheme;
+      expect(
+        [labelColor('聚焦'), labelColor('出錯'), labelColor('停用')],
+        [
+          scheme.primary.toARGB32(),
+          scheme.error.toARGB32(),
+          scheme.onSurface.withValues(alpha: 0.38).toARGB32(),
+        ],
+      );
+      expect(colorOf('單位').a, closeTo(0.38, 0.01));
+    });
+  }
 
   group('🚨 無邊框輸入框必須靠填色與容器區分(2026-08-08 實機)', () {
     // 深色主題同時做了兩件事:把邊框設成 BorderSide.none,**又**把 fillColor

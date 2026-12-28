@@ -19,6 +19,7 @@ import 'package:daredevil/presentation/widgets/price_alert_dialog.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
 import '../../../helpers/phone_layout_helpers.dart';
@@ -245,6 +246,27 @@ void main() {
 
       expect(find.text('2330'), findsAtLeastNWidgets(1));
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('代號徽章與說明文字看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestWidget(
+            alertState: PriceAlertState(
+              alerts: [
+                createAlert(symbol: '2330'),
+                createAlert(id: 2, symbol: '2317', isActive: false),
+              ],
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('2330'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
 
     testWidgets('shows switch for active alert', (tester) async {
       widenViewport(tester);

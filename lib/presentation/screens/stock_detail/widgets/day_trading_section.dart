@@ -96,7 +96,7 @@ class DayTradingSection extends StatelessWidget {
                     Text(
                       'chip.dayTradingRatio'.tr(),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: DesignTokens.spacing4),
@@ -117,7 +117,7 @@ class DayTradingSection extends StatelessWidget {
                     Text(
                       'chip.dayTradingAvg5'.tr(),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: DesignTokens.spacing4),

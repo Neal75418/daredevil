@@ -99,7 +99,7 @@ class MarginTradingSection extends StatelessWidget {
                     Text(
                       'chip.marginBalance'.tr(),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -141,13 +141,13 @@ class MarginTradingSection extends StatelessWidget {
                       size: 14,
                       color: isHighRatio
                           ? AppTheme.downColor
-                          : theme.colorScheme.outline,
+                          : theme.colorScheme.onSurfaceVariant,
                     ),
                     const SizedBox(width: DesignTokens.spacing4),
                     Text(
                       'chip.shortMarginRatio'.tr(),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -216,7 +216,7 @@ class MarginTradingSection extends StatelessWidget {
                       'stockDetail.date'.tr(),
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -227,7 +227,7 @@ class MarginTradingSection extends StatelessWidget {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -238,7 +238,7 @@ class MarginTradingSection extends StatelessWidget {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -249,7 +249,7 @@ class MarginTradingSection extends StatelessWidget {
                       textAlign: TextAlign.end,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),

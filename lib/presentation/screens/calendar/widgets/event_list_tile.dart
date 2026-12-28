@@ -104,7 +104,7 @@ class EventListTile extends StatelessWidget {
                             Icon(
                               Icons.sync,
                               size: 14,
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ],
                         ],
@@ -122,7 +122,7 @@ class EventListTile extends StatelessWidget {
                         Text(
                           event.description!,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

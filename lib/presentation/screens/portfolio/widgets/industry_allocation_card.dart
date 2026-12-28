@@ -206,7 +206,7 @@ class _IndustryBar extends StatelessWidget {
         Text(
           symbols.join(', '),
           style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,

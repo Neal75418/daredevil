@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -13,6 +14,7 @@ import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/alerts_tab.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
+import '../../../../helpers/contrast_helpers.dart';
 import '../../../../helpers/provider_test_helpers.dart';
 import '../../../../helpers/widget_test_helpers.dart';
 
@@ -173,6 +175,71 @@ void main() {
       expect(find.byIcon(Icons.monetization_on), findsOneWidget);
       expect(find.textContaining('850.00'), findsAtLeastNWidgets(1));
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('現價卡、停用的提醒、空白狀態都看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        final stockState = const StockDetailState().copyWith(
+          latestPrice: DailyPriceEntry(
+            symbol: '2330',
+            date: DateTime(2026, 2, 13),
+            close: 850.0,
+            volume: 50000,
+          ),
+        );
+        await tester.pumpWidget(
+          buildTestWidget(
+            stockState: stockState,
+            alertState: PriceAlertState(
+              alerts: [createAlert(), createAlert(id: 2, isActive: false)],
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('stockDetail.currentPrice'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(buildTestWidget(brightness: brightness));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
+
+    for (final brightness in Brightness.values) {
+      testWidgets('載入失敗的圖示、說明與「重試」看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestWidget(
+            alertState: const PriceAlertState(error: '讀不到'),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        final cardColor =
+            (brightness == Brightness.light
+                    ? AppTheme.lightTheme
+                    : AppTheme.darkTheme)
+                .colorScheme
+                .errorContainer;
+        final card = contrastSamples().where((s) => s.background == cardColor);
+        expect(card.where((s) => s.isIcon), hasLength(2));
+        expect(
+          card.where((s) => !s.isIcon).map((s) => s.text),
+          unorderedEquals(['讀不到', 'common.retry']),
+        );
+        for (final sample in card) {
+          expect(
+            sample.ratio,
+            greaterThanOrEqualTo(sample.isIcon ? 3 : 4.5),
+            reason: sample.text,
+          );
+        }
+      });
+    }
 
     testWidgets('hides current price card when no price', (tester) async {
       widenViewport(tester);

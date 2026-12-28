@@ -6,6 +6,7 @@ import 'package:daredevil/presentation/widgets/warning_badge.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_stock_item.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
 
 // ==========================================
@@ -75,6 +76,31 @@ void main() {
 
       expect(find.byType(StockCard), findsOneWidget);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('右滑出來的「查看」看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestApp(
+            WatchlistStockItem(
+              item: createItem(),
+              index: 0,
+              showLimitMarkers: false,
+              onView: () {},
+              onRemove: () {},
+              onLongPress: () {},
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.drag(find.byType(StockCard), const Offset(600, 0));
+        await tester.pumpAndSettle();
+
+        expect(find.text('watchlist.view'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
 
     testWidgets('renders without animation for index >= 10', (tester) async {
       widenViewport(tester);

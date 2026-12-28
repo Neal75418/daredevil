@@ -40,7 +40,7 @@ class PortfolioSummaryCard extends StatelessWidget {
           Text(
             'portfolio.summary'.tr(),
             style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: DesignTokens.spacing8),
@@ -60,7 +60,7 @@ class PortfolioSummaryCard extends StatelessWidget {
               Text(
                 'portfolio.totalPnl'.tr(),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: DesignTokens.spacing8),
@@ -159,7 +159,7 @@ class PortfolioSummaryCard extends StatelessWidget {
           Text(
             'portfolio.todayPnl'.tr(),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(width: DesignTokens.spacing8),
@@ -214,7 +214,7 @@ class _PnlItem extends StatelessWidget {
         Text(
           label,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: DesignTokens.spacing2),

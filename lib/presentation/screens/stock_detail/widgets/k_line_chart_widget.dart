@@ -191,7 +191,7 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
           child: Text(
             'stockDetail.noKlineData'.tr(),
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ),

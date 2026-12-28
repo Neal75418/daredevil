@@ -464,7 +464,7 @@ class _EmptyStateWithMetaState extends State<_EmptyStateWithMeta> {
                         child: Text(
                           widget.thresholdInfo!.tr(),
                           style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
+                            color: theme.colorScheme.onSurface,
                             fontFamily: 'monospace',
                           ),
                         ),
@@ -667,14 +667,9 @@ class _EmptyStateWithMetaState extends State<_EmptyStateWithMeta> {
                       child: Text(
                         req,
                         style: theme.textTheme.labelSmall?.copyWith(
-                          // 底色是 secondaryContainer 疊 60% alpha，非實心，
-                          // 淺色主題疊白後 onSecondaryContainer（白字）僅
-                          // 2.90:1，不合格；改用 onSurface 達 5.88:1。深色
-                          // 主題未受影響（onSecondaryContainer 沒變過），
-                          // 維持原樣。
-                          color: theme.brightness == Brightness.dark
-                              ? theme.colorScheme.onSecondaryContainer
-                              : theme.colorScheme.onSurface,
+                          // 底是疊 60% 的 secondaryContainer，
+                          // onSecondaryContainer 對它不到 3.5:1
+                          color: theme.colorScheme.onSurface,
                         ),
                       ),
                     );

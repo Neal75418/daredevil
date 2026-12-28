@@ -9,6 +9,7 @@ import 'package:daredevil/presentation/widgets/price_flash.dart';
 import 'package:daredevil/presentation/widgets/market_dashboard/hero_index_section.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/price_flash_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
 
@@ -32,6 +33,27 @@ void main() {
   }
 
   group('HeroIndexSection', () {
+    for (final brightness in Brightness.values) {
+      testWidgets('股息貢獻標籤看得清楚（${brightness.name}）', (tester) async {
+        await tester.pumpWidget(
+          buildTestApp(
+            HeroIndexSection(
+              index: createIndex(),
+              dividendContributionPercent: 1.2,
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text('marketOverview.dividendContribution'),
+          findsOneWidget,
+        );
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
+
     testWidgets('displays formatted close price', (tester) async {
       await tester.pumpWidget(
         buildTestApp(HeroIndexSection(index: createIndex())),

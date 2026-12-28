@@ -53,7 +53,7 @@ Widget buildSummaryCard(
               child: Text(
                 label,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -98,7 +98,7 @@ Widget buildColumnHeader(ThemeData theme, String label) {
           label,
           style: theme.textTheme.labelMedium?.copyWith(
             fontWeight: FontWeight.bold,
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
       ],

@@ -158,7 +158,7 @@ class _UpcomingEventCard extends StatelessWidget {
                   Text(
                     DateFormat.E(localeName).format(date),
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -179,7 +179,7 @@ class _UpcomingEventCard extends StatelessWidget {
                   Text(
                     event.description!,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

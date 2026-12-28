@@ -81,7 +81,7 @@ class InsiderSection extends StatelessWidget {
                       Text(
                         'chip.insiderRatio'.tr(),
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                       const SizedBox(height: DesignTokens.spacing4),
@@ -101,7 +101,7 @@ class InsiderSection extends StatelessWidget {
                       Text(
                         'chip.pledgeRatio'.tr(),
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                       const SizedBox(height: DesignTokens.spacing4),
@@ -126,7 +126,7 @@ class InsiderSection extends StatelessWidget {
                 Text(
                   'chip.sharesChange'.tr(),
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(width: DesignTokens.spacing8),
@@ -142,7 +142,7 @@ class InsiderSection extends StatelessWidget {
                     // 有值走 canonical getPriceColor：淺色主題的負值才會拿到
                     // 較深的下跌綠
                     color: sharesChange == null
-                        ? theme.colorScheme.outline
+                        ? theme.colorScheme.onSurfaceVariant
                         : AppTheme.getPriceColor(
                             sharesChange,
                             theme.brightness,
@@ -195,7 +195,7 @@ class InsiderSection extends StatelessWidget {
               Text(
                 'chip.insiderRatioTrend'.tr(),
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: DesignTokens.spacing4),

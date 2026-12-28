@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:daredevil/domain/services/dividend_intelligence_service.dart';
 import 'package:daredevil/presentation/screens/portfolio/widgets/dividend_analysis_card.dart';
 
+import '../../../../helpers/contrast_helpers.dart';
 import '../../../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -86,6 +87,29 @@ void main() {
       expect(find.text('4.20%'), findsOneWidget);
       expect(find.text('3.50%'), findsOneWidget);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('低殖利率的數字看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestApp(
+            DividendAnalysisCard(
+              analysis: DividendAnalysis(
+                totalExpectedDividend: 50000,
+                portfolioYieldOnCost: 2.20,
+                portfolioYieldOnMarket: 1.50,
+                stockDividends: [createStockInfo(personalYield: 2.5)],
+              ),
+            ),
+            brightness: brightness,
+          ),
+        );
+
+        expect(find.text('2.20%'), findsOneWidget);
+        expect(find.text('2.5%'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
 
     testWidgets('displays stock dividend rows', (tester) async {
       widenViewport(tester);

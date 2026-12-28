@@ -11,6 +11,7 @@ import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
 import 'package:daredevil/presentation/screens/calendar/event_calendar_screen.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
 
@@ -333,6 +334,29 @@ void main() {
     });
 
     for (final brightness in Brightness.values) {
+      testWidgets('月曆的星期列、週末與沒有事件的說明看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(buildTestWidget(brightness: brightness));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('Mon'), findsOneWidget);
+        expect(find.text('calendar.noEvents'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+
+        // 切換月／週的按鈕：套件預設的外框是黑色，深色主題看不見
+        final calendar = find.byType(TableCalendar<StockEventEntry>);
+        expect(
+          tester
+              .widget<TableCalendar<StockEventEntry>>(calendar)
+              .headerStyle
+              .formatButtonDecoration
+              .border!
+              .top
+              .color,
+          Theme.of(tester.element(calendar)).colorScheme.outline,
+        );
+      });
+
       testWidgets('類型篩選鈕選中時文字看得清楚（${brightness.name}）', (tester) async {
         widenViewport(tester);
         await tester.pumpWidget(

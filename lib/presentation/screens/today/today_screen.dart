@@ -1289,17 +1289,22 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         }
 
         final theme = Theme.of(context);
+        // 橘底要配自己的字色，主題給的內文與關閉鈕是配預設底色的
+        final onWarning = result.hasWarnings
+            ? theme.colorScheme.onTertiary
+            : null;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(result.summary),
+            content: Text(result.summary, style: TextStyle(color: onWarning)),
             behavior: SnackBarBehavior.floating,
             backgroundColor: result.hasWarnings
                 ? theme.colorScheme.tertiary
                 : null,
+            closeIconColor: onWarning,
             action: result.hasWarnings
                 ? SnackBarAction(
                     label: S.detail,
-                    textColor: theme.colorScheme.onTertiary,
+                    textColor: onWarning,
                     onPressed: () => _showWarningDetails(result.errors),
                   )
                 : null,

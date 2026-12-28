@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/widgets/update_progress_banner.dart';
 
+import '../../helpers/contrast_helpers.dart';
 import '../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -73,5 +74,26 @@ void main() {
 
       expect(find.text('100%'), findsOneWidget);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('文字看得清楚（${brightness.name}）', (tester) async {
+        await tester.pumpWidget(
+          buildTestApp(
+            const UpdateProgressBanner(
+              progress: UpdateProgress(
+                currentStep: 10,
+                totalSteps: 10,
+                message: '更新中',
+              ),
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('100%'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
   });
 }

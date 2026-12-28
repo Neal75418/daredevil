@@ -350,15 +350,16 @@ class _SurgeBadge extends StatelessWidget {
       ),
       child: Text(
         'news.surgeBadge'.tr(),
-        style: Theme.of(context).textTheme.labelSmall,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onErrorContainer,
+        ),
       ),
     );
   }
 }
 
-/// 風險徽章：注意/處置股或風險新聞命中。與 [_SurgeBadge] 用**不同視覺
-/// 通道**區分「危險 vs 熱門」：加 error 色外框＋警示圖示＋onErrorContainer
-/// 文字色——同檔股票同時掛兩枚徽章時（列警且爆量）仍一眼可辨。
+/// 風險徽章：注意/處置股或風險新聞命中。底色與字色跟 [_SurgeBadge] 相同，
+/// 靠警示圖示區分「危險 vs 熱門」——同檔股票可能同時掛兩枚（列警且爆量）。
 class _RiskBadge extends StatelessWidget {
   const _RiskBadge({required this.label});
 
@@ -409,7 +410,9 @@ class _NewEntrantBadge extends StatelessWidget {
       ),
       child: Text(
         'news.newEntrant'.tr(),
-        style: Theme.of(context).textTheme.labelSmall,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onPrimaryContainer,
+        ),
       ),
     );
   }
@@ -432,7 +435,9 @@ class _ModeBadge extends StatelessWidget {
       ),
       child: Text(
         mode.displayKey.tr(),
-        style: Theme.of(context).textTheme.labelSmall,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSecondaryContainer,
+        ),
       ),
     );
   }

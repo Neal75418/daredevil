@@ -57,6 +57,7 @@ import 'package:daredevil/presentation/providers/close_summary_provider.dart';
 import 'package:daredevil/presentation/screens/today/widgets/close_summary_entry_card.dart';
 import 'package:daredevil/presentation/widgets/pinned_thesis_section.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/phone_layout_helpers.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
@@ -68,6 +69,7 @@ import '../../../helpers/widget_test_helpers.dart';
 class FakeTodayNotifier extends TodayNotifier {
   TodayState initialState = const TodayState();
   int runUpdateCalls = 0;
+  List<String> updateErrors = const [];
 
   @override
   TodayState build() => initialState;
@@ -89,7 +91,9 @@ class FakeTodayNotifier extends TodayNotifier {
   @override
   Future<UpdateResult> runUpdate({bool force = false}) async {
     runUpdateCalls++;
-    return UpdateResult(date: DateTime(2026, 9, 18))..success = true;
+    return UpdateResult(date: DateTime(2026, 9, 18))
+      ..success = true
+      ..errors = updateErrors;
   }
 }
 
@@ -424,6 +428,33 @@ void main() {
       await tester.pump();
       expect(notifier.runUpdateCalls, 1);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('更新完有步驟失敗時，訊息列看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestWidget(
+            brightness: brightness,
+            todayState: TodayState(
+              dataDate: DateTime(2026, 9, 14),
+              lastUpdate: DateTime(2026, 9, 14),
+            ),
+            clock: _FixedClock(DateTime(2026, 9, 18, 17)),
+            todayNotifier: FakeTodayNotifier()..updateErrors = ['新聞'],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text('today.updateNow'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        Finder inBar(Finder finder) =>
+            find.descendant(of: find.byType(SnackBar), matching: finder);
+        expect(inBar(find.byIcon(Icons.close)), findsOneWidget);
+        expect(inBar(find.byType(Text)), findsNWidgets(2), reason: '內文與「詳情」');
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
 
     testWidgets('週一早上看上週五資料 → 不提示', (tester) async {
       await pumpAt(

@@ -12,6 +12,7 @@ import 'package:daredevil/presentation/screens/news/heat_analysis_tab.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 
+import '../../../helpers/contrast_helpers.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
 import '../../../helpers/phone_layout_helpers.dart';
@@ -72,14 +73,18 @@ void main() {
     addTearDown(() => tester.view.resetPhysicalSize());
   }
 
-  Widget build(NewsHeatAnalysis data, {MarketRegimeReading? pause}) =>
-      buildProviderTestApp(
-        const HeatAnalysisTab(),
-        overrides: [
-          newsHeatProvider.overrideWith((ref) async => data),
-          pullbackPauseProvider.overrideWithValue(pause),
-        ],
-      );
+  Widget build(
+    NewsHeatAnalysis data, {
+    MarketRegimeReading? pause,
+    Brightness brightness = Brightness.light,
+  }) => buildProviderTestApp(
+    const HeatAnalysisTab(),
+    brightness: brightness,
+    overrides: [
+      newsHeatProvider.overrideWith((ref) async => data),
+      pullbackPauseProvider.overrideWithValue(pause),
+    ],
+  );
 
   testWidgets('顯示主流族群卡片與成分股', (tester) async {
     widenViewport(tester);
@@ -101,6 +106,43 @@ void main() {
     // 回檔標注（2408 屬 weaknessObserve）— ScoringMode.displayKey i18n key
     expect(find.text('scoringMode.weaknessObserve'), findsWidgets);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('徽章與說明文字看得清楚（${brightness.name}）', (tester) async {
+      widenViewport(tester);
+      final data = analysis();
+      await tester.pumpWidget(
+        build(
+          NewsHeatAnalysis(
+            themes: data.themes,
+            stocks: const [
+              StockHeat(
+                symbol: '2408',
+                mentions7d: 9,
+                mentionsPrev21d: 0,
+                isSurging: true,
+                distinctSources7d: 3,
+                hasRiskNews: true,
+                isNewEntrant: true,
+                surgeRatio: 9.0,
+              ),
+            ],
+            stockNames: data.stockNames,
+            modeBySymbol: data.modeBySymbol,
+            priceChangeBySymbol: const {},
+            warningBySymbol: const {},
+            surgeReliable: true,
+          ),
+          brightness: brightness,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('news.newEntrant'), findsOneWidget);
+      expect(find.text('scoringMode.weaknessObserve'), findsOneWidget);
+      expect(lowContrastNeutrals(), isEmpty);
+    });
+  }
 
   testWidgets('只看回檔中過濾', (tester) async {
     widenViewport(tester);

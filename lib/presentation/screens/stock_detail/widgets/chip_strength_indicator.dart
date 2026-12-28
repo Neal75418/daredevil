@@ -35,7 +35,7 @@ class ChipStrengthIndicator extends StatelessWidget {
             Icon(
               Icons.battery_unknown,
               size: 18,
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: DesignTokens.spacing6),
             Text(
@@ -51,7 +51,7 @@ class ChipStrengthIndicator extends StatelessWidget {
                   args: ['${strength.measuredDomains}'],
                 ),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 textAlign: TextAlign.end,
               ),
@@ -122,7 +122,7 @@ class ChipStrengthIndicator extends StatelessWidget {
               Text(
                 ' / 100',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: DesignTokens.spacing16),
@@ -147,7 +147,7 @@ class ChipStrengthIndicator extends StatelessWidget {
               Text(
                 'chip.institutionalAttitude'.tr(),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: DesignTokens.spacing8),

@@ -5,6 +5,7 @@ import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 
+import '../../helpers/contrast_helpers.dart';
 import '../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -320,50 +321,6 @@ void main() {
       expect(find.text('Score > 80'), findsOneWidget);
     });
 
-    testWidgets('淺色主題資料需求標籤文字色為 onSurface（非 onSecondaryContainer）', (
-      tester,
-    ) async {
-      // 底色是 secondaryContainer 疊 60% alpha，非實心；onSecondaryContainer
-      // 對這個合成色只有 2.90:1，不合格，故改用 onSurface（5.88:1）。
-      await tester.pumpWidget(
-        buildTestApp(
-          EmptyStates.noFilterResultsWithMeta(
-            filterName: 'Test Filter',
-            conditionDescription: 'Score > 80',
-            dataRequirements: ['收盤價'],
-          ),
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-
-      final tagText = tester.widget<Text>(find.text('收盤價'));
-      expect(tagText.style?.color, AppTheme.lightTheme.colorScheme.onSurface);
-      expect(
-        tagText.style?.color,
-        isNot(AppTheme.lightTheme.colorScheme.onSecondaryContainer),
-      );
-    });
-
-    testWidgets('深色主題資料需求標籤文字色維持 onSecondaryContainer', (tester) async {
-      await tester.pumpWidget(
-        buildTestApp(
-          EmptyStates.noFilterResultsWithMeta(
-            filterName: 'Test Filter',
-            conditionDescription: 'Score > 80',
-            dataRequirements: ['收盤價'],
-          ),
-          brightness: Brightness.dark,
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
-
-      final tagText = tester.widget<Text>(find.text('收盤價'));
-      expect(
-        tagText.style?.color,
-        AppTheme.darkTheme.colorScheme.onSecondaryContainer,
-      );
-    });
-
     testWidgets('shows threshold info when provided', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
@@ -380,6 +337,33 @@ void main() {
 
       expect(find.text('> 1,000,000'), findsOneWidget);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('門檻說明與展開後的詳情看得清楚（${brightness.name}）', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestApp(
+            EmptyStates.noFilterResultsWithMeta(
+              filterName: 'Test',
+              conditionDescription: 'Test condition',
+              dataRequirements: ['收盤價'],
+              thresholdInfo: 'RSI < 30',
+              totalScanned: 1500,
+              dataDate: DateTime(2026, 2, 13),
+              onClearFilter: () {},
+            ),
+            brightness: brightness,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.byIcon(Icons.expand_more));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('RSI < 30'), findsOneWidget);
+        expect(find.text('收盤價'), findsOneWidget);
+        expect(lowContrastNeutrals(), isEmpty);
+      });
+    }
 
     testWidgets('hides threshold info when null', (tester) async {
       widenViewport(tester);

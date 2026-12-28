@@ -144,7 +144,7 @@ class _ComparisonScreenState extends ConsumerState<ComparisonScreen> {
           Icon(
             Icons.compare_arrows,
             size: 64,
-            color: theme.colorScheme.outlineVariant,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
           const SizedBox(height: DesignTokens.spacing16),
           Text(

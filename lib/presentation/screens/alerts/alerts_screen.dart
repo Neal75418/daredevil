@@ -231,10 +231,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          // 徽章承載白字：AppTheme.primaryColor 恆為深色
-                          // 主題的品牌亮色（現為 Blue 400 #60A5FA），白字
-                          // 對比不足；改走主題 primary——淺色解析為
-                          // brandOnLight 深藍、白字達標，深色維持同值。
+                          // 不用 AppTheme.primaryColor：那是深色主題的亮藍，
+                          // 淺色主題的白字疊上去看不清楚
                           color: theme.colorScheme.primary,
                           borderRadius: BorderRadius.circular(
                             DesignTokens.radiusXs,
@@ -243,7 +241,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                         child: Text(
                           symbol,
                           style: theme.textTheme.labelMedium?.copyWith(
-                            color: Colors.white,
+                            color: theme.colorScheme.onPrimary,
                             fontWeight: FontWeight.bold,
                           ),
                         ),

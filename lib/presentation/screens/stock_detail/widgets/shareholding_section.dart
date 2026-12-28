@@ -88,7 +88,7 @@ class ShareholdingSection extends StatelessWidget {
                     Text(
                       'chip.shareholdingRatio'.tr(),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: DesignTokens.spacing4),

@@ -113,7 +113,7 @@ class PerformanceCard extends StatelessWidget {
     return Text(
       label,
       style: theme.textTheme.labelSmall?.copyWith(
-        color: theme.colorScheme.outline,
+        color: theme.colorScheme.onSurfaceVariant,
         fontWeight: FontWeight.w500,
       ),
     );
@@ -158,7 +158,7 @@ class _ReturnItem extends StatelessWidget {
             Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             if (isAnnualized) ...[
@@ -168,7 +168,7 @@ class _ReturnItem extends StatelessWidget {
                 child: Icon(
                   Icons.info_outline,
                   size: 12,
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -231,7 +231,7 @@ class _MetricItem extends StatelessWidget {
           Text(
             label,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: DesignTokens.spacing4),

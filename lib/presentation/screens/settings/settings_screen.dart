@@ -370,7 +370,7 @@ class SettingsScreen extends ConsumerWidget {
       subtitle: Text(
         'settings.autoUpdateDesc'.tr(),
         style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.outline,
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
       value: settings.autoUpdateEnabled,

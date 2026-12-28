@@ -21,6 +21,9 @@ abstract final class SemanticColors {
   static const darkTextPrimary = Color(0xFFF4F4F5); // Zinc 100
   static const darkTextSecondary = Color(0xFFA1A1AA); // Zinc 400
 
+  /// [darkElevated] 上的次要文字：[darkTextSecondary] 疊上去只有 4.07:1
+  static const darkTextSecondaryOnElevated = Color(0xFFB4B4BD);
+
   static const lightBackground = Color(0xFFFFFFFF);
   static const lightSurface = Color(0xFFF8F9FA);
 }

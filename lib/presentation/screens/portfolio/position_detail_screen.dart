@@ -292,7 +292,7 @@ class PositionDetailScreen extends ConsumerWidget {
           child: Text(
             'portfolio.noTransactions'.tr(),
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ),
@@ -440,7 +440,7 @@ class _InfoTile extends StatelessWidget {
             Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           if (label.isNotEmpty) const SizedBox(height: 2),

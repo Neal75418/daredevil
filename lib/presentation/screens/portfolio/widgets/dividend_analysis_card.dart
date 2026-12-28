@@ -12,10 +12,10 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 /// - >= 5%: 紅色（高殖利率——台股偏多色）
 /// - >= 3%: 橘色（中殖利率）
 /// - < 3%: 灰色（低殖利率）
-Color _getYieldColor(double yield_) {
+Color _getYieldColor(double yield_, ThemeData theme) {
   if (yield_ >= 5) return AppTheme.upColor;
   if (yield_ >= 3) return const Color(0xFFF59E0B); // 橘色
-  return AppTheme.neutralSlateColor;
+  return theme.colorScheme.onSurfaceVariant;
 }
 
 /// 股利分析卡片
@@ -101,7 +101,7 @@ class DividendAnalysisCard extends StatelessWidget {
           Text(
             'portfolio.stockDividends'.tr(),
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -124,7 +124,7 @@ class DividendAnalysisCard extends StatelessWidget {
         value: yield_ == null
             ? 'portfolio.dividendBuilding'.tr()
             : '${yield_.toStringAsFixed(2)}%',
-        valueColor: yield_ == null ? null : _getYieldColor(yield_),
+        valueColor: yield_ == null ? null : _getYieldColor(yield_, theme),
         theme: theme,
       );
 }
@@ -152,7 +152,7 @@ class _SummaryItem extends StatelessWidget {
         Text(
           label,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.outline,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: DesignTokens.spacing2),
@@ -167,7 +167,7 @@ class _SummaryItem extends StatelessWidget {
           Text(
             subValue!,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
       ],
@@ -243,7 +243,7 @@ class _StockDividendRow extends StatelessWidget {
                 Text(
                   'portfolio.perShare'.tr(),
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                     fontSize: DesignTokens.fontSizeXs,
                   ),
                 ),
@@ -271,7 +271,7 @@ class _StockDividendRow extends StatelessWidget {
                 Text(
                   'portfolio.expected'.tr(),
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                     fontSize: DesignTokens.fontSizeXs,
                   ),
                 ),
@@ -293,7 +293,7 @@ class _StockDividendRow extends StatelessWidget {
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,
                     color: switch (info.personalYield) {
-                      final y? => _getYieldColor(y),
+                      final y? => _getYieldColor(y, theme),
                       null => null,
                     },
                   ),
@@ -301,7 +301,7 @@ class _StockDividendRow extends StatelessWidget {
                 Text(
                   'portfolio.yield'.tr(),
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                     fontSize: DesignTokens.fontSizeXs,
                   ),
                 ),

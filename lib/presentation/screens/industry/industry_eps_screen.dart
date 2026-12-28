@@ -60,7 +60,7 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
                 child: Text(
                   state.quarterLabel,
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -208,7 +208,7 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
               'industryEps.stock'.tr(),
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -219,7 +219,7 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
               textAlign: TextAlign.end,
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -230,7 +230,7 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
               textAlign: TextAlign.end,
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -302,7 +302,7 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
                   Text(
                     item.industry,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],

@@ -82,7 +82,7 @@ class PositionCard extends StatelessWidget {
                         child: Text(
                           position.stockName ?? '',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -96,7 +96,7 @@ class PositionCard extends StatelessWidget {
                       Text(
                         '${'portfolio.avgCost'.tr()}: ${AppNumberFormat.currency(position.avgCost, decimals: 2)}',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                       // 現價用一般文字色:閃色時疊在紅綠底上,灰字對比不夠
@@ -132,7 +132,7 @@ class PositionCard extends StatelessWidget {
                 Text(
                   '${AppNumberFormat.integer(position.quantity)} ${'portfolio.quantity'.tr()}',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: DesignTokens.spacing2),
@@ -153,7 +153,7 @@ class PositionCard extends StatelessWidget {
             Icon(
               Icons.chevron_right,
               size: 20,
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ],
         ),

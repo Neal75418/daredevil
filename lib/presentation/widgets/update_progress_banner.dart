@@ -215,7 +215,7 @@ class UpdateProgressBanner extends StatelessWidget {
                     return Text(
                       '${value.toInt()}%',
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: theme.colorScheme.onSurface,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     );

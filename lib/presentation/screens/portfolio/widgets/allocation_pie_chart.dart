@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/core/theme/heatmap_colors.dart';
 
 /// 持倉配置圓餅圖
 class AllocationPieChart extends StatelessWidget {
@@ -105,10 +106,10 @@ class AllocationPieChart extends StatelessWidget {
           radius: 40,
           showTitle: entries[i].value >= 10,
           title: '${entries[i].value.toStringAsFixed(0)}%',
-          titleStyle: const TextStyle(
+          titleStyle: TextStyle(
             fontSize: DesignTokens.fontSizeXs,
             fontWeight: FontWeight.bold,
-            color: Colors.white,
+            color: HeatmapColors.textOn(colors[i % colors.length]),
           ),
         ),
     ];

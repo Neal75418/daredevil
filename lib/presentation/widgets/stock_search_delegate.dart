@@ -37,6 +37,17 @@ class StockSearchDelegate extends SearchDelegate<String?> {
   /// ConsumerStatefulWidget 的 `ref` 傳入。
   final WidgetRef ref;
 
+  /// 上層把返回與清除鈕寫死成灰色，疊在淺色主題的白底上只有 2.7:1
+  @override
+  ThemeData appBarTheme(BuildContext context) {
+    final theme = super.appBarTheme(context);
+    return theme.copyWith(
+      appBarTheme: theme.appBarTheme.copyWith(
+        iconTheme: IconThemeData(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+
   @override
   List<Widget> buildActions(BuildContext context) {
     return [
