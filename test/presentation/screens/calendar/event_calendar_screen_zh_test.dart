@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
 import 'package:daredevil/presentation/screens/calendar/event_calendar_screen.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
@@ -14,9 +15,10 @@ import '../../../helpers/widget_test_helpers.dart';
 // 同檔其他測試，故獨立成檔。
 
 class _FakeEventCalendarNotifier extends EventCalendarNotifier {
-  _FakeEventCalendarNotifier(this.initial);
+  _FakeEventCalendarNotifier(this.initial, {this.syncResult});
 
   final EventCalendarState initial;
+  final CalendarSyncResult? syncResult;
 
   @override
   EventCalendarState build() => initial;
@@ -29,6 +31,9 @@ class _FakeEventCalendarNotifier extends EventCalendarNotifier {
 
   @override
   void selectDate(DateTime date) {}
+
+  @override
+  Future<CalendarSyncResult> syncDividendEvents() async => syncResult!;
 }
 
 void main() {
@@ -93,6 +98,62 @@ void main() {
         expect(find.byType(EmptyState), findsOneWidget);
       });
     }
+  }
+
+  for (final (name, result, message) in <(String, CalendarSyncResult, String)>[
+    (
+      '全部成功',
+      (
+        exDividend: 3,
+        exRights: 2,
+        total: 5,
+        exDateError: null,
+        failedSources: const [],
+      ),
+      '同步完成：除息 3 筆、除權 2 筆',
+    ),
+    (
+      '除權息與停券失敗：講原因，不說同步完成',
+      (
+        exDividend: 0,
+        exRights: 0,
+        total: 0,
+        exDateError: const ApiException('資料來源的網址已失效', 404),
+        failedSources: const ['shortSuspension'],
+      ),
+      '資料來源的網址已失效;停券預告同步失敗',
+    ),
+  ]) {
+    testWidgets('同步鈕的訊息：$name', (tester) async {
+      applyPhoneScenario(tester, phoneScenarios.first);
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          EventCalendarScreen(initialFocusedDay: DateTime(2026, 9, 18)),
+          overrides: [
+            eventCalendarProvider.overrideWith(
+              () => _FakeEventCalendarNotifier(
+                EventCalendarState(),
+                syncResult: result,
+              ),
+            ),
+          ],
+          zhTranslations: true,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.byIcon(Icons.sync));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(message),
+        ),
+        findsOneWidget,
+      );
+    });
   }
 
   testWidgets('整頁捲動退路：錯誤頁以自然高度排入，不再包一層捲動區', (tester) async {

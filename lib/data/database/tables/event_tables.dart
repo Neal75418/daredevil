@@ -3,9 +3,13 @@ import 'package:drift/drift.dart';
 /// 使用者自訂事件 / 系統自動事件 Table
 ///
 /// 事件類型：
-/// - EX_DIVIDEND: 除息日（自動從除權除息預告表匯入，見
+/// - EX_DIVIDEND: 除息日（已發生的取自除權息配發表，還沒到的取自預告表，見
 ///   EventRepository.syncDividendEvents）
 /// - EX_RIGHTS: 除權日（同上）
+/// - DISPOSAL_END: 處置結束（取自庫裡的處置紀錄，見
+///   EventRepository.syncDisposalEndEvents）
+/// - SHORT_SUSPENSION: 停券起始（自選與持股；取自停券預告，見
+///   EventRepository.syncShortSuspensionEvents）
 /// - SHAREHOLDER_MEETING: 股東會（DividendSyncer.syncShareholderMeetings：
 ///   上市取自 TWSE 已宣告股利，上櫃取自 TPEx 股東會資料）
 /// - EARNINGS: 法說會（自動從已存重大訊息公告解析，見

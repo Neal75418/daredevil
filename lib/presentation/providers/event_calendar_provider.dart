@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import 'package:daredevil/core/constants/data_freshness.dart';
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
@@ -11,6 +14,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/event_repository.dart';
+import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
 // ==================================================
@@ -254,6 +258,16 @@ class EventCalendarState {
 // Notifier
 // ==================================================
 
+/// 行事曆頁同步鈕的結果。[exDateError] 是除權息失敗的原因（那時筆數為 0），
+/// [failedSources] 是其他三類沒同步到的（key 見 [EventCalendarNotifier.syncSourceKeys]）
+typedef CalendarSyncResult = ({
+  int exDividend,
+  int exRights,
+  int total,
+  Object? exDateError,
+  List<String> failedSources,
+});
+
 class EventCalendarNotifier extends Notifier<EventCalendarState> {
   /// 附帶同步來源的 key(= i18n 'calendar.source.*' 的子鍵)。新增來源時
   /// 三處同步:此清單、syncDividendEvents 的 catch、兩語系 json——
@@ -271,13 +285,27 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
   /// Generation token：防止舊月份載入結果覆蓋新月份狀態
   int _loadGeneration = 0;
 
+  /// 最後一次要載入的月份；[EventCalendarState.focusedMonth] 要等載入完才會換
+  DateTime? _requestedMonth;
+
   @override
   EventCalendarState build() {
     _repo = ref.watch(eventRepositoryProvider);
     _db = ref.watch(databaseProvider);
     _clock = ref.watch(appClockProvider);
     _loadGeneration = 0;
+    _requestedMonth = null;
+    // 每日更新也會寫入事件：頁面開著時跟著重讀
+    ref.listen(dataUpdateEpochProvider, (_, _) => unawaited(_reload()));
     return EventCalendarState();
+  }
+
+  /// 重讀目前的月份與未來 14 天；還沒開過行事曆時不讀
+  Future<void> _reload() async {
+    final month = _requestedMonth;
+    if (month == null) return;
+    await loadMonthEvents(month);
+    await _loadUpcomingEvents();
   }
 
   /// 初始化：設定焦點月份為當月，載入事件
@@ -296,6 +324,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
   /// 回傳 `true` 表示載入完成並已寫入 state，`false` 表示被更新的載入取代。
   Future<bool> loadMonthEvents(DateTime month) async {
     final generation = ++_loadGeneration;
+    _requestedMonth = month;
     state = state.copyWith(isLoading: true, error: null);
 
     try {
@@ -364,9 +393,8 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
   /// 切換篩選模式
   Future<void> setFilter(CalendarFilter filter) async {
     state = state.copyWith(filter: filter);
-    if (state.focusedMonth != null) {
-      await loadMonthEvents(state.focusedMonth!);
-    }
+    final month = _requestedMonth;
+    if (month != null) await loadMonthEvents(month);
     // 未來14天清單與月曆同一套過濾，換 filter 一併刷新
     await _loadUpcomingEvents();
   }
@@ -407,16 +435,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
       title: title,
       description: description,
     );
-    // 重新載入當月事件
-    if (state.focusedMonth != null) {
-      final completed = await loadMonthEvents(state.focusedMonth!);
-      // loadMonthEvents 吞掉例外只寫 state.error，
-      // 但呼叫端需要知道重載失敗才能給正確回饋。
-      // 若被更新的載入取代（completed=false），寫入已成功，新載入會處理 UI。
-      if (completed && state.error != null) {
-        throw StateError(state.error!);
-      }
-    }
+    await _reloadAfterWrite();
   }
 
   /// 更新自訂事件
@@ -436,13 +455,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
       title: title,
       description: description,
     );
-    // 重新載入當月事件
-    if (state.focusedMonth != null) {
-      final completed = await loadMonthEvents(state.focusedMonth!);
-      if (completed && state.error != null) {
-        throw StateError(state.error!);
-      }
-    }
+    await _reloadAfterWrite();
   }
 
   /// 刪除事件
@@ -451,38 +464,50 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
   /// 若重載被更新的載入取代，寫入仍成功，不拋例外。
   Future<void> deleteEvent(int id) async {
     await _repo.deleteEvent(id);
-    if (state.focusedMonth != null) {
-      final completed = await loadMonthEvents(state.focusedMonth!);
-      if (completed && state.error != null) {
-        throw StateError(state.error!);
-      }
-    }
+    await _reloadAfterWrite();
   }
 
-  /// 同步除權息事件
+  /// 寫入成功後重載目前的月份。
+  ///
+  /// [loadMonthEvents] 吞掉例外只寫 state.error，但呼叫端需要知道重載失敗才能給
+  /// 正確回饋，所以在這裡拋。被更新的載入取代時不拋：寫入已成功，新載入會處理 UI。
+  Future<void> _reloadAfterWrite() async {
+    final month = _requestedMonth;
+    if (month == null) return;
+    final completed = await loadMonthEvents(month);
+    if (completed && state.error != null) throw StateError(state.error!);
+  }
+
+  /// 立刻同步自動事件。每日更新也會同步這幾類，這裡給不想等的人。
   ///
   /// 與 [addEvent]/[deleteEvent] 不同，此方法回傳結果 record 供 UI 顯示，
   /// 重載失敗時 state.error 已被設定，呼叫端可據此顯示警告而不影響 record 結果。
-  Future<
-    ({int exDividend, int exRights, int total, List<String> failedSources})
-  >
-  syncDividendEvents() async {
+  Future<CalendarSyncResult> syncDividendEvents() async {
     if (state.isSyncing) {
       return (
         exDividend: 0,
         exRights: 0,
         total: 0,
+        exDateError: null,
         failedSources: const <String>[],
       );
     }
     state = state.copyWith(isSyncing: true);
     try {
-      final result = await _repo.syncDividendEvents();
-      // 三個附帶同步皆 fail-soft:任何一個失敗都不得吞掉已完成的除權息
-      // 結果、也不得跳過後面的 reload。但**失敗要列名**(靜默稽核 #8):
-      // 這顆按鈕是這些事件唯一的同步入口(daily pipeline 不呼叫),只
-      // log 的話 snackbar 照報成功,「行事曆上沒有停券事件」與「同步
-      // 掛了」不可分。source key 由畫面映射 i18n。
+      // 四類各自隔離：一個失敗不擋其他的（只有被限流時不再打停券），也不跳過
+      // 後面的重載（除權息失敗時，已發生的可能已經寫進去）。但**失敗要說出來**
+      // （靜默稽核 #8）：
+      // 只 log 的話 snackbar 照報成功，「行事曆上沒有停券事件」與「同步掛了」
+      // 不可分。source key 由畫面映射 i18n。
+      ({int exDividend, int exRights, int total}) exDates;
+      Object? exDateError;
+      try {
+        exDates = await _repo.syncDividendEvents();
+      } catch (e) {
+        AppLogger.warning('EventCalendar', '除權息同步失敗', e);
+        exDates = (exDividend: 0, exRights: 0, total: 0);
+        exDateError = e;
+      }
       final failedSources = <String>[];
       // key 對應 i18n 'calendar.source.*'——動態組 key 躲得過字面 parity
       // 守門(review 2026-08-29),清單集中於 [syncSourceKeys],由測試
@@ -494,12 +519,17 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
         AppLogger.warning('EventCalendar', '處置出關同步失敗', e);
         failedSources.add('disposalEnd');
       }
-      try {
-        // 停券預告走網路(BFI84U)
-        await _repo.syncShortSuspensionEvents();
-      } catch (e) {
-        AppLogger.warning('EventCalendar', '停券預告同步失敗', e);
+      if (exDateError is RateLimitException) {
+        // 停券也要連網，被限流就不再打
         failedSources.add('shortSuspension');
+      } else {
+        try {
+          // 停券預告走網路(BFI84U)
+          await _repo.syncShortSuspensionEvents();
+        } catch (e) {
+          AppLogger.warning('EventCalendar', '停券預告同步失敗', e);
+          failedSources.add('shortSuspension');
+        }
       }
       try {
         // 法說會(自重大訊息 t187ap04_L 抽取,累積式)
@@ -508,14 +538,12 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
         AppLogger.warning('EventCalendar', '法說會同步失敗', e);
         failedSources.add('investorConference');
       }
-      if (state.focusedMonth != null) {
-        await loadMonthEvents(state.focusedMonth!);
-      }
-      await _loadUpcomingEvents();
+      await _reload();
       return (
-        exDividend: result.exDividend,
-        exRights: result.exRights,
-        total: result.total,
+        exDividend: exDates.exDividend,
+        exRights: exDates.exRights,
+        total: exDates.total,
+        exDateError: exDateError,
         failedSources: failedSources,
       );
     } finally {

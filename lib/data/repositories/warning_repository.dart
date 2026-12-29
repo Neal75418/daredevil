@@ -156,12 +156,21 @@ class WarningRepository {
         final stockList = await _db.getAllActiveStocks();
         final validSymbols = stockList.map((s) => s.symbol).toSet();
 
-        final entries = <TradingWarningCompanion>[];
+        final entries = <(String, String), TradingWarningCompanion>{};
+        // 同一檔可能同時列著兩段處置（前一段還沒結束、下一段已公告），表的主鍵
+        // 一天只放得下一列：留結束日最晚的，那天之後才恢復一般交易
+        void add(TradingWarningCompanion entry) {
+          final key = (entry.symbol.value, entry.warningType.value);
+          final keptEnd = entries[key]?.disposalEndDate.value;
+          final end = entry.disposalEndDate.value;
+          if (keptEnd != null && (end == null || end.isBefore(keptEnd))) return;
+          entries[key] = entry;
+        }
 
         // 轉換 TWSE 注意股票 (上市)
         for (final item in twseWarnings) {
           if (!validSymbols.contains(item.code)) continue;
-          entries.add(
+          add(
             _createWarningEntry(
               symbol: item.code,
               date: normalizedDate,
@@ -176,7 +185,7 @@ class WarningRepository {
         // 轉換 TWSE 處置股票
         for (final item in twseDisposals) {
           if (!validSymbols.contains(item.code)) continue;
-          entries.add(
+          add(
             _createWarningEntry(
               symbol: item.code,
               date: normalizedDate,
@@ -194,7 +203,7 @@ class WarningRepository {
         // 轉換 TPEX 注意股票 (上櫃)
         for (final item in tpexWarnings) {
           if (!validSymbols.contains(item.code)) continue;
-          entries.add(
+          add(
             _createWarningEntry(
               symbol: item.code,
               date: normalizedDate,
@@ -209,7 +218,7 @@ class WarningRepository {
         // 轉換 TPEX 處置股票
         for (final item in tpexDisposals) {
           if (!validSymbols.contains(item.code)) continue;
-          entries.add(
+          add(
             _createWarningEntry(
               symbol: item.code,
               date: normalizedDate,
@@ -227,7 +236,7 @@ class WarningRepository {
         // 寫入資料庫（entries 為空可能是今日確實沒有警示；有來源失敗時
         // transaction 之後會拋）
         if (entries.isNotEmpty) {
-          await _db.insertWarningData(entries);
+          await _db.insertWarningData(entries.values.toList());
         }
 
         // 注意股 full-refresh：不在今日名單者失效。必須在 insert 之後，
@@ -331,9 +340,11 @@ class WarningRepository {
     final result = <String, TradingWarningEntry>{};
     for (final warning in warnings) {
       if (watchlistSet.contains(warning.symbol)) {
-        // 若已存在，處置股優先級高於注意股
-        if (!result.containsKey(warning.symbol) ||
-            warning.warningType == 'DISPOSAL') {
+        // 處置股優先於注意股；同一類由新到舊讀，留最新的
+        final kept = result[warning.symbol];
+        if (kept == null ||
+            (kept.warningType != 'DISPOSAL' &&
+                warning.warningType == 'DISPOSAL')) {
           result[warning.symbol] = warning;
         }
       }

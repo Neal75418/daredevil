@@ -56,6 +56,14 @@ mixin DividendDaoMixin on $AppDatabase {
         .get();
   }
 
+  /// 全市場 [day] 當天與以前的每一次除權息，含只有現金增資的列（金額皆 0）——
+  /// 行事曆用，那也是除權日。
+  Future<List<DividendDistributionEntry>> getExDatesUntil(DateTime day) {
+    return (select(
+      dividendDistribution,
+    )..where((t) => t.exDate.isSmallerOrEqualValue(day))).get();
+  }
+
   /// 批次取得多檔股票的股利配發（各檔依除息日由新到舊）。只回有配發的列。
   Future<Map<String, List<DividendDistributionEntry>>>
   getDividendDistributionsBatch(List<String> symbols) async {

@@ -17,6 +17,30 @@ void main() {
     await db.close();
   });
 
+  test('getActiveWarningsMapBatch：同一檔有幾段生效的處置時取最新同步的那列', () async {
+    TradingWarningCompanion disposal(DateTime seen, DateTime end) =>
+        TradingWarningCompanion.insert(
+          symbol: '2330',
+          date: seen,
+          warningType: 'DISPOSAL',
+          disposalEndDate: Value(end),
+        );
+    await db.insertWarningData([
+      disposal(DateTime(2026, 7, 2), DateTime(2026, 7, 13)),
+      disposal(DateTime(2026, 7, 3), DateTime(2026, 7, 16)),
+      TradingWarningCompanion.insert(
+        symbol: '2330',
+        date: DateTime(2026, 7, 4),
+        warningType: 'ATTENTION',
+      ),
+    ]);
+
+    final entry = (await db.getActiveWarningsMapBatch(['2330']))['2330']!;
+
+    expect(entry.warningType, 'DISPOSAL', reason: '處置優先於更新的注意');
+    expect(entry.disposalEndDate, DateTime(2026, 7, 16));
+  });
+
   group('insertWarningData 同日更正', () {
     final date = DateTime(2026, 7, 17);
 
@@ -47,7 +71,7 @@ void main() {
         ),
       ]);
 
-      final rows = await db.getActiveWarningsByType('DISPOSAL');
+      final rows = await db.getAllActiveWarnings();
       expect(rows, hasLength(1));
       final row = rows.single;
       // insertOrIgnore 會保留第一筆 → 這些斷言在修正前會失敗
@@ -74,7 +98,7 @@ void main() {
       );
 
       expect(updated, 1); // 有一列被改為非生效
-      final active = await db.getActiveWarningsByType('DISPOSAL');
+      final active = await db.getAllActiveWarnings();
       expect(active, isEmpty); // 過期 → 不再生效，與插入模式無關
     });
   });

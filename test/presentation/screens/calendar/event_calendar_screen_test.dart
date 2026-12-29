@@ -54,12 +54,16 @@ class FakeEventCalendarNotifier extends EventCalendarNotifier {
   @override
   Future<void> deleteEvent(int id) async {}
 
+  CalendarSyncResult syncResult = (
+    exDividend: 0,
+    exRights: 0,
+    total: 0,
+    exDateError: null,
+    failedSources: const <String>[],
+  );
+
   @override
-  Future<
-    ({int exDividend, int exRights, int total, List<String> failedSources})
-  >
-  syncDividendEvents() async =>
-      (exDividend: 0, exRights: 0, total: 0, failedSources: const <String>[]);
+  Future<CalendarSyncResult> syncDividendEvents() async => syncResult;
 
   @override
   void toggleEventType(EventType type) {
@@ -187,6 +191,31 @@ void main() {
       expect(find.text('TSMC Dividend'), findsOneWidget);
       expect(find.text('Hon Hai Earnings'), findsOneWidget);
     });
+
+    for (final (layout, size) in [
+      ('單欄', const Size(1680, 2400)),
+      ('雙欄', const Size(5000, 8000)),
+    ]) {
+      testWidgets('重讀時當日清單留著，不換成轉圈（$layout）', (tester) async {
+        tester.view.physicalSize = size;
+        addTearDown(() => tester.view.resetPhysicalSize());
+        await tester.pumpWidget(
+          buildTestWidget(
+            calendarState: EventCalendarState(
+              selectedDate: DateTime(2026, 2, 20),
+              selectedDayEvents: [
+                createEvent(id: 1, symbol: '2330', title: 'TSMC Dividend'),
+              ],
+              isLoading: true,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('TSMC Dividend'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+      });
+    }
 
     testWidgets('shows FAB for adding event', (tester) async {
       widenViewport(tester);

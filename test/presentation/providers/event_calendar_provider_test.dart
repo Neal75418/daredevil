@@ -6,10 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/event_repository.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
 
 // ==========================================
@@ -499,9 +501,8 @@ void main() {
     });
 
     test('🚨 附帶來源失敗要列在 failedSources——半殘不得報成功(靜默稽核 #8)', () async {
-      // 這顆按鈕是停券預告/法說會/處置出關唯一的同步入口(daily pipeline
-      // 不呼叫);失敗只 log 的話,該類事件永遠停在舊狀態而 snackbar 照報
-      // 成功——「行事曆上沒有停券事件」與「同步掛了」不可分。
+      // 失敗只 log 的話,該類事件停在舊狀態而 snackbar 照報成功——「行事曆上
+      // 沒有停券事件」與「同步掛了」不可分。
       when(
         () => mockEventRepo.getEventsInRange(
           any(),
@@ -548,6 +549,61 @@ void main() {
       expect(result.failedSources, isEmpty);
     });
 
+    group('除權息失敗', () {
+      late int loads;
+
+      setUp(() {
+        loads = 0;
+        when(
+          () => mockEventRepo.getEventsInRange(
+            any(),
+            any(),
+            symbols: any(named: 'symbols'),
+          ),
+        ).thenAnswer((_) async {
+          loads++;
+          return [];
+        });
+      });
+
+      test('其他三類照跑、畫面重載，錯誤放在結果裡', () async {
+        const error = ApiException('資料來源的網址已失效', 404);
+        when(
+          () => mockEventRepo.syncDividendEvents(),
+        ).thenAnswer((_) async => throw error);
+
+        final notifier = container.read(eventCalendarProvider.notifier);
+        await notifier.init();
+        final before = loads;
+        final result = await notifier.syncDividendEvents();
+
+        expect(result.exDateError, error);
+        expect(result.total, 0);
+        expect(result.failedSources, isEmpty);
+        verify(() => mockEventRepo.syncDisposalEndEvents()).called(1);
+        verify(() => mockEventRepo.syncShortSuspensionEvents()).called(1);
+        verify(() => mockEventRepo.syncInvestorConferenceEvents()).called(1);
+        expect(loads - before, 2, reason: '當月與未來 14 天都重讀');
+        expect(container.read(eventCalendarProvider).isSyncing, isFalse);
+      });
+
+      test('被限流：停券不再打，並列為沒同步到', () async {
+        when(
+          () => mockEventRepo.syncDividendEvents(),
+        ).thenAnswer((_) async => throw const RateLimitException('429'));
+
+        final notifier = container.read(eventCalendarProvider.notifier);
+        await notifier.init();
+        final result = await notifier.syncDividendEvents();
+
+        expect(result.exDateError, isA<RateLimitException>());
+        expect(result.failedSources, ['shortSuspension']);
+        verifyNever(() => mockEventRepo.syncShortSuspensionEvents());
+        verify(() => mockEventRepo.syncDisposalEndEvents()).called(1);
+        verify(() => mockEventRepo.syncInvestorConferenceEvents()).called(1);
+      });
+    });
+
     test('disposal 出關同步失敗不吞除權息結果（fail-soft）', () async {
       when(
         () => mockEventRepo.syncDividendEvents(),
@@ -565,6 +621,144 @@ void main() {
         isFalse,
         reason: 'isSyncing 必須復位',
       );
+    });
+  });
+
+  group('每日更新完成（dataUpdateEpoch）', () {
+    late List<DateTime> loadedFrom;
+
+    setUp(() {
+      loadedFrom = [];
+      when(
+        () => mockEventRepo.getEventsInRange(
+          any(),
+          any(),
+          symbols: any(named: 'symbols'),
+        ),
+      ).thenAnswer((inv) async {
+        loadedFrom.add(inv.positionalArguments[0] as DateTime);
+        return [];
+      });
+      // 頁面開著時 build 會 watch 它
+      container.listen(eventCalendarProvider, (_, _) {});
+    });
+
+    test('頁面開著：重讀當月與未來 14 天', () async {
+      await container.read(eventCalendarProvider.notifier).init();
+      loadedFrom.clear();
+
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      expect(loadedFrom, [DateTime(2026, 2), DateTime(2026, 2, 15)]);
+    });
+
+    test('正在換到別的月份：重讀新的月份，不把畫面換回舊的', () async {
+      final notifier = container.read(eventCalendarProvider.notifier);
+      await notifier.init();
+
+      final switching = notifier.loadMonthEvents(DateTime(2026, 3));
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await switching;
+      await pumpEventQueue();
+
+      final state = container.read(eventCalendarProvider);
+      expect(state.focusedMonth, DateTime(2026, 3));
+      expect(state.isLoading, isFalse);
+    });
+
+    test('還沒開過行事曆：不讀', () async {
+      container.read(dataUpdateEpochProvider.notifier).bump();
+      await pumpEventQueue();
+
+      expect(loadedFrom, isEmpty);
+    });
+  });
+
+  group('換篩選與寫入之後的重讀', () {
+    final date = DateTime(2026, 3, 5);
+    Future<void> add(EventCalendarNotifier n) =>
+        n.addEvent(eventDate: date, title: 'x');
+    final writes = <String, Future<void> Function(EventCalendarNotifier)>{
+      '新增': add,
+      '修改': (n) => n.updateEvent(id: 1, eventDate: date, title: 'x'),
+      '刪除': (n) => n.deleteEvent(1),
+    };
+
+    late EventCalendarNotifier notifier;
+
+    void monthLoads(Future<List<StockEventEntry>> Function(DateTime) answer) {
+      when(
+        () => mockEventRepo.getEventsInRange(
+          any(),
+          any(),
+          symbols: any(named: 'symbols'),
+        ),
+      ).thenAnswer((inv) => answer(inv.positionalArguments[0] as DateTime));
+    }
+
+    setUp(() async {
+      when(
+        () => mockEventRepo.addCustomEvent(
+          symbol: any(named: 'symbol'),
+          eventDate: any(named: 'eventDate'),
+          title: any(named: 'title'),
+          description: any(named: 'description'),
+        ),
+      ).thenAnswer((_) async => 1);
+      when(
+        () => mockEventRepo.updateCustomEvent(
+          id: any(named: 'id'),
+          symbol: any(named: 'symbol'),
+          eventDate: any(named: 'eventDate'),
+          title: any(named: 'title'),
+          description: any(named: 'description'),
+        ),
+      ).thenAnswer((_) async {});
+      when(() => mockEventRepo.deleteEvent(any())).thenAnswer((_) async {});
+      monthLoads((_) async => []);
+      notifier = container.read(eventCalendarProvider.notifier);
+      await notifier.init();
+    });
+
+    for (final MapEntry(key: name, value: act) in {
+      '換篩選': (EventCalendarNotifier n) => n.setFilter(CalendarFilter.all),
+      ...writes,
+    }.entries) {
+      test('$name：新的月份還沒載完時，載入新的月份、不退回舊的', () async {
+        final switching = notifier.loadMonthEvents(DateTime(2026, 3));
+        await Future.wait([switching, act(notifier)]);
+
+        final state = container.read(eventCalendarProvider);
+        expect(state.focusedMonth, DateTime(2026, 3));
+        expect(state.isLoading, isFalse);
+      });
+    }
+
+    for (final MapEntry(key: name, value: act) in writes.entries) {
+      test('$name：重讀失敗要拋，畫面才不會說成功', () async {
+        monthLoads((_) async => throw Exception('DB error'));
+
+        await expectLater(act(notifier), throwsStateError);
+      });
+    }
+
+    test('重讀途中換了月份、新的月份載入失敗：寫入仍算成功，不拋', () async {
+      final slow = Completer<List<StockEventEntry>>();
+      await notifier.setFilter(CalendarFilter.all);
+      monthLoads(
+        (start) => start == DateTime(2026, 2)
+            ? slow.future
+            : Future.error(Exception('DB error')),
+      );
+
+      final adding = add(notifier);
+      await pumpEventQueue();
+      await notifier.loadMonthEvents(DateTime(2026, 3));
+      slow.complete([]);
+
+      await adding;
+      expect(container.read(eventCalendarProvider).error, isNotNull);
     });
   });
 

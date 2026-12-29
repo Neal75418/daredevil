@@ -16,12 +16,11 @@ mixin TradingWarningDaoMixin on $AppDatabase {
         .get();
   }
 
-  /// 依類型取得所有目前生效的警示
-  Future<List<TradingWarningEntry>> getActiveWarningsByType(String type) {
+  /// 所有處置紀錄，含已結束的（同一段處置每個同步日一列），依同步日由舊到新
+  Future<List<TradingWarningEntry>> getAllDisposals() {
     return (select(tradingWarning)
-          ..where((t) => t.isActive.equals(true))
-          ..where((t) => t.warningType.equals(type))
-          ..orderBy([(t) => OrderingTerm.desc(t.date)]))
+          ..where((t) => t.warningType.equals('DISPOSAL'))
+          ..orderBy([(t) => OrderingTerm.asc(t.date)]))
         .get();
   }
 
@@ -42,7 +41,8 @@ mixin TradingWarningDaoMixin on $AppDatabase {
   /// 批次取得多檔股票的警示資料 Map
   ///
   /// 用於 Isolate 評分時傳遞警示資料。
-  /// 優先回傳 DISPOSAL（處置股），若無則回傳 ATTENTION（注意股）。
+  /// 優先回傳 DISPOSAL（處置股），若無則回傳 ATTENTION（注意股）；同一類有幾列
+  /// 生效時（前一段處置還沒結束又接著下一段）取最新同步的那列。
   Future<Map<String, TradingWarningEntry>> getActiveWarningsMapBatch(
     List<String> symbols,
   ) async {
@@ -55,12 +55,13 @@ mixin TradingWarningDaoMixin on $AppDatabase {
               ..orderBy([
                 // DISPOSAL 優先於 ATTENTION
                 (t) => OrderingTerm.desc(t.warningType),
+                (t) => OrderingTerm.desc(t.date),
               ]))
             .get();
 
     final map = <String, TradingWarningEntry>{};
     for (final entry in results) {
-      // 只保留第一筆（DISPOSAL 優先）
+      // 只保留第一筆（DISPOSAL 優先、同類取最新）
       if (!map.containsKey(entry.symbol)) {
         map[entry.symbol] = entry;
       }
@@ -117,9 +118,7 @@ mixin TradingWarningDaoMixin on $AppDatabase {
   /// [syncDate] 本輪同步日。回傳實際失效的列數。
   ///
   /// 失效條件為「不在今日名單」**或**「日期早於本輪」——後者確保同一檔連續
-  /// 多日上榜時只留今日那列 active。否則同 symbol 會有多筆 active，而讀取端
-  /// [getActiveWarningsMapBatch] 的 orderBy 只有 `desc(warningType)`、同鍵是
-  /// tie，SQLite 不保證取到最新列，可能顯示過期的 reasonDescription。
+  /// 多日上榜時只留今日那列 active。
   Future<int> deactivateStaleAttentionWarnings({
     required Set<String> currentSymbols,
     required Set<String> syncedMarkets,

@@ -4,9 +4,10 @@ import 'package:daredevil/core/utils/tw_parse_utils.dart';
 ///
 /// 兩端點欄位名不同但語意同構：民國緊湊日期＋代碼＋類別（TWSE：息/權/權息；
 /// TPEx：除息/除權/除權息——「含息/權字」的判定對兩者皆成立）。
-/// 這是行事曆除權息事件的**唯一資料源**：大宗「已宣告股利」只帶金額不帶
-/// 日期；除權除息配發表（dividend_distribution）只有已發生的除權息，
-/// 沒有預告（見 EventRepository.syncDividendEvents）。
+/// 行事曆上**還沒到**的除權息只有這裡有：大宗「已宣告股利」只帶金額不帶
+/// 日期；除權除息配發表（dividend_distribution）只有已發生的。反過來，上市的
+/// 預告只列明天以後，當天與過去的要看配發表（見
+/// EventRepository.syncDividendEvents）。
 class ExRightPreannouncement {
   const ExRightPreannouncement({
     required this.symbol,
@@ -31,7 +32,8 @@ class ExRightPreannouncement {
   /// 現金股利（元）；來源空字串時為 null
   final double? cashDividend;
 
-  /// 配股率；來源空字串或 0 時為 null
+  /// 配股率（每股配幾股：0.03＝每千股 30 股）；來源空字串或 0 時為 null——只有
+  /// 現金增資的除權就是這樣
   final double? stockDividendRatio;
 
   /// TWSE TWT48U_ALL 列。缺代碼/日期無效/類別無息無權時回 null。

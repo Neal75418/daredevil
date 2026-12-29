@@ -2,6 +2,8 @@
 paths:
   - "lib/domain/services/update/**"
   - "lib/data/remote/**"
+  - "lib/data/repositories/event_repository.dart"
+  - "lib/data/repositories/warning_repository.dart"
   - "**/syncer*"
   - "**/Syncer*"
   - "**/BatchData*"
@@ -15,7 +17,7 @@ flowchart LR
     US(["<b>UpdateService</b><br/>Coordinator"])
     Sync["<b>12 Syncer / Updater</b><br/>StockList<br/>HistoricalPrice<br/>Institutional<br/>MarketData<br/>Fundamental<br/>FinancialStatement<br/>QuarterlyReport<br/>Dividend<br/>MarketIndex<br/>News<br/>TdccHolding<br/>InsiderTransfer"]
     Help["<b>3 Helpers</b><br/>BatchDataBuilder<br/>BatchDataLoader<br/>CandidateSelector"]
-    Post["<b>Post-Update</b><br/><i>fail-safe</i><br/>RuleAccuracy<br/>ThesisMonitor<br/>TrailingMaAlert<br/>NewsMentionSnapshot<br/>ZeroingImpact"]
+    Post["<b>Post-Update</b><br/><i>fail-safe</i><br/>RuleAccuracy<br/>ThesisMonitor<br/>TrailingMaAlert<br/>NewsMentionSnapshot<br/>ZeroingImpact<br/>CalendarEvents"]
 
     US ==> Sync ==> Help
     US -.->|錯誤不中斷更新| Post
@@ -39,8 +41,8 @@ flowchart LR
 - 只認這四頁。轉址迴圈一律當成限流、中止整輪；原網址直接回 HTML、轉到別的網頁時，回 Map 的端點也當成限流
   （分不出來時寧可停手），回清單的端點拋 `ParseException`、只有那個來源失敗
 - 回清單的端點用 `MarketClientMixin.requireList`、回物件的用 `requireMap`，內容不對時不要回空的：呼叫端會
-  當成今天沒有資料，先刪再寫的事件（除權息、股東會、停券）還會因此被清掉。`stat` 不是 OK 時照舊回空的：
-  休市與還沒公布時官方就是這樣回，分不出來
+  當成今天沒有資料，股東會事件還會因此少掉那個市場的（除權息與停券另外擋，見「行事曆的自動事件」）。
+  `stat` 不是 OK 時照舊回空的：休市與還沒公布時官方就是這樣回，分不出來
 - 直接 `Dio()` 建的連線沒有這個攔截器，下架會被當成限流或內容不對。打這兩站一律用 `createDio`
 - 逐日或逐月抓的迴圈要自己停：每一次都是同一個網址，再打也一樣。有「連續失敗幾次就停」或次數很少的
   不用另外處理，其他的用 `isMissingEndpoint(e)` 判斷後停掉。`tool/backfill.dart` 的法人例外：
@@ -274,6 +276,27 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   （日, 市場）計 30 個（`historicalMarketDayMaxCallsPerRun`），但上市每一天變成
   2 個請求
 
+### 行事曆的自動事件（`EventRepository`，評分之後）
+
+- 除權息、處置出關、停券、法說會四類，每輪都同步（`UpdateService._syncCalendarEventsFailSafe`）；行事曆頁的
+  同步鈕呼叫同樣四個方法。股東會在步驟 3.8 由 `DividendSyncer` 寫。只有行事曆在用，所以排在評分之後；各來源
+  各自記錯（本輪 PARTIAL）。那輪已經被限流時只跑處置出關與法說會（只讀資料庫、不連網）
+- ⚠️ **不要改回「整類刪掉再照清單重建」**：上市的除權息預告只列明天以後，每天跑的話，除息當天與過去的事件會
+  全部消失。`_reconcile` 只動有差異的列：
+  - 除權息：今天以前以 `dividend_distribution` 為準、只補不刪；明天以後以兩市場的預告為準
+  - 停券：明天以後以預告為準；已經開始的從預告消失後仍留著
+  - 處置出關：以 `trading_warning` 的全部處置列為準，含已結束的。那張表每個同步日一列，要去重；前一段還沒
+    結束、或次一交易日就接著下一段處置的，那個結束日不列（之後並沒有恢復一般交易）
+- 一個市場的除權息預告抓不到時，它明天以後的一筆都不動，另一個市場照寫，寫完才拋（被限流則馬上拋，兩個市場
+  明天以後的都等下一輪）。清單是空的、行事曆上卻還有那個市場明天以後的事件，也當成來源異常；只看「清單是
+  空的」會誤報，上市在農曆年前後可能真的沒有預告
+- 停市日（颱風）的除息，官方結果表仍記在停市當天，不順延
+- 法說會從收進來的重大訊息公告解析，只補不刪。公告的來源是單日檔，哪天沒有更新，那天公告的就補不回來
+- 官方清單會同時列同一檔的兩段處置（前一段還沒結束、下一段已公告），`trading_warning` 的主鍵一天只放得下
+  一列：`WarningRepository` 留結束日最晚的那段，不要改回照清單順序寫入（後寫的會蓋掉）
+- `_reconcile` 在 transaction 裡先拿寫鎖才讀（`lockStockEventsForWrite`）：同步鈕（App）與每日更新（launchd）
+  是兩個行程，先讀後寫會拋 SQLITE_BUSY_SNAPSHOT，`busy_timeout` 不會重試
+
 ### 步驟 6.6：除權除息（`DividendSyncer.syncDistributions`）
 
 - 寫入 `dividend_distribution`（一次除權息一列；`beforeOpen` 補建、不 bump
@@ -285,7 +308,8 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
   的下一輪接續
 - ⚠️ **只有現金增資的除權也寫入（金額皆 0）**，當作「已處理」紀錄讓明細只
   查一次；畫面讀取端用 DAO 的 `getDividendDistributions*`（只回有配發的列）；
-  52 週還原用 `getDividendEventsBatch`，刻意含 0/0 列（現金增資也要還原）。直接
+  52 週還原用 `getDividendEventsBatch`、行事曆用 `getExDatesUntil`，刻意含 0/0 列（現金增資
+  也要還原、也是除權日）。直接
   select 這張表會讀到這些 0 列
 - 依序執行、不放進並行階段：並行階段還有其他同步器在打 TWSE，疊在一起更
   容易觸發限流、中止整輪。排在 5.5 與 5.6 之後、評分之前：那兩步抓的是本輪
@@ -375,7 +399,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 > 之後、步驟 6 篩選候選之前，更在 Post-Update 之前——讓回補到的歷史進得了
 > 本輪評分。6.6 除權除息排在 5.5 與 5.6 之後，是為了不擋前兩步。
 
-### Post-Update（5 個 fail-safe service）
+### Post-Update（fail-safe）
 
 caller 仍 await，但錯誤不會中斷更新。fail-safe 是「不中斷」不是「不留痕跡」：除歸零觀測只記
 warning，其餘失敗都 `recordError`（本輪 PARTIAL）。`RuleAccuracyService`、`ThesisMonitorService`、

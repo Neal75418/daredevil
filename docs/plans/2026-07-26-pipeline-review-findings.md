@@ -283,7 +283,7 @@
 
 ### 19. trading_warning「每日一列」的儲存模型與「取一列代表當前狀態」的讀取方式不匹配，處置延長時會顯示錯誤出關日並產生重複行事曆事件
 
-**狀態**：❓ 未查證
+**狀態**：✅ 已修（2026-12-29）——`syncDisposalEndEvents` 去重，被下一段處置接上的結束日不再列出；`getActiveWarningsMapBatch` 同類取最新同步的那列；官方同一天列出同一檔的兩段時，`WarningRepository` 留結束日最晚的（原本照清單順序寫，後寫的會蓋掉）。查證時一併確認：畫面不顯示規則描述裡的處置期限，看得到的影響只有行事曆
 
 **證據**：lib/data/database/dao/trading_warning_dao.dart:49-66 `getActiveWarningsMapBatch` 只用 `OrderingTerm.desc(t.warningType)` 排序（讓 DISPOSAL 勝過 ATTENTION），同一 symbol 有多筆 active DISPOSAL 時沒有任何日期排序，靠 `if (!map.containsKey(...))` 保留第一筆——實際取到哪一筆由 SQLite 掃描順序決定（通常是較舊的列）。因為 PK 含 date（market_data_tables.dart:298），一檔處置 10 天的股票會累積 10 筆 active 列。lib/data/repositories/event_repository.dart:198-212 `syncDisposalEndEvents` 對每一筆 active DISPOSAL 都 insert 一個 DISPOSAL_END 事件，且 stock_event 的 PK 是 autoincrement id（event_tables.drift.dart:466）、`insertStockEvent`（event_dao.dart:41-43）是純 insert 無去重。消費端 lib/domain/services/rules/warning_rules.dart:60-64 直接把 `disposalEndDate` 印進描述文字。
 

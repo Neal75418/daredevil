@@ -60,10 +60,14 @@ void main() {
     ]);
   }
 
-  Future<Set<String>> activeAttention() async {
-    final rows = await db.getActiveWarningsByType('ATTENTION');
-    return rows.map((r) => r.symbol).toSet();
-  }
+  Future<List<TradingWarningEntry>> active(String type) async => [
+    for (final w in await db.getAllActiveWarnings())
+      if (w.warningType == type) w,
+  ];
+
+  Future<Set<String>> activeAttention() async => {
+    for (final w in await active('ATTENTION')) w.symbol,
+  };
 
   group('注意股逐日名單失效', () {
     test('不在最新名單的注意股失效，名單內的維持生效', () async {
@@ -141,7 +145,7 @@ void main() {
         syncDate: d2,
       );
 
-      final disposals = await db.getActiveWarningsByType('DISPOSAL');
+      final disposals = await active('DISPOSAL');
       expect(disposals.map((r) => r.symbol), [
         '2330',
       ], reason: '處置股仍在處置期內，不得被注意股清理波及');
@@ -158,12 +162,8 @@ void main() {
         syncDate: d2,
       );
 
-      final rows = await db.getActiveWarningsByType('ATTENTION');
-      expect(
-        rows.length,
-        1,
-        reason: '多筆 active 會讓讀取端 tie-break 取到過期的 reasonDescription',
-      );
+      final rows = await active('ATTENTION');
+      expect(rows.length, 1, reason: '舊的那天不留著生效');
       expect(rows.single.date, d2);
     });
 
@@ -190,10 +190,8 @@ void main() {
 
       await db.updateExpiredWarnings(now: DateTime(2026, 7, 24));
 
-      final active = (await db.getActiveWarningsByType(
-        'DISPOSAL',
-      )).map((r) => r.symbol).toSet();
-      expect(active, {'2317'}, reason: '陳舊的 NULL endDate 處置必須失效，近期的保守保留');
+      final symbols = {for (final w in await active('DISPOSAL')) w.symbol};
+      expect(symbols, {'2317'}, reason: '陳舊的 NULL endDate 處置必須失效，近期的保守保留');
     });
 
     test('🚨 同日名單縮減時，NOT IN 是唯一防線（date< 抓不到）', () async {

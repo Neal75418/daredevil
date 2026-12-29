@@ -89,8 +89,8 @@ final _confDatePattern = RegExp(
 /// 從公告文字（主旨＋說明合併）判定法說會並抽開會日；非法說會或抽不到回 null。
 ///
 /// **供「已存新聞」重用**——重大訊息 API 是單日檔（只含前一營業日公告），
-/// 過窗即失；行事曆法說會事件改由 news_item（source=重大訊息，永久累積）
-/// 解析，故需一個吃純文字的標準函式（2026-07-24 修：原靠重打 API=1 天窗）。
+/// 過窗即失；行事曆法說會事件改由 news_item（source=重大訊息）解析，故需一個
+/// 吃純文字的標準函式。
 DateTime? investorConferenceDate(String text) {
   if (!text.contains('法人說明會')) return null;
   final m = _confDatePattern.firstMatch(text);

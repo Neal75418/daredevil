@@ -206,6 +206,7 @@ final eventRepositoryProvider = Provider<EventRepository>((ref) {
     database: ref.watch(databaseProvider),
     twseClient: ref.watch(twseClientProvider),
     tpexClient: ref.watch(tpexClientProvider),
+    clock: ref.watch(appClockProvider),
   );
 });
 

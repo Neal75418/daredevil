@@ -9,6 +9,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
+import 'package:daredevil/data/repositories/event_repository.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
@@ -85,6 +86,8 @@ class MockMarketDayRefetcher extends Mock implements MarketDayRefetcher {}
 
 class MockDividendBackfiller extends Mock implements DividendBackfiller {}
 
+class MockEventRepository extends Mock implements EventRepository {}
+
 DividendBackfillSummary _backfillSummary(
   DateTime now, {
   RateLimitException? rateLimitError,
@@ -139,6 +142,7 @@ void main() {
 
   late MockMarketDayRefetcher mockRefetcher;
   late MockDividendBackfiller mockBackfiller;
+  late MockEventRepository mockEvents;
 
   setUpAll(() {
     registerFallbackValue(DateTime(2026, 7, 6));
@@ -340,6 +344,18 @@ void main() {
     ).thenAnswer(
       (inv) async => _backfillSummary(inv.namedArguments[#now] as DateTime),
     );
+
+    mockEvents = MockEventRepository();
+    when(
+      () => mockEvents.syncDividendEvents(),
+    ).thenAnswer((_) async => (exDividend: 0, exRights: 0, total: 0));
+    when(() => mockEvents.syncDisposalEndEvents()).thenAnswer((_) async => 0);
+    when(
+      () => mockEvents.syncShortSuspensionEvents(),
+    ).thenAnswer((_) async => 0);
+    when(
+      () => mockEvents.syncInvestorConferenceEvents(),
+    ).thenAnswer((_) async => 0);
   });
 
   /// 建立最小依賴的 UpdateService：
@@ -362,6 +378,7 @@ void main() {
     MarketDayRefetcher? refetcher,
     AppClock? clock,
     bool realDividendBackfiller = false,
+    bool realEvents = false,
   }) {
     return UpdateService(
       // 固定在非 12 月：預設用系統時鐘時，12 月起交易日曆提醒會附在
@@ -380,6 +397,7 @@ void main() {
         warning: warning,
         insider: insider,
         institutional: institutional,
+        event: realEvents ? null : mockEvents,
       ),
       clients: UpdateClients(tdcc: mockTdcc, twse: twse, tpex: tpex),
       services: UpdateServices(
@@ -2165,6 +2183,123 @@ void main() {
         }
       });
     }
+  });
+
+  group('行事曆的自動事件', () {
+    final sources = <(String, Future<Object> Function())>[
+      ('處置出關', () => mockEvents.syncDisposalEndEvents()),
+      ('法說會', () => mockEvents.syncInvestorConferenceEvents()),
+      ('除權息', () => mockEvents.syncDividendEvents()),
+      ('停券', () => mockEvents.syncShortSuspensionEvents()),
+    ];
+
+    // 骨架沒有 stub 均線階梯提醒，那一步每次都記一則錯
+    List<String> calendarErrors(UpdateResult result) => [
+      for (final e in result.errors)
+        if (e.startsWith('行事曆')) e,
+    ];
+
+    test('每輪都同步：在評分之後、寫入更新狀態之前', () async {
+      final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+      expect(calendarErrors(result), isEmpty);
+      verifyInOrder([
+        () => mockScoring.scoreStocksInIsolate(
+          candidates: any(named: 'candidates'),
+          date: any(named: 'date'),
+          batchData: any(named: 'batchData'),
+          watchlistSymbols: any(named: 'watchlistSymbols'),
+        ),
+        for (final (_, sync) in sources) sync,
+        () => mockDb.finishUpdateRun(
+          any(),
+          any(),
+          message: any(named: 'message'),
+        ),
+      ]);
+    });
+
+    for (var i = 0; i < 4; i++) {
+      final name = const ['處置出關', '法說會', '除權息', '停券'][i];
+      test('$name失敗：記錯，其餘照跑', () async {
+        when(
+          sources[i].$2,
+        ).thenAnswer((_) async => throw const NetworkException('連不上'));
+
+        final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+        expect(result.success, isTrue);
+        expect(calendarErrors(result).single, startsWith('行事曆$name同步失敗'));
+        expect(result.hasRateLimitError, isFalse);
+        for (final (_, sync) in sources) {
+          verify(sync).called(1);
+        }
+      });
+    }
+
+    test('被限流：後面的來源不再打，記成限流', () async {
+      when(
+        () => mockEvents.syncDividendEvents(),
+      ).thenAnswer((_) async => throw const RateLimitException('429'));
+
+      final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+      expect(result.hasRateLimitError, isTrue);
+      expect(calendarErrors(result).single, startsWith('行事曆除權息同步失敗'));
+      verifyNever(() => mockEvents.syncShortSuspensionEvents());
+    });
+
+    test('前面的步驟已被限流：不連網的兩類照跑，連網的不打', () async {
+      when(
+        () => mockRefetcher.refetchPending(
+          today: any(named: 'today'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenAnswer(
+        (_) async =>
+            RefetchSummary()..rateLimitError = const RateLimitException('429'),
+      );
+
+      await buildService().runDailyUpdate(forDate: tradingDay);
+
+      verify(() => mockEvents.syncDisposalEndEvents()).called(1);
+      verify(() => mockEvents.syncInvestorConferenceEvents()).called(1);
+      verifyNever(() => mockEvents.syncDividendEvents());
+      verifyNever(() => mockEvents.syncShortSuspensionEvents());
+    });
+
+    test('沒有另外注入時，用兩個市場的 client 建立（正式環境的接法）', () async {
+      final twse = MockTwseClient();
+      final tpex = MockTpexClient();
+      when(() => mockDb.getExDatesUntil(any())).thenAnswer((_) async => []);
+      when(
+        () => mockDb.getAutoGeneratedEventsByType(any()),
+      ).thenAnswer((_) async => []);
+      when(() => mockDb.deleteStockEvents(any())).thenAnswer((_) async {});
+      when(() => mockDb.insertStockEvents(any())).thenAnswer((_) async {});
+      when(() => mockDb.lockStockEventsForWrite()).thenAnswer((_) async {});
+      when(() => mockDb.transaction<int>(any())).thenAnswer(
+        (inv) => (inv.positionalArguments[0] as Future<int> Function())(),
+      );
+      when(() => mockDb.getAllActiveStocks()).thenAnswer((_) async => []);
+      when(
+        () => twse.getExRightPreannouncements(),
+      ).thenAnswer((_) async => throw const NetworkException('連不上'));
+
+      final result = await buildService(
+        twse: twse,
+        tpex: tpex,
+        realEvents: true,
+        clock: _Clock(DateTime(2026, 7, 7, 1)),
+      ).runDailyUpdate(forDate: tradingDay);
+
+      expect(
+        calendarErrors(result),
+        contains(allOf(startsWith('行事曆除權息同步失敗'), contains('連不上'))),
+      );
+      // 「今天」用注入的時鐘
+      verify(() => mockDb.getExDatesUntil(DateTime(2026, 7, 7))).called(1);
+    });
   });
 
   group('盤後資料定案接線（2026-09-26）', () {

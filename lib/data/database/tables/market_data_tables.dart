@@ -171,7 +171,8 @@ class HoldingDistribution extends Table {
 /// 只有現金增資的除權不是股利，但也寫入（金額皆 0）：有這列＝這次除權息
 /// 已處理過，同步才不會對它重查 TWT49UDetail。畫面讀取端查詢（DAO 的
 /// `getDividendDistributions*`）只回有配發的列；52 週還原用的
-/// `getDividendEventsBatch` 刻意含這些列（現金增資也要還原）。
+/// `getDividendEventsBatch` 與行事曆用的 `getExDatesUntil` 刻意含這些列
+/// （現金增資也要還原、也是除權日）。
 @DataClassName('DividendDistributionEntry')
 class DividendDistribution extends Table {
   /// 股票代碼

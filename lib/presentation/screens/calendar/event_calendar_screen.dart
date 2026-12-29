@@ -546,7 +546,8 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
   ) {
     final error = _buildDayEventsError(state);
     if (error != null) return FillRemainingScrollable(child: error);
-    if (state.isLoading) {
+    // 有清單就留著：背景更新也會重讀，換成轉圈會讓捲動位置回到最上面
+    if (state.isLoading && state.selectedDayEvents.isEmpty) {
       return const Center(
         child: SizedBox(
           width: 24,
@@ -927,14 +928,16 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
       if (mounted) {
         // syncDividendEvents 不 throw reload 失敗，但會設定 state.error
         final reloadError = ref.read(eventCalendarProvider).error;
-        var message = 'calendar.syncDetailComplete'.tr(
-          namedArgs: {
-            'exDividend': '${result.exDividend}',
-            'exRights': '${result.exRights}',
-          },
-        );
-        // 靜默稽核 #8:附帶來源失敗要說出來——這顆按鈕是停券預告/法說會/
-        // 處置出關唯一的同步入口,半殘不得報成功
+        final exDateError = result.exDateError;
+        var message = exDateError != null
+            ? ErrorDisplay.message(exDateError)
+            : 'calendar.syncDetailComplete'.tr(
+                namedArgs: {
+                  'exDividend': '${result.exDividend}',
+                  'exRights': '${result.exRights}',
+                },
+              );
+        // 靜默稽核 #8:停券預告/法說會/處置出關失敗要說出來,半殘不得報成功
         if (result.failedSources.isNotEmpty) {
           final names = result.failedSources
               .map((k) => 'calendar.source.$k'.tr())

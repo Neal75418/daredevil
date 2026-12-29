@@ -1,4 +1,5 @@
 import 'package:daredevil/data/repositories/analysis_repository.dart';
+import 'package:daredevil/data/repositories/event_repository.dart';
 import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
@@ -36,6 +37,7 @@ class UpdateRepositories {
     this.fundamental,
     this.insider,
     this.warning,
+    this.event,
   });
 
   final StockRepository stock;
@@ -49,6 +51,10 @@ class UpdateRepositories {
   final FundamentalRepository? fundamental;
   final InsiderRepository? insider;
   final WarningRepository? warning;
+
+  /// 行事曆的自動事件。null 時由 [UpdateService] 用兩市場的 client 建立（兩個
+  /// 都有時）；測試注入用。
+  final EventRepository? event;
 }
 
 /// [UpdateService] 的外部 API Client 依賴

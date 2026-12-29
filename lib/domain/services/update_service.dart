@@ -18,6 +18,7 @@ import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
+import 'package:daredevil/data/repositories/event_repository.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/domain/repositories/analysis_repository.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
@@ -154,6 +155,16 @@ class UpdateService {
                    tpexClient: clients.tpex,
                  )
                : null),
+       _eventRepo =
+           repositories.event ??
+           ((clients.twse != null && clients.tpex != null)
+               ? EventRepository(
+                   database: database,
+                   twseClient: clients.twse,
+                   tpexClient: clients.tpex,
+                   clock: clock,
+                 )
+               : null),
        _twseClient = clients.twse,
        _tpexClient = clients.tpex,
        _marketDayRefetcher =
@@ -199,6 +210,7 @@ class UpdateService {
   final InsiderTransferSyncer? _insiderTransferSyncer;
   final QuarterlyReportSyncer? _quarterlyReportSyncer;
   final FinancialStatementSyncer? _financialStatementSyncer;
+  final EventRepository? _eventRepo;
   final TwseClient? _twseClient;
   final TpexClient? _tpexClient;
   final MarketDayRefetcher _marketDayRefetcher;
@@ -419,6 +431,7 @@ class UpdateService {
       // 在 _finishUpdate 之前：那裡的 _fetchAlertPrices 會為「有啟用中提醒」
       // 的股票補價格資料，順序顛倒的話今天新設的那批會少一天的資料。
       await _refreshTrailingAlertsFailSafe(ctx);
+      await _syncCalendarEventsFailSafe(ctx);
 
       // 交易日曆到期提醒：日曆過期影響的是正在跑的更新，放在每日摘要讓
       // user 看得到（不改程式碼的期間 CI 不會跑）。不 recordError——
@@ -1300,6 +1313,33 @@ class UpdateService {
     } catch (e, stack) {
       AppLogger.error('UpdateService', '均線階梯提醒重算失敗（fail-safe）', e, stack);
       ctx.result.recordError('均線階梯提醒重算失敗: $e', e);
+    }
+  }
+
+  /// 行事曆的自動事件（股東會在步驟 3.8 另外同步）。**fail-safe**：各來源各自
+  /// 隔離，失敗 recordError 後照跑下一個。
+  ///
+  /// 放在評分之後：只有行事曆在用，抓不到時不該讓評分等。除權息要在步驟 6.6
+  /// 之後、處置在步驟 4.8 之後、法說會在步驟 5 之後——各自讀那一步寫進庫的資料。
+  /// 已經被限流時，只跑不連網的兩個。
+  Future<void> _syncCalendarEventsFailSafe(_UpdateContext ctx) async {
+    final repo = _eventRepo;
+    if (repo == null) return;
+    for (final (name, online, sync)
+        in <(String, bool, Future<Object> Function())>[
+          ('處置出關', false, repo.syncDisposalEndEvents),
+          ('法說會', false, repo.syncInvestorConferenceEvents),
+          ('除權息', true, repo.syncDividendEvents),
+          ('停券', true, repo.syncShortSuspensionEvents),
+        ]) {
+      if (online && ctx.rateLimitedAbort) continue;
+      try {
+        await sync();
+      } catch (e) {
+        if (e is RateLimitException) ctx.rateLimitedAbort = true;
+        AppLogger.warning('UpdateService', '行事曆$name同步失敗', e);
+        ctx.result.recordError('行事曆$name同步失敗: $e', e);
+      }
     }
   }
 

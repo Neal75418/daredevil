@@ -986,9 +986,8 @@ class TwseClient {
 
   /// 上市除權除息預告表（TWT48U_ALL,免額度)——帶確定除權息交易日
   ///
-  /// 行事曆除權息事件的資料源:大宗「已宣告股利」(t187ap45)只帶金額
-  /// 不帶日期,只有本預告表有確定交易日(2026-08-01 實測 122 筆、
-  /// 滾動前瞻約兩個月)。
+  /// 行事曆「還沒到」的除權息事件的資料源（已發生的來自除權息配發表）：只列
+  /// 明天以後、帶確定交易日，大宗「已宣告股利」(t187ap45) 只帶金額不帶日期。
   Future<List<ExRightPreannouncement>> getExRightPreannouncements() {
     return MarketClientMixin.executeRequest(_tag, '除權息預告', () async {
       const cacheKey = 'exright_preannouncement';
