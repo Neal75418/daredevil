@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/domain/services/dividend_intelligence_service.dart';
 import 'package:daredevil/domain/services/portfolio_analytics_service.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/utils/clock.dart';
@@ -8,7 +9,11 @@ import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/screens/portfolio/widgets/allocation_pie_chart.dart';
+import 'package:daredevil/presentation/screens/portfolio/widgets/dividend_analysis_card.dart';
+import 'package:daredevil/presentation/screens/portfolio/widgets/industry_allocation_card.dart';
+import 'package:daredevil/presentation/screens/portfolio/widgets/performance_card.dart';
 import 'package:daredevil/presentation/screens/portfolio/widgets/portfolio_summary_card.dart';
+import 'package:daredevil/presentation/screens/portfolio/widgets/position_card.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/screens/portfolio/portfolio_tab.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
@@ -245,6 +250,155 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.byType(CustomScrollView), findsOneWidget);
+    });
+  });
+
+  group('版面順序', () {
+    const performance = PortfolioPerformance(
+      totalReturn: 15.5,
+      totalMarketValue: 600000,
+      totalCostBasis: 500000,
+      totalDividends: 13500,
+      totalRealizedPnl: 0,
+      periodReturns: PeriodReturns(
+        daily: 0.5,
+        weekly: 1.2,
+        monthly: 3.0,
+        yearly: 15.5,
+      ),
+      industryAllocation: {
+        '半導體業': IndustryAllocation(
+          industry: '半導體業',
+          value: 600000,
+          percentage: 100.0,
+          symbols: ['2330'],
+        ),
+      },
+    );
+    const dividends = DividendAnalysis(
+      totalExpectedDividend: 12500,
+      portfolioYieldOnCost: 2.5,
+      portfolioYieldOnMarket: 2.1,
+      stockDividends: [
+        StockDividendInfo(
+          symbol: '2330',
+          estimatedDividendPerShare: 12.5,
+          expectedYearlyAmount: 12500,
+          personalYield: 2.5,
+          trend: DividendTrend.stable,
+        ),
+      ],
+    );
+    List<PortfolioPositionData> positions(int count) => [
+      for (var i = 0; i < count; i++)
+        createPosition(
+          symbol: '${2330 + i}',
+          stockName: '股$i',
+          priceDate: DateTime(2026, 10, 5),
+        ),
+    ];
+
+    testWidgets('持倉清單在總覽下面，績效、配置、產業、股利四張卡排在清單後面', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          portfolioState: PortfolioState(
+            positions: positions(3),
+            performance: performance,
+            dividendAnalysis: dividends,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      double top(Finder finder) => tester.getTopLeft(finder).dy;
+      double bottom(Finder finder) => tester.getBottomLeft(finder).dy;
+      final cards = find.byType(PositionCard);
+      expect(cards, findsNWidgets(3));
+      // 由上到下
+      final order = [
+        bottom(find.byType(PortfolioSummaryCard)),
+        top(find.text('portfolio.positions')),
+        top(cards.first),
+        bottom(cards.last),
+        // 「以 M/D 收盤計」講的是下面那幾張卡，跟著它們走
+        top(find.textContaining('portfolio.postMarketAsOf')),
+        top(find.byType(PerformanceCard)),
+        top(find.byType(AllocationPieChart)),
+        top(find.byType(IndustryAllocationCard)),
+        top(find.byType(DividendAnalysisCard)),
+      ];
+      expect(order, [...order]..sort());
+    });
+
+    /// 內容比畫面長、捲到最底時，[last] 的下緣在新增按鈕上面。
+    /// 畫面寬一點：測試字型每個字都是方塊，手機寬度下績效卡會假溢位
+    Future<void> expectClearOfFab(
+      WidgetTester tester,
+      PortfolioState state,
+      Finder last, {
+      double bottomInset = 0,
+    }) async {
+      tester.view.physicalSize = const Size(900, 500);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(bottom: bottomInset);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(buildTestWidget(portfolioState: state));
+      await tester.pump(const Duration(seconds: 1));
+
+      final scrollable = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(last, findsOneWidget);
+      expect(
+        tester.getBottomLeft(last).dy,
+        lessThanOrEqualTo(
+          tester.getTopLeft(find.byType(FloatingActionButton)).dy,
+        ),
+      );
+    }
+
+    testWidgets('捲到最底：最後一張分析卡不被新增按鈕蓋住', (tester) async {
+      await expectClearOfFab(
+        tester,
+        PortfolioState(
+          positions: positions(3),
+          performance: performance,
+          dividendAnalysis: dividends,
+        ),
+        find.byType(DividendAnalysisCard),
+      );
+    });
+
+    testWidgets('畫面底部有系統保留區（手機的手勢列）時捲到最底：最後一張分析卡一樣不被蓋住', (tester) async {
+      await expectClearOfFab(
+        tester,
+        PortfolioState(
+          positions: positions(3),
+          performance: performance,
+          dividendAnalysis: dividends,
+        ),
+        find.byType(DividendAnalysisCard),
+        bottomInset: 34,
+      );
+    });
+
+    testWidgets('一張分析卡都沒有時捲到最底：最後一張持倉卡不被新增按鈕蓋住', (tester) async {
+      // 股數 0 才沒有配置圓餅；績效、股利不給就沒有那兩張
+      final cardsOnly = [
+        for (var i = 0; i < 12; i++)
+          createPosition(symbol: '${2330 + i}', quantity: 0),
+      ];
+      expect(PortfolioState(positions: cardsOnly).allocationMap, isEmpty);
+      await expectClearOfFab(
+        tester,
+        PortfolioState(positions: cardsOnly),
+        find.byType(PositionCard).last,
+      );
     });
   });
 

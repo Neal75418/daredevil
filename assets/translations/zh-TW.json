@@ -1357,6 +1357,8 @@
     "searchHint": "輸入代號或名稱搜尋",
     "needMoreStocks": "請至少選擇 2 檔股票進行比較",
     "maxStocksReached": "最多比較 4 檔",
+    "listFull": "比較清單已滿（最多 4 檔），要比較別檔請先移除一檔",
+    "clearOld": "清空舊的",
     "alreadyAdded": "已在比較清單中",
     "sectionScoreTrend": "評分與趨勢",
     "sectionPrice": "價格表現",
@@ -1465,6 +1467,8 @@
     "noPositionsHint": "點擊下方按鈕新增第一筆交易",
     "addTransaction": "新增交易",
     "deleteTransaction": "刪除交易",
+    "deleteThisTransaction": "刪除這筆交易",
+    "viewStockPage": "個股頁",
     "deleteConfirm": "確定要刪除此筆交易紀錄？",
     "transactionDeleted": "交易紀錄已刪除",
     "transactionAdded": "交易紀錄已新增",
@@ -1717,7 +1721,7 @@
     "historyEmpty": "尚無封存紀錄"
   },
   "reasonTags": {
-    "calibrationBackedNote": "此訊號經回測校準驗證有統計 edge；其餘為啟發式訊號，分數僅供發現排序、非 edge 排名。"
+    "calibrationBackedNote": "這個訊號通過回測驗證：過去出現後，表現贏過整體股票的比例明顯較高。其他訊號是經驗規則，分數只用來排列順序，不代表哪個比較準。"
   },
   "revenueOverview": {
     "title": "月營收總覽",

@@ -49,8 +49,17 @@ class ComparisonState {
   final bool isLoading;
   final String? error;
 
-  bool get canAddMore => symbols.length < 4;
+  /// 一次最多比較幾檔
+  static const maxSymbols = 4;
+
+  bool get canAddMore => symbols.length < maxSymbols;
   bool get hasEnoughToCompare => symbols.length >= 2;
+
+  /// [incoming] 併進來會超過 [maxSymbols] 檔，有的進不來。已經在清單裡的不算
+  bool cannotFitAll(List<String> incoming) {
+    final fresh = incoming.toSet().difference(symbols.toSet());
+    return symbols.length + fresh.length > maxSymbols;
+  }
 
   ComparisonState copyWith({
     List<String>? symbols,
@@ -112,34 +121,47 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
   Future<void> addStock(String symbol) async {
     if (state.symbols.contains(symbol) || !state.canAddMore) return;
 
-    final oldSymbols = state.symbols;
-    final newSymbols = [...oldSymbols, symbol];
+    final newSymbols = [...state.symbols, symbol];
     state = state.copyWith(symbols: newSymbols, isLoading: true, error: null);
-    await _loadAllData(newSymbols);
+    final failed = await _loadAllData(newSymbols);
+    if (!failed) return;
 
-    // autoDispose：user 加股票後立刻離頁，notifier 在 await 期間 dispose，
-    // 此時讀寫 state 會 throw StateError。`_active` 由 `ref.onDispose` 設為
-    // false，必須先 guard 才能讀 state.error / 寫 state。
-    if (!_active) return;
-
-    // _loadAllData 失敗時會設定 error，回滾新增的 symbol
-    if (state.error != null) {
-      state = state.copyWith(symbols: oldSymbols);
-    }
+    // 只拿掉這次加的那一檔，不把整份清單換回載入前的：載入期間清單可能
+    // 又多了別檔（從別頁帶進來）或少了別檔（按 × 移除）
+    state = state.copyWith(
+      symbols: [
+        for (final s in state.symbols)
+          if (s != symbol) s,
+      ],
+    );
   }
 
-  /// 一次新增多檔股票（用於初始載入，避免 race condition）。
+  /// 進比較頁時呼叫：把 [symbols] 併進清單，重新載入全部的資料。
+  ///
+  /// 清單留到使用者自己移除：已經在裡面的留著，新的接在後面，超過
+  /// [ComparisonState.maxSymbols] 檔的不加。留著的也重讀——上次進來可能是
+  /// 幾小時前。
   Future<void> addStocks(List<String> symbols) async {
-    final unique = <String>[];
+    final merged = [...state.symbols];
     for (final s in symbols) {
-      if (!unique.contains(s) && unique.length < 4) {
-        unique.add(s);
+      if (!merged.contains(s) && merged.length < ComparisonState.maxSymbols) {
+        merged.add(s);
       }
     }
-    if (unique.isEmpty) return;
+    if (merged.isEmpty) {
+      // 沒有東西好載入；上次加股票失敗留下的錯誤不帶進這一次
+      state = state.copyWith(error: null);
+      return;
+    }
 
-    state = state.copyWith(symbols: unique, isLoading: true);
-    await _loadAllData(unique);
+    state = state.copyWith(symbols: merged, isLoading: true, error: null);
+    await _loadAllData(merged);
+  }
+
+  /// 清空比較清單；還在跑的載入作廢。
+  void clear() {
+    _loadGeneration++;
+    state = const ComparisonState();
   }
 
   /// 移除股票並重新載入資料。
@@ -200,7 +222,10 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
   ///
   /// 使用 generation token 防止舊載入覆蓋新狀態：
   /// 若載入期間有更新的 _loadAllData 被啟動，本次結果會被丟棄。
-  Future<void> _loadAllData(List<String> symbols) async {
+  ///
+  /// 回傳這一次載入是不是失敗了（錯誤已寫進 state）。結果被丟棄、或
+  /// notifier 已經 dispose 都不算。
+  Future<bool> _loadAllData(List<String> symbols) async {
     final generation = ++_loadGeneration;
 
     try {
@@ -242,7 +267,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
         ),
       ).wait;
 
-      if (!_active || _loadGeneration != generation) return;
+      if (!_active || _loadGeneration != generation) return false;
 
       // 沒有列＝那天三方都是 0：這檔有成交、所屬市場當天有法人資料卻沒列的
       // 日子補 0，5 日合計、雷達圖與摘要的連續天數才不會跳過它
@@ -285,7 +310,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       }
 
       // generation 過期：有更新的載入已啟動，丟棄本次結果
-      if (!_active || _loadGeneration != generation) return;
+      if (!_active || _loadGeneration != generation) return false;
 
       state = state.copyWith(
         stocksMap: coreData.stocks,
@@ -299,21 +324,23 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
         summariesMap: summaries,
         isLoading: false,
       );
+      return false;
     } catch (e) {
       // generation 過期時不覆蓋新載入的錯誤狀態
-      if (_loadGeneration != generation) return;
-      // autoDispose race：notifier 在 await 期間被 dispose，跳過 state 寫入
-      // 避免 StateError；錯誤已記 log。
+      if (_loadGeneration != generation) return false;
+      // notifier 在 await 期間被 dispose：跳過 state 寫入（寫了會丟
+      // UnmountedRefException）；錯誤已記 log。
       if (!_active) {
         AppLogger.warning(
           'ComparisonNotifier',
           '載入比較資料失敗（notifier 已 dispose）',
           e,
         );
-        return;
+        return false;
       }
       AppLogger.warning('ComparisonNotifier', '載入比較資料失敗', e);
       state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));
+      return true;
     }
   }
 }
@@ -322,7 +349,9 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
 // Provider
 // ==================================================
 
+/// 不 autoDispose：比較清單在 App 開著的期間留著，離開比較頁再從別檔按
+/// 「比較」時，先前選的還在。
 final comparisonProvider =
-    NotifierProvider.autoDispose<ComparisonNotifier, ComparisonState>(
+    NotifierProvider<ComparisonNotifier, ComparisonState>(
       ComparisonNotifier.new,
     );

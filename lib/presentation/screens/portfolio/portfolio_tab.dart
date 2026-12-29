@@ -125,6 +125,109 @@ class _PortfolioTabState extends ConsumerState<PortfolioTab> {
                   ),
                 ),
 
+                // 持倉列表標題
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      children: [
+                        Text(
+                          'portfolio.positions'.tr(),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Expanded(
+                          child: Consumer(
+                            builder: (context, ref, _) {
+                              final status = ref.watch(
+                                portfolioLiveProvider.select((l) => l.status),
+                              );
+                              if (status == null) {
+                                return const SizedBox.shrink();
+                              }
+                              return Text(
+                                status,
+                                textAlign: TextAlign.end,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'portfolio.positionCount'.tr(
+                            namedArgs: {
+                              'count': state.summary.positionCount.toString(),
+                            },
+                          ),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // 持倉卡片（懶加載）。排在分析卡前面：這一頁最常看的是持股
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.builder(
+                    itemCount: state.positions.length,
+                    itemBuilder: (_, i) {
+                      final position = state.positions[i];
+                      return Padding(
+                        // 以代號為 key:清單重排時不把別檔的閃色狀態套到這一列
+                        key: ValueKey(position.symbol),
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Consumer(
+                          builder: (context, ref, _) {
+                            final merged = ref.watch(
+                              portfolioLivePriceProvider(position.symbol),
+                            );
+                            final status = ref.watch(
+                              liveQuoteCenterProvider.select(
+                                (s) => s.symbolStatus[position.symbol],
+                              ),
+                            );
+                            final flashOn = ref.watch(
+                              settingsProvider.select((s) => s.priceFlash),
+                            );
+                            return PositionCard(
+                              position: merged == null
+                                  ? position
+                                  : position.copyWithPrice(merged.price),
+                              live: merged == null
+                                  ? null
+                                  : PositionCardLive(
+                                      flash: merged.kind == MergedPriceKind.live
+                                          ? merged.live?.flash
+                                          : null,
+                                      flashEnabled: flashOn,
+                                      caption: LiveQuoteStatusRule.card(
+                                        status: status,
+                                        merged: merged,
+                                      )?.text(),
+                                    ),
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                context.push(
+                                  AppRoutes.positionDetail(position.symbol),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+
                 // 績效、配置、股利維持盤後:標資料日期(spec §7)
                 if (state.priceDate case final date?)
                   SliverPadding(
@@ -191,106 +294,11 @@ class _PortfolioTabState extends ConsumerState<PortfolioTab> {
                     ),
                   ),
 
-                // 持倉列表標題
+                // 最底下留給新增按鈕：最後一張卡捲得到按鈕上面。按鈕會避開
+                // 畫面底部的系統保留區，這裡跟著加
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  sliver: SliverToBoxAdapter(
-                    child: Row(
-                      children: [
-                        Text(
-                          'portfolio.positions'.tr(),
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Expanded(
-                          child: Consumer(
-                            builder: (context, ref, _) {
-                              final status = ref.watch(
-                                portfolioLiveProvider.select((l) => l.status),
-                              );
-                              if (status == null) {
-                                return const SizedBox.shrink();
-                              }
-                              return Text(
-                                status,
-                                textAlign: TextAlign.end,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'portfolio.positionCount'.tr(
-                            namedArgs: {
-                              'count': state.summary.positionCount.toString(),
-                            },
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // 持倉卡片（懶加載）
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
-                  sliver: SliverList.builder(
-                    itemCount: state.positions.length,
-                    itemBuilder: (_, i) {
-                      final position = state.positions[i];
-                      return Padding(
-                        // 以代號為 key:清單重排時不把別檔的閃色狀態套到這一列
-                        key: ValueKey(position.symbol),
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Consumer(
-                          builder: (context, ref, _) {
-                            final merged = ref.watch(
-                              portfolioLivePriceProvider(position.symbol),
-                            );
-                            final status = ref.watch(
-                              liveQuoteCenterProvider.select(
-                                (s) => s.symbolStatus[position.symbol],
-                              ),
-                            );
-                            final flashOn = ref.watch(
-                              settingsProvider.select((s) => s.priceFlash),
-                            );
-                            return PositionCard(
-                              position: merged == null
-                                  ? position
-                                  : position.copyWithPrice(merged.price),
-                              live: merged == null
-                                  ? null
-                                  : PositionCardLive(
-                                      flash: merged.kind == MergedPriceKind.live
-                                          ? merged.live?.flash
-                                          : null,
-                                      flashEnabled: flashOn,
-                                      caption: LiveQuoteStatusRule.card(
-                                        status: status,
-                                        merged: merged,
-                                      )?.text(),
-                                    ),
-                              onTap: () {
-                                HapticFeedback.lightImpact();
-                                context.push(
-                                  AppRoutes.positionDetail(position.symbol),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      );
-                    },
+                  padding: EdgeInsets.only(
+                    bottom: 80 + MediaQuery.paddingOf(context).bottom,
                   ),
                 ),
               ],

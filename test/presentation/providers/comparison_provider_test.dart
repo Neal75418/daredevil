@@ -77,6 +77,25 @@ void main() {
       expect(state.canAddMore, isFalse);
     });
 
+    test('cannotFitAll：帶進來的新股票比剩下的位置多才算', () {
+      const full = ComparisonState(symbols: ['2330', '2317', '2454', '3008']);
+      expect(full.cannotFitAll(['6505']), isTrue);
+      expect(full.cannotFitAll(['2330', '6505']), isTrue);
+      expect(full.cannotFitAll(['2330']), isFalse, reason: '已經在清單裡');
+      expect(full.cannotFitAll(['2330', '2317']), isFalse);
+      expect(full.cannotFitAll([]), isFalse);
+
+      const three = ComparisonState(symbols: ['2330', '2317', '2454']);
+      expect(three.cannotFitAll(['3008', '6505']), isTrue, reason: '只進得來一檔');
+      expect(three.cannotFitAll(['3008']), isFalse);
+      expect(three.cannotFitAll(['3008', '2330']), isFalse, reason: '新的只有一檔');
+      expect(three.cannotFitAll(['3008', '3008']), isFalse, reason: '同一檔只算一次');
+
+      const empty = ComparisonState();
+      expect(empty.cannotFitAll(['1', '2', '3', '4']), isFalse);
+      expect(empty.cannotFitAll(['1', '2', '3', '4', '5']), isTrue);
+    });
+
     test('hasEnoughToCompare is true when >= 2 stocks', () {
       const state = ComparisonState(symbols: ['2330', '2317']);
       expect(state.hasEnoughToCompare, isTrue);
@@ -239,6 +258,146 @@ void main() {
   });
 
   // ==========================================
+  // 比較清單留到自己移除
+  // ==========================================
+
+  group('比較清單留到自己移除', () {
+    late ComparisonNotifier notifier;
+    List<String> symbols() => container.read(comparisonProvider).symbols;
+
+    setUp(() {
+      // 載入一律失敗：這一組只看清單
+      when(() => mockDb.getLatestDataDate()).thenThrow(Exception('DB error'));
+      notifier = container.read(comparisonProvider.notifier);
+    });
+
+    test('再帶別檔進來：已有的留著，新的接在後面', () async {
+      await notifier.addStocks(['2330']);
+      await notifier.addStocks(['2317']);
+
+      expect(symbols(), ['2330', '2317']);
+    });
+
+    test('已經在清單裡的不重複加', () async {
+      await notifier.addStocks(['2330', '2317']);
+      await notifier.addStocks(['2317']);
+
+      expect(symbols(), ['2330', '2317']);
+    });
+
+    test('最多 4 檔：放不進去的不加，已有的不被擠掉', () async {
+      await notifier.addStocks(['2330', '2317', '2454']);
+      await notifier.addStocks(['3008', '6505']);
+
+      expect(symbols(), ['2330', '2317', '2454', '3008']);
+    });
+
+    test('離開比較頁（沒有人在聽了）之後清單還在', () async {
+      final sub = container.listen(comparisonProvider, (_, _) {});
+      await notifier.addStocks(['2330']);
+      sub.close();
+      await container.pump();
+
+      expect(symbols(), ['2330']);
+    });
+
+    test('不帶股票進來：留著的清單重新載入', () async {
+      await notifier.addStocks(['2330']);
+      clearInteractions(mockDb);
+
+      await notifier.addStocks([]);
+
+      verify(() => mockDb.getLatestDataDate()).called(1);
+      expect(symbols(), ['2330']);
+    });
+
+    test('清單是空的、上次加股票失敗留著錯誤：不帶股票再進來，錯誤不跟著', () async {
+      await notifier.addStock('2330');
+      expect(symbols(), isEmpty, reason: '加失敗會退回');
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      await notifier.addStocks([]);
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      expect(state.isLoading, isFalse);
+    });
+
+    test('上次載入失敗後再進來：錯誤先清掉、顯示載入中', () async {
+      await notifier.addStocks(['2330']);
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      final gate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => gate.future);
+      final pending = notifier.addStocks(['2317']);
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      expect(state.isLoading, isTrue);
+
+      gate.completeError(Exception('還是失敗'));
+      await pending;
+    });
+
+    test('clear：清單與錯誤都清掉', () async {
+      await notifier.addStocks(['2330', '2317']);
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      notifier.clear();
+
+      final state = container.read(comparisonProvider);
+      expect(state.symbols, isEmpty);
+      expect(state.error, isNull);
+      expect(state.isLoading, isFalse);
+    });
+
+    test('clear 之後，先前還在跑的載入晚回來失敗：錯誤不寫回來', () async {
+      final gate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => gate.future);
+      final pending = notifier.addStocks(['2330']);
+
+      notifier.clear();
+      gate.completeError(Exception('晚回來'));
+      await pending;
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      expect(state.symbols, isEmpty);
+    });
+
+    test('加一檔還在載入時又帶別檔進來、後來那次先失敗：先加的那檔不被退掉', () async {
+      await notifier.addStocks(['2330', '2317']);
+      final gate = Completer<DateTime?>();
+      var calls = 0;
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) {
+        if (++calls == 1) return gate.future;
+        throw Exception('後來那次');
+      });
+
+      final adding = notifier.addStock('2454');
+      await notifier.addStocks(['3008']);
+      expect(container.read(comparisonProvider).error, isNotNull);
+      gate.completeError(Exception('先加的那次'));
+      await adding;
+
+      expect(symbols(), ['2330', '2317', '2454', '3008']);
+    });
+
+    test('加一檔還在載入時移除另一檔、載入失敗：只退掉剛加的，移除的不會回來', () async {
+      await notifier.addStocks(['2330', '2317']);
+      final gate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => gate.future);
+
+      final adding = notifier.addStock('2454');
+      notifier.removeStock('2317');
+      gate.completeError(Exception('載入失敗'));
+      await adding;
+
+      expect(symbols(), ['2330']);
+    });
+  });
+
+  // ==========================================
   // _loadAllData generation token
   // ==========================================
 
@@ -280,19 +439,18 @@ void main() {
   });
 
   // ==========================================
-  // H1 regression: autoDispose state-after-await race
+  // H1 regression: notifier 被 dispose 之後 await 才回來
   // ==========================================
   //
-  // `comparisonProvider` 是 autoDispose（無 keepAlive）；user 加股票後立刻
-  // 離開頁面會觸發 dispose。in-flight 的 `_loadAllData` Future 仍會跑到
-  // 結束、回到 addStock 的 `if (state.error != null)` 行 — 在 disposed
-  // notifier 上讀/寫 state 在 Riverpod 2.x 會 throw StateError。
+  // container 被 dispose 時 notifier 跟著 dispose（目前只有測試收尾會）。
+  // in-flight 的 `_loadAllData` Future 仍會跑到結束、回到 addStock — 在
+  // disposed notifier 上讀/寫 state 會 throw UnmountedRefException。
   //
-  // Fix：addStock 在讀寫 state 前 guard `_active`，_loadAllData 的 catch
-  // 也 guard `_active` 不寫 error state。
-  group('H1 regression: autoDispose race when load completes after dispose', () {
+  // `_loadAllData` 在 dispose 之後不寫 state、一律回 false（不算失敗），
+  // addStock 拿到 false 就不再碰 state。
+  group('H1 regression: load completes after dispose', () {
     test(
-      'addStock does not throw StateError when notifier is disposed mid-await',
+      'addStock does not throw when notifier is disposed mid-await',
       () async {
         final completer = Completer<DateTime?>();
         when(
@@ -303,14 +461,14 @@ void main() {
         // 不 await — 讓 _loadAllData 卡在 getLatestDataDate
         final pending = notifier.addStock('2330');
 
-        // 模擬 user 離頁：container dispose → notifier dispose → _active = false
+        // container dispose → notifier dispose → _active = false
         container.dispose();
 
         // 解開 await：以 error 完成，触發 catch path
         completer.completeError(Exception('post-dispose error'));
 
-        // 不應 throw — _loadAllData 的 catch 與 addStock 的尾段都該 guard
-        // `_active` 跳過 state 寫入。
+        // 不應 throw — _loadAllData 的 catch 不寫 state、回 false，addStock
+        // 的尾段就不會跑到退掉那一檔的寫入。
         await expectLater(pending, completes);
       },
     );
@@ -330,7 +488,7 @@ void main() {
 
         // 成功 path：getLatestDataDate 回 null，後續 _cachedDb.loadStockListData
         // 等也會被 disposed 的 mock 設定影響，但只要 `_active` guard 起作用就不
-        // 該 throw StateError。
+        // 該 throw。
         completer.complete(null);
 
         await expectLater(pending, completes);

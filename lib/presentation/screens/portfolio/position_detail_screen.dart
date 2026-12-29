@@ -1,8 +1,10 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
@@ -17,6 +19,7 @@ import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/portfolio_live_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/live_quote_status.dart';
 import 'package:daredevil/presentation/widgets/price_flash.dart';
@@ -64,6 +67,19 @@ class PositionDetailScreen extends ConsumerWidget {
         title: Text(
           pos != null ? '${pos.symbol} ${pos.stockName ?? ""}' : symbol,
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.candlestick_chart_outlined),
+            tooltip: 'portfolio.viewStockPage'.tr(),
+            onPressed: () {
+              // 上一檔、下一檔照持股清單的順序
+              ref.read(stockBrowsingContextProvider.notifier).set([
+                for (final p in portfolioState.positions) p.symbol,
+              ]);
+              context.push(AppRoutes.stockDetail(symbol));
+            },
+          ),
+        ],
       ),
       body: LiveQuoteScope(
         registrations: pos == null
@@ -308,106 +324,113 @@ class PositionDetailScreen extends ConsumerWidget {
           _TransactionRow(
             tx: tx,
             theme: theme,
-            onEdit: () => showAppBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              useSafeArea: true,
-              builder: (_) =>
-                  AddTransactionSheet(initialSymbol: symbol, existingTx: tx),
-            ),
-            onDelete: () async {
-              // 先取好：「復原」可能在離開這一頁之後才按，那時 ref 與 context
-              // 都不能用了
-              final notifier = ref.read(portfolioProvider.notifier);
-              final messenger = ScaffoldMessenger.of(context);
-              final confirmed = await showDialog<bool>(
+            onEdit: () async {
+              final result = await showAppBottomSheet<TransactionSheetResult>(
                 context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text('portfolio.deleteTransaction'.tr()),
-                  content: Text('portfolio.deleteConfirm'.tr()),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: Text(
-                        MaterialLocalizations.of(ctx).cancelButtonLabel,
-                      ),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
-                    ),
-                  ],
-                ),
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) =>
+                    AddTransactionSheet(initialSymbol: symbol, existingTx: tx),
               );
-              if (confirmed == true) {
-                try {
-                  var message = 'portfolio.transactionDeleted'.tr();
-                  try {
-                    await notifier.deleteTransaction(tx.id, symbol);
-                  } on SavedButStaleException catch (e) {
-                    AppLogger.warning('PositionDetailScreen', '已刪除、重載持股失敗', e);
-                    message = ErrorDisplay.message(e);
-                  }
-                  if (messenger.mounted) {
-                    messenger.clearSnackBars();
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(message),
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(
-                          seconds: ApiConfig.longMessageDurationSec,
-                        ),
-                        // 有動作按鈕時預設會一直留著，擋住後面的訊息
-                        persist: false,
-                        showCloseIcon: true,
-                        dismissDirection: DismissDirection.horizontal,
-                        action: SnackBarAction(
-                          label: 'watchlist.undo'.tr(),
-                          onPressed: () async {
-                            try {
-                              await notifier.restoreTransaction(tx);
-                            } catch (e) {
-                              AppLogger.warning(
-                                'PositionDetailScreen',
-                                '復原交易失敗',
-                                e,
-                              );
-                              if (messenger.mounted) {
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(ErrorDisplay.message(e)),
-                                    behavior: SnackBarBehavior.floating,
-                                    backgroundColor: theme.colorScheme.error,
-                                  ),
-                                );
-                              }
-                            }
-                          },
-                        ),
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  AppLogger.warning('PositionDetailScreen', '刪除交易失敗', e);
-                  if (messenger.mounted) {
-                    // 上一筆的「已刪除」還在時，會像是這筆也刪掉了
-                    messenger.clearSnackBars();
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(ErrorDisplay.message(e)),
-                        behavior: SnackBarBehavior.floating,
-                        backgroundColor: theme.colorScheme.error,
-                      ),
-                    );
-                  }
-                }
+              if (result == TransactionSheetResult.delete && context.mounted) {
+                await _confirmAndDelete(context, ref, theme, tx);
               }
             },
+            onDelete: () => _confirmAndDelete(context, ref, theme, tx),
           ),
           const Divider(height: 1),
         ],
       ],
     );
+  }
+
+  /// 問過之後刪掉 [tx]，提示列帶「復原」
+  Future<void> _confirmAndDelete(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeData theme,
+    PortfolioTransactionEntry tx,
+  ) async {
+    // 先取好：「復原」可能在離開這一頁之後才按，那時 ref 與 context
+    // 都不能用了
+    final notifier = ref.read(portfolioProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('portfolio.deleteTransaction'.tr()),
+        content: Text('portfolio.deleteConfirm'.tr()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      try {
+        var message = 'portfolio.transactionDeleted'.tr();
+        try {
+          await notifier.deleteTransaction(tx.id, symbol);
+        } on SavedButStaleException catch (e) {
+          AppLogger.warning('PositionDetailScreen', '已刪除、重載持股失敗', e);
+          message = ErrorDisplay.message(e);
+        }
+        if (messenger.mounted) {
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(message),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(
+                seconds: ApiConfig.longMessageDurationSec,
+              ),
+              // 有動作按鈕時預設會一直留著，擋住後面的訊息
+              persist: false,
+              showCloseIcon: true,
+              dismissDirection: DismissDirection.horizontal,
+              action: SnackBarAction(
+                label: 'watchlist.undo'.tr(),
+                onPressed: () async {
+                  try {
+                    await notifier.restoreTransaction(tx);
+                  } catch (e) {
+                    AppLogger.warning('PositionDetailScreen', '復原交易失敗', e);
+                    if (messenger.mounted) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(ErrorDisplay.message(e)),
+                          behavior: SnackBarBehavior.floating,
+                          backgroundColor: theme.colorScheme.error,
+                        ),
+                      );
+                    }
+                  }
+                },
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        AppLogger.warning('PositionDetailScreen', '刪除交易失敗', e);
+        if (messenger.mounted) {
+          // 上一筆的「已刪除」還在時，會像是這筆也刪掉了
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(ErrorDisplay.message(e)),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: theme.colorScheme.error,
+            ),
+          );
+        }
+      }
+    }
   }
 }
 

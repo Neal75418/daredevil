@@ -29,6 +29,9 @@ class FakePortfolioNotifier extends PortfolioNotifier {
   /// 設了就在 [addBuy] 拋出
   Object? addBuyError;
 
+  /// 設了就讓 [updateTransaction] 等它完成
+  Completer<void>? updateGate;
+
   /// 只有股數調整會比對收盤日期；這裡固定回很舊的日期，買賣、股利不能被它擋下
   @override
   Future<DateTime?> latestCloseDate(String symbol) async => DateTime(2020);
@@ -121,6 +124,7 @@ class FakePortfolioNotifier extends PortfolioNotifier {
       'tax': tax,
       'note': note,
     });
+    await updateGate?.future;
   }
 }
 
@@ -228,6 +232,210 @@ void main() {
     ]);
     expect(find.byType(AddTransactionSheet), findsNothing);
     expect(find.text('portfolio.transactionUpdated'), findsOneWidget);
+  });
+
+  group('編輯模式的「刪除這筆交易」', () {
+    /// 把表單推上去，回傳關掉時交回來的結果
+    Future<List<TransactionSheetResult?>> pushForResult(
+      WidgetTester tester,
+      AddTransactionSheet sheet,
+    ) async {
+      widenViewport(tester);
+      final results = <TransactionSheetResult?>[];
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async => results.add(
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<TransactionSheetResult>(
+                      builder: (_) => Scaffold(body: sheet),
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          overrides: [
+            stockRepositoryProvider.overrideWithValue(stockRepo),
+            portfolioProvider.overrideWith(() => notifier),
+          ],
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return results;
+    }
+
+    final tx = createTestPortfolioTransaction(
+      id: 7,
+      symbol: '2330',
+      date: DateTime(2026, 12, 1),
+    );
+
+    testWidgets('按了就關掉表單、交回「要刪除」，表單自己不刪也不存', (tester) async {
+      final results = await pushForResult(
+        tester,
+        AddTransactionSheet(existingTx: tx),
+      );
+
+      await tester.tap(find.text('portfolio.deleteThisTransaction'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AddTransactionSheet), findsNothing);
+      expect(results, [TransactionSheetResult.delete]);
+      expect(notifier.updateCalls, isEmpty);
+    });
+
+    testWidgets('按取消：交回的不是「要刪除」', (tester) async {
+      final results = await pushForResult(
+        tester,
+        AddTransactionSheet(existingTx: tx),
+      );
+
+      await tester.tap(find.byType(OutlinedButton));
+      await tester.pumpAndSettle();
+
+      expect(results, [null]);
+    });
+
+    testWidgets('儲存還沒做完時按不動：表單留著，等存好自己關', (tester) async {
+      notifier.updateGate = Completer<void>();
+      final results = await pushForResult(
+        tester,
+        AddTransactionSheet(existingTx: tx),
+      );
+
+      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+      await tester.tap(find.text('portfolio.deleteThisTransaction'));
+      await tester.pump();
+
+      expect(find.byType(AddTransactionSheet), findsOneWidget);
+      expect(results, isEmpty);
+
+      notifier.updateGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(results, [null]);
+      expect(notifier.updateCalls, hasLength(1));
+    });
+
+    testWidgets('編輯股數調整也有', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildSheet(
+          AddTransactionSheet(
+            existingTx: createTestPortfolioTransaction(
+              id: 9,
+              symbol: '2330',
+              txType: 'ADJUST',
+              date: DateTime(2026, 12, 1),
+              quantity: 4000,
+              price: 0,
+              fee: 0,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('portfolio.deleteThisTransaction'), findsOneWidget);
+    });
+
+    testWidgets('新增交易、新增股數調整時沒有', (tester) async {
+      widenViewport(tester);
+      for (final sheet in const [
+        AddTransactionSheet(initialSymbol: '2330'),
+        AddTransactionSheet(initialSymbol: '2330', adjustMode: true),
+      ]) {
+        await tester.pumpWidget(buildSheet(sheet));
+        await tester.pump();
+
+        expect(find.text('portfolio.deleteThisTransaction'), findsNothing);
+      }
+    });
+  });
+
+  group('編輯模式預填的數字', () {
+    List<String> fields(WidgetTester tester) => [
+      for (final field in tester.widgetList<EditableText>(
+        find.byType(EditableText),
+      ))
+        field.controller.text,
+    ];
+
+    testWidgets('整數不帶「.0」；沒有的手續費、交易稅留空', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildSheet(
+          AddTransactionSheet(
+            existingTx: createTestPortfolioTransaction(
+              id: 7,
+              symbol: '2330',
+              txType: 'SELL',
+              date: DateTime(2026, 12, 1),
+              quantity: 1000,
+              price: 707,
+              fee: 44,
+              tax: 0,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 數量、價格、手續費、交易稅、備註
+      expect(fields(tester), ['1000', '707', '44', '', '']);
+    });
+
+    testWidgets('手續費、交易稅是整數時也不帶「.0」', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildSheet(
+          AddTransactionSheet(
+            existingTx: createTestPortfolioTransaction(
+              id: 7,
+              symbol: '2330',
+              txType: 'SELL',
+              date: DateTime(2026, 12, 1),
+              quantity: 1000,
+              price: 707,
+              fee: 1007,
+              tax: 2121,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(fields(tester), ['1000', '707', '1007', '2121', '']);
+    });
+
+    testWidgets('有小數的照原樣', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildSheet(
+          AddTransactionSheet(
+            existingTx: createTestPortfolioTransaction(
+              id: 7,
+              symbol: '2330',
+              txType: 'SELL',
+              date: DateTime(2026, 12, 1),
+              quantity: 0.5,
+              price: 171.5,
+              fee: 20.25,
+              tax: 257.25,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(fields(tester), ['0.5', '171.5', '20.25', '257.25', '']);
+    });
   });
 
   testWidgets('新增模式：股票可以清除、類型可以切換', (tester) async {

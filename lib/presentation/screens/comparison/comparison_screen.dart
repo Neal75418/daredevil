@@ -17,21 +17,64 @@ import 'package:daredevil/presentation/widgets/app_bottom_sheet.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 
 /// 比較畫面 - 並排顯示多檔股票分析
-class ComparisonScreen extends ConsumerStatefulWidget {
+class ComparisonScreen extends StatelessWidget {
   const ComparisonScreen({super.key, this.initialSymbols = const []});
 
   final List<String> initialSymbols;
 
   @override
-  ConsumerState<ComparisonScreen> createState() => _ComparisonScreenState();
+  Widget build(BuildContext context) {
+    // 這一頁跳的訊息只留在這一頁：頁面關掉就跟著收掉。「清空舊的」綁著
+    // 這一次帶進來的股票，留到別的畫面上按下去會換成不是那時候要比的。
+    // 外層的 Scaffold 接 App 共用的訊息：別的畫面跳的，在這一頁照樣看得到
+    return Scaffold(
+      body: ScaffoldMessenger(
+        child: _ComparisonView(initialSymbols: initialSymbols),
+      ),
+    );
+  }
 }
 
-class _ComparisonScreenState extends ConsumerState<ComparisonScreen> {
+class _ComparisonView extends ConsumerStatefulWidget {
+  const _ComparisonView({required this.initialSymbols});
+
+  final List<String> initialSymbols;
+
+  @override
+  ConsumerState<_ComparisonView> createState() => _ComparisonViewState();
+}
+
+class _ComparisonViewState extends ConsumerState<_ComparisonView> {
   @override
   void initState() {
     super.initState();
     Future.microtask(() {
-      ref.read(comparisonProvider.notifier).addStocks(widget.initialSymbols);
+      if (!mounted) return;
+      final incoming = widget.initialSymbols;
+      final notifier = ref.read(comparisonProvider.notifier);
+      final someLeftOut = ref.read(comparisonProvider).cannotFitAll(incoming);
+      notifier.addStocks(incoming);
+      if (someLeftOut) {
+        // 別的畫面先跳的訊息會疊在這一則上面、蓋住「清空舊的」：先收掉
+        context
+            .findRootAncestorStateOfType<ScaffoldMessengerState>()
+            ?.clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('comparison.listFull'.tr()),
+            behavior: SnackBarBehavior.floating,
+            // 有動作按鈕時預設會一直留著
+            persist: false,
+            action: SnackBarAction(
+              label: 'comparison.clearOld'.tr(),
+              onPressed: () {
+                notifier.clear();
+                notifier.addStocks(incoming);
+              },
+            ),
+          ),
+        );
+      }
     });
   }
 

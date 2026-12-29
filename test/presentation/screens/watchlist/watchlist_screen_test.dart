@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/app_routes.dart';
+import 'package:daredevil/core/extensions/router_extensions.dart';
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
+import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_stock_item.dart';
@@ -191,6 +193,16 @@ class FakeSettingsNotifier extends SettingsNotifier {
 // Tests
 // ==========================================
 
+/// 比較清單一開始就有東西
+class _SeededComparison extends ComparisonNotifier {
+  _SeededComparison(this.seed);
+
+  final List<String> seed;
+
+  @override
+  ComparisonState build() => ComparisonState(symbols: seed);
+}
+
 void main() {
   setUpAll(() async {
     await setupTestLocalization();
@@ -213,6 +225,8 @@ void main() {
     DateTime? now,
     AppClock? clock,
     bool withStockDetailRoute = false,
+    GoRoute? compareRoute,
+    ComparisonNotifier Function()? comparison,
   }) {
     final watchlist = watchlistState ?? WatchlistState();
     final portfolio = portfolioState ?? const PortfolioState();
@@ -233,9 +247,11 @@ void main() {
                   builder: (_, state) =>
                       Text('detail ${state.pathParameters['symbol']}'),
                 ),
+                ?compareRoute,
               ],
             ),
       overrides: [
+        if (comparison != null) comparisonProvider.overrideWith(comparison),
         watchlistProvider.overrideWith(() {
           final n = FakeWatchlistNotifier();
           n.initialState = watchlist;
@@ -428,6 +444,55 @@ void main() {
       // Compare is now inside the more_vert menu, not directly visible
       expect(find.byIcon(Icons.compare_arrows), findsNothing);
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
+    });
+
+    testWidgets('選單的「比較」：帶目前清單的前幾檔過去，比較清單先前留著的不保留', (tester) async {
+      widenViewport(tester);
+      final watchlist = WatchlistState(
+        items: [
+          for (final s in ['1101', '1102', '1103', '1104', '1105'])
+            createItem(symbol: s),
+        ],
+      );
+      List<String>? pushed;
+      List<String>? keptWhenPushed;
+      await tester.pumpWidget(
+        buildTestWidget(
+          watchlistState: watchlist,
+          withStockDetailRoute: true,
+          compareRoute: GoRoute(
+            path: AppRoutes.compare,
+            builder: (context, state) => Consumer(
+              builder: (context, ref, _) {
+                pushed = state.symbolsExtra;
+                keptWhenPushed = ref.watch(comparisonProvider).symbols;
+                return const Text('compare page');
+              },
+            ),
+          ),
+          comparison: () =>
+              _SeededComparison(const ['2330', '2317', '2454', '3008']),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      // 不把選單打開：測試字型下 key 字串比選單寬，會假溢位
+      final menu = tester.widget<PopupMenuButton<String>>(
+        find.ancestor(
+          of: find.byIcon(Icons.more_vert),
+          matching: find.byWidgetPredicate((w) => w is PopupMenuButton<String>),
+        ),
+      );
+      menu.onSelected!('compare');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('compare page'), findsOneWidget);
+      expect(pushed, [
+        for (final item in watchlist.filteredItems.take(4)) item.symbol,
+      ]);
+      expect(pushed, hasLength(4));
+      expect(keptWhenPushed, isEmpty);
     });
 
     testWidgets('tapping search shows TextField', (tester) async {

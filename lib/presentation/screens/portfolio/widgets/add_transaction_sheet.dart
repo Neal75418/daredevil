@@ -17,6 +17,12 @@ import 'package:daredevil/presentation/widgets/number_text_field.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
+/// 交易表單關掉時交回的結果
+enum TransactionSheetResult {
+  /// 按了「刪除這筆交易」。確認與刪除由開表單的那一頁做
+  delete,
+}
+
 /// 新增或編輯交易的 BottomSheet。
 ///
 /// [adjustMode] 記錄股數調整（分割、面額變更、減資）：欄位不同，股票鎖住、沒有
@@ -85,11 +91,11 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
         _quantityController.text = tx.quantity.round().toString();
         if (tx.price > 0) _priceController.text = _plainNumber(tx.price);
       } else {
-        _quantityController.text = tx.quantity.toString();
-        _priceController.text = tx.price.toString();
+        _quantityController.text = _plainNumber(tx.quantity);
+        _priceController.text = _plainNumber(tx.price);
       }
-      if (tx.fee > 0) _feeController.text = tx.fee.toString();
-      if (tx.tax > 0) _taxController.text = tx.tax.toString();
+      if (tx.fee > 0) _feeController.text = _plainNumber(tx.fee);
+      if (tx.tax > 0) _taxController.text = _plainNumber(tx.tax);
       if (tx.note != null) _noteController.text = tx.note!;
       _loadStockName(tx.symbol);
     } else if (widget.initialSymbol != null) {
@@ -449,6 +455,26 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                 ),
               ],
             ),
+
+            if (widget.isEditing) ...[
+              const SizedBox(height: DesignTokens.spacing8),
+              Center(
+                child: TextButton.icon(
+                  // 儲存中不給按：外面拿到的還是存之前的那一筆，刪掉再復原會
+                  // 把剛存的修改蓋回去
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => Navigator.of(
+                          context,
+                        ).pop(TransactionSheetResult.delete),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text('portfolio.deleteThisTransaction'.tr()),
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -16,6 +16,7 @@ import 'package:daredevil/app/legacy_api_token_cleanup.dart';
 import 'package:daredevil/app/router.dart';
 import 'package:daredevil/app/screen_awake.dart';
 import 'package:daredevil/app/sentry_redaction.dart';
+import 'package:daredevil/app/startup_guard.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_registry.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
@@ -25,6 +26,7 @@ import 'package:daredevil/core/constants/sentry_config.dart';
 import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/data/database/dao/calibration_cache_dao.dart';
 import 'package:daredevil/data/database/database_exit_shutdown.dart';
 import 'package:daredevil/presentation/providers/app_visibility_provider.dart';
 import 'package:daredevil/presentation/providers/history_catch_up_provider.dart';
@@ -38,6 +40,65 @@ import 'package:daredevil/core/utils/device_time.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  late final ProviderContainer container;
+  final prepared = await guardStartup(StartupStage.prepare, () async {
+    container = await _prepare();
+  });
+  if (!prepared) return;
+
+  // 同意免責聲明（裡面寫明會送出什麼）之後才送，從同意後的下次開啟起
+  if (reportsToSentry && isDisclaimerAccepted) {
+    await runWithErrorReporting(
+      init: (appRunner) => SentryFlutter.init((options) {
+        options.dsn = sentryDsn;
+        options.environment = kDebugMode ? 'development' : 'production';
+        options.sendDefaultPii = false;
+        options.beforeSend = (event, hint) => redactSentryEvent(event);
+        options.beforeBreadcrumb = (crumb, hint) => redactBreadcrumb(crumb);
+        options.tracesSampleRate = kDebugMode ? 1.0 : 0.2;
+      }, appRunner: appRunner),
+      run: () => _runApp(container),
+    );
+  } else {
+    await _runApp(container);
+  }
+
+  // C 方案 refactor 2026-06-19：logger.dart 已純 Dart 化，不再直接 import
+  // sentry_flutter。Flutter app startup 注入 Sentry bridging closures；
+  // CLI 路徑（tool/）不注入，Sentry 段成 no-op。
+  AppLogger.setSentryDelegates(
+    breadcrumb: (message, category, level, data) {
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: message,
+          category: category,
+          level: switch (level) {
+            'debug' => SentryLevel.debug,
+            'info' => SentryLevel.info,
+            'warning' => SentryLevel.warning,
+            'error' => SentryLevel.error,
+            _ => SentryLevel.info,
+          },
+          data: data,
+        ),
+      );
+    },
+    capture: (error, stackTrace, tag, message) {
+      Sentry.captureException(
+        error,
+        stackTrace: stackTrace,
+        withScope: (scope) {
+          scope.setTag('logger.tag', tag);
+          scope.setContexts('logger', {'message': message, 'tag': tag});
+        },
+      );
+    },
+  );
+}
+
+/// 第一個畫面出來之前、不必等資料庫結果的準備；回傳整個 App 共用的 container
+Future<ProviderContainer> _prepare() async {
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   await EasyLocalization.ensureInitialized();
 
@@ -92,51 +153,7 @@ void main() async {
         AppLogger.warning('Main', '快取預熱失敗（不影響使用）', error);
       });
 
-  // 同意免責聲明（裡面寫明會送出什麼）之後才送，從同意後的下次開啟起
-  if (reportsToSentry && isDisclaimerAccepted) {
-    await SentryFlutter.init((options) {
-      options.dsn = sentryDsn;
-      options.environment = kDebugMode ? 'development' : 'production';
-      options.sendDefaultPii = false;
-      options.beforeSend = (event, hint) => redactSentryEvent(event);
-      options.beforeBreadcrumb = (crumb, hint) => redactBreadcrumb(crumb);
-      options.tracesSampleRate = kDebugMode ? 1.0 : 0.2;
-    }, appRunner: () => _runApp(container));
-  } else {
-    await _runApp(container);
-  }
-
-  // C 方案 refactor 2026-06-19：logger.dart 已純 Dart 化，不再直接 import
-  // sentry_flutter。Flutter app startup 注入 Sentry bridging closures；
-  // CLI 路徑（tool/）不注入，Sentry 段成 no-op。
-  AppLogger.setSentryDelegates(
-    breadcrumb: (message, category, level, data) {
-      Sentry.addBreadcrumb(
-        Breadcrumb(
-          message: message,
-          category: category,
-          level: switch (level) {
-            'debug' => SentryLevel.debug,
-            'info' => SentryLevel.info,
-            'warning' => SentryLevel.warning,
-            'error' => SentryLevel.error,
-            _ => SentryLevel.info,
-          },
-          data: data,
-        ),
-      );
-    },
-    capture: (error, stackTrace, tag, message) {
-      Sentry.captureException(
-        error,
-        stackTrace: stackTrace,
-        withScope: (scope) {
-          scope.setTag('logger.tag', tag);
-          scope.setContexts('logger', {'message': message, 'tag': tag});
-        },
-      );
-    },
-  );
+  return container;
 }
 
 Future<void> _runApp(ProviderContainer container) async {
@@ -150,14 +167,29 @@ Future<void> _runApp(ProviderContainer container) async {
   //
   // loadWithOverride 會在 DB cache 有效時直接使用，否則自動 fall through
   // 到 loadFromAssets（原 Stage 5a 路徑）。
-  final db = container.read(databaseProvider);
-  final cached = await db.getCachedCalibration();
-  await CalibratedScoresRegistry.instance.loadWithOverride(
-    shortJsonOverride: cached.shortJson,
-    longJsonOverride: cached.longJson,
-    knownRuleIds: ReasonType.values.map((r) => r.code).toSet(),
-    hardcodedScores: {for (final r in ReasonType.values) r.code: r.score},
+  //
+  // 這兩步失敗就畫錯誤畫面。在這裡接：從這裡丟出去的例外外層沒有人接
+  // （runWithErrorReporting 在 appRunner 跑過之後原樣往上丟），視窗會是空白
+  void report(Object error, StackTrace stack) =>
+      unawaited(Sentry.captureException(error, stackTrace: stack));
+
+  late final CachedCalibration cached;
+  final opened = await guardStartup(StartupStage.database, () async {
+    cached = await container.read(databaseProvider).getCachedCalibration();
+  }, onError: report);
+  if (!opened) return;
+
+  final loaded = await guardStartup(
+    StartupStage.prepare,
+    () => CalibratedScoresRegistry.instance.loadWithOverride(
+      shortJsonOverride: cached.shortJson,
+      longJsonOverride: cached.longJson,
+      knownRuleIds: ReasonType.values.map((r) => r.code).toSet(),
+      hardcodedScores: {for (final r in ReasonType.values) r.code: r.score},
+    ),
+    onError: report,
   );
+  if (!loaded) return;
 
   runApp(
     EasyLocalization(

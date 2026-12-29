@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:daredevil/core/constants/api_endpoints.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_schedule.dart';
+import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/providers/live_price_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -400,9 +401,11 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
           case 'compare':
             HapticFeedback.selectionClick();
             final symbols = state.filteredItems
-                .take(4)
+                .take(ComparisonState.maxSymbols)
                 .map((e) => e.symbol)
                 .toList();
+            // 比的是現在這份清單的前幾檔：比較清單先前留著的先清掉
+            ref.read(comparisonProvider.notifier).clear();
             context.push(AppRoutes.compare, extra: symbols);
           case 'portfolio':
             HapticFeedback.selectionClick();

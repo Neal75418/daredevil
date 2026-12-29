@@ -1357,6 +1357,8 @@
     "searchHint": "Search by symbol or name",
     "needMoreStocks": "Select at least 2 stocks to compare",
     "maxStocksReached": "Maximum 4 stocks",
+    "listFull": "The comparison list is full (4 max). Remove one to compare another.",
+    "clearOld": "Clear old",
     "alreadyAdded": "Already in comparison",
     "sectionScoreTrend": "Score & Trend",
     "sectionPrice": "Price Performance",
@@ -1465,6 +1467,8 @@
     "noPositionsHint": "Tap below to add your first transaction",
     "addTransaction": "Add Transaction",
     "deleteTransaction": "Delete Transaction",
+    "deleteThisTransaction": "Delete this transaction",
+    "viewStockPage": "Stock page",
     "deleteConfirm": "Are you sure you want to delete this transaction?",
     "transactionDeleted": "Transaction deleted",
     "transactionAdded": "Transaction added",
@@ -1717,7 +1721,7 @@
     "historyEmpty": "No archived theses"
   },
   "reasonTags": {
-    "calibrationBackedNote": "This signal is backtest-validated with statistical edge; others are heuristic — the score ranks discovery, not edge."
+    "calibrationBackedNote": "Backtests support this signal: after it appeared, stocks beat the overall market noticeably more often. Other signals are rules of thumb; their scores only order the list and don't say which is more reliable."
   },
   "revenueOverview": {
     "title": "Monthly Revenue",

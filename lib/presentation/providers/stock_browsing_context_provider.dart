@@ -26,7 +26,7 @@ BrowsingNeighbors? browsingNeighbors(List<String> symbols, String current) {
 
 /// 瀏覽脈絡：使用者從哪個清單點進詳情頁、該清單的有序 symbols
 ///
-/// 清單頁（自選/今日/掃描/族群成員…共 13 個入口）在 push 詳情前呼叫
+/// 清單頁（自選/今日/掃描/族群成員…共 14 個入口）在 push 詳情前呼叫
 /// [StockBrowsingContext.set]；詳情頁底部導航列據此提供上一檔/下一檔
 /// （`_swapTo` 原地換股、route 不動，返回鍵仍回到來源清單）。
 ///
