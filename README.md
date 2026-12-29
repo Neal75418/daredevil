@@ -9,7 +9,7 @@
 |:--:|:--:|:--:|:--:|
 | <img src="docs/images/today.png" width="200" alt="今日訊號：大盤摘要，以及強勢觀察清單，每檔列出觸發的規則"> | <img src="docs/images/stock.png" width="200" alt="個股頁：趨勢、支撐，以及規則摘要卡"> | <img src="docs/images/chart.png" width="200" alt="個股頁的 K 線圖、均線與成交量"> | <img src="docs/images/heatmap.png" width="200" alt="市值前 30 檔的熱力圖，紅漲綠跌"> |
 
-<sub>畫面是開發中的版本、2026-12-24 收盤的資料，自選股與持股是示範用的。圖上的大盤熱力圖和收盤摘要，要等下一版安裝檔才有。</sub>
+<sub>畫面是開發中的版本、2026-12-29 收盤的資料，自選股與持股是示範用的。圖上的大盤熱力圖和收盤摘要，要等下一版安裝檔才有。</sub>
 
 ## 每天收盤後可以看什麼
 
