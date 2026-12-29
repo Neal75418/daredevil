@@ -148,7 +148,11 @@ class _StockCardState extends State<StockCard> {
       parts.add(S.getTrendLabel(widget.trendState));
     }
     if (widget.reasons.isNotEmpty) {
-      parts.add(S.accessibilitySignals(widget.reasons.take(2).join(', ')));
+      parts.add(
+        S.accessibilitySignals(
+          widget.reasons.take(2).map(ReasonTags.translateReasonCode).join(', '),
+        ),
+      );
     }
     return parts.join(', ');
   }

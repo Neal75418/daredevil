@@ -358,7 +358,7 @@ class StockDetailHeader extends StatelessWidget {
       parts.add(S.accessibilityPriceChangeDetail(absText, pctText));
     }
     final trend = data.trendState;
-    if (trend != null) parts.add(S.accessibilityTrend(trend.trendKey));
+    if (trend != null) parts.add(S.getTrendLabel(trend));
     return parts.join(', ');
   }
 

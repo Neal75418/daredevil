@@ -1,6 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
+import 'package:daredevil/core/constants/rule_enums.dart';
+import 'package:daredevil/core/extensions/trend_state_extension.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -240,14 +242,24 @@ class ComparisonTable extends StatelessWidget {
         _MetricRow(
           label: 'comparison.metricTrend'.tr(),
           values: state.symbols.map((s) {
-            return state.analysesMap[s]?.trendState ?? '-';
+            final trend = state.analysesMap[s]?.trendState;
+            return trend != null
+                ? 'comparison.trendValue.${trend.trendKey}'.tr()
+                : '-';
           }).toList(),
+          shrinkToFit: true,
         ),
         _MetricRow(
           label: 'comparison.metricReversal'.tr(),
           values: state.symbols.map((s) {
-            return state.analysesMap[s]?.reversalState ?? '-';
+            return switch (state.analysesMap[s]?.reversalState) {
+              null => '-',
+              ReversalState.w2sCode => 'comparison.reversalValue.w2s'.tr(),
+              ReversalState.s2wCode => 'comparison.reversalValue.s2w'.tr(),
+              _ => 'comparison.reversalValue.none'.tr(),
+            };
           }).toList(),
+          shrinkToFit: true,
         ),
       ],
     );
@@ -586,7 +598,7 @@ class _MetricRow {
   final bool? higherIsBetter;
   final List<Color?>? valueColors;
 
-  /// 放不下時等比縮小、不折行：多檔並排的手機寬度下，股價會從數字中間折斷。
-  /// 目前只有收盤那一列用；有空白的文字（英文的情緒標籤）靠折行，不要開
+  /// 放不下時等比縮小、不折行：多檔並排的手機寬度下，股價會從數字中間、
+  /// 英文的趨勢會從單字中間折斷。有空白的文字（英文的情緒標籤）靠折行，不要開
   final bool shrinkToFit;
 }

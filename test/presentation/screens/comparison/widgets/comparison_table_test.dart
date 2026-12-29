@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/constants/rule_enums.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
@@ -41,15 +42,16 @@ void main() {
   DailyAnalysisEntry createAnalysis(
     String symbol, {
     double score = 75.0,
-    String trend = 'BULLISH',
+    TrendState trend = TrendState.up,
+    ReversalState reversal = ReversalState.none,
   }) {
     return DailyAnalysisEntry(
       symbol: symbol,
       date: defaultDate,
       scoreShort: score,
       scoreLong: score,
-      trendState: trend,
-      reversalState: '',
+      trendState: trend.code,
+      reversalState: reversal.code,
       computedAt: defaultDate,
     );
   }
@@ -223,8 +225,8 @@ void main() {
       );
       expect(
         find.byType(FittedBox),
-        findsNWidgets(2),
-        reason: '只有收盤那一列會縮；英文的情緒標籤靠空白折行',
+        findsNWidgets(6),
+        reason: '只有收盤、趨勢、反轉三列會縮；英文的情緒標籤靠空白折行',
       );
     });
 
@@ -259,6 +261,72 @@ void main() {
           lessThanOrEqualTo(tester.getRect(prices[i]).left),
           reason: '不壓到隔壁那一檔',
         );
+      }
+    });
+
+    // 三種趨勢、三種反轉各出現一次；最後一檔還沒有分析
+    final trends = ComparisonState(
+      symbols: const ['1', '2', '3', '4'],
+      analysesMap: {
+        '1': createAnalysis('1', reversal: ReversalState.weakToStrong),
+        '2': createAnalysis(
+          '2',
+          trend: TrendState.down,
+          reversal: ReversalState.strongToWeak,
+        ),
+        '3': createAnalysis('3', trend: TrendState.range),
+      },
+    );
+
+    /// [label] 那一列各檔的文字
+    List<String?> valuesOf(WidgetTester tester, String label) {
+      final row = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(Row),
+      );
+      return [
+        for (final t in tester.widgetList<Text>(
+          find.descendant(of: row.first, matching: find.byType(Text)),
+        ))
+          t.data,
+      ].skip(1).toList();
+    }
+
+    testWidgets('趨勢與反轉寫成文字；沒有反轉寫「無」，還沒有分析才是「-」', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          scrollable(ComparisonTable(state: trends)),
+          zhTranslations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(valuesOf(tester, '趨勢'), ['上升', '下降', '盤整', '-']);
+      expect(valuesOf(tester, '反轉狀態'), ['弱轉強', '強轉弱', '無', '-']);
+    });
+
+    testWidgets('手機寬度比較 4 檔的英文：趨勢與反轉縮小，不從單字中間折行', (tester) async {
+      tester.view.physicalSize = const Size(360, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          scrollable(ComparisonTable(state: trends)),
+          enTranslations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final oneLine = tester.getSize(find.text('-').first).height;
+      for (final (label, values) in [
+        ('Trend', ['Up', 'Down', 'Sideways', '-']),
+        ('Reversal', ['Bullish', 'Bearish', 'None', '-']),
+      ]) {
+        expect(valuesOf(tester, label), values);
+        for (final text in values.take(3)) {
+          expect(tester.getSize(find.text(text)).height, oneLine, reason: text);
+        }
       }
     });
 

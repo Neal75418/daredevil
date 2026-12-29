@@ -878,7 +878,6 @@
     "closePrice": "Close price {price}",
     "absoluteChange": "{change}",
     "priceChangeDetail": "Change {absText}{pctText}",
-    "trend": "Trend {trend}",
     "priceComparisonChart": "Price comparison chart for {symbols}",
     "radarChart": "Radar chart",
     "comparisonTable": "Comparison table for {symbols}",
@@ -1361,7 +1360,17 @@
     "sectionAI": "Rule-Based View",
     "metricScore": "Score (5D)",
     "metricTrend": "Trend",
+    "trendValue": {
+      "up": "Up",
+      "down": "Down",
+      "sideways": "Sideways"
+    },
     "metricReversal": "Reversal",
+    "reversalValue": {
+      "w2s": "Bullish",
+      "s2w": "Bearish",
+      "none": "None"
+    },
     "metricClose": "Close",
     "metricPriceChange": "Change %",
     "metricReturn1M": "1M Return",

@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
@@ -170,7 +171,10 @@ class _StockPickerSheetState extends ConsumerState<StockPickerSheet> {
           ),
           title: Text(stock.symbol),
           subtitle: Text(stock.name),
-          trailing: Text(stock.market, style: theme.textTheme.labelSmall),
+          trailing: Text(
+            marketLabelKey(stock.market).tr(),
+            style: theme.textTheme.labelSmall,
+          ),
           onTap: () => Navigator.of(context).pop(stock.symbol),
         );
       },

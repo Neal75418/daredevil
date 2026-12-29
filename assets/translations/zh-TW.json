@@ -878,7 +878,6 @@
     "closePrice": "收盤價 {price} 元",
     "absoluteChange": "{change} 元",
     "priceChangeDetail": "漲跌 {absText}{pctText}",
-    "trend": "趨勢 {trend}",
     "priceComparisonChart": "價格走勢比較圖，比較 {symbols} 的歷史價格",
     "radarChart": "雷達圖",
     "comparisonTable": "{symbols} 的詳細數據比較表格",
@@ -1361,7 +1360,17 @@
     "sectionAI": "規則觀點",
     "metricScore": "分數 (5D)",
     "metricTrend": "趨勢",
+    "trendValue": {
+      "up": "上升",
+      "down": "下降",
+      "sideways": "盤整"
+    },
     "metricReversal": "反轉狀態",
+    "reversalValue": {
+      "w2s": "弱轉強",
+      "s2w": "強轉弱",
+      "none": "無"
+    },
     "metricClose": "收盤價",
     "metricPriceChange": "漲跌幅",
     "metricReturn1M": "近1月報酬",

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
@@ -174,7 +175,7 @@ class _DebouncedResultsState extends State<_DebouncedResults> {
               ),
               subtitle: Text(
                 [
-                  stock.market,
+                  marketLabelKey(stock.market).tr(),
                   if (stock.industry != null && stock.industry!.isNotEmpty)
                     stock.industry,
                 ].join(' · '),

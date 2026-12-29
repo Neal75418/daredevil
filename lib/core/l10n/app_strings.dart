@@ -217,8 +217,6 @@ class S {
   ) => 'accessibility.priceChangeDetail'.tr(
     namedArgs: {'absText': absText, 'pctText': pctText},
   );
-  static String accessibilityTrend(String trend) =>
-      'accessibility.trend'.tr(namedArgs: {'trend': trend});
 
   // 比較頁面無障礙標籤
   static String accessibilityPriceComparisonChart(String symbols) =>
