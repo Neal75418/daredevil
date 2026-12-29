@@ -121,7 +121,7 @@ void main() {
         exDateError: const ApiException('資料來源的網址已失效', 404),
         failedSources: const ['shortSuspension'],
       ),
-      '資料來源的網址已失效;停券預告同步失敗',
+      '除權息同步失敗：資料來源的網址已失效;停券預告同步失敗',
     ),
   ]) {
     testWidgets('同步鈕的訊息：$name', (tester) async {

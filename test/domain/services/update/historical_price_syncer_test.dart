@@ -9,7 +9,6 @@ import 'package:daredevil/data/repositories/price_repository.dart';
 import 'package:daredevil/domain/services/update/historical_price_syncer.dart';
 import 'package:daredevil/domain/services/update/history_coverage.dart';
 import 'package:daredevil/domain/repositories/price_repository.dart';
-import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -915,7 +914,6 @@ void main() {
           final message = (result.marketDayError! as AppException).message;
           expect(message, allOf(contains('上市'), contains(label)));
           expect(message, isNot(contains('上櫃')));
-          expect(isRateLimitError(message), error is RateLimitException);
           // 不混進逐檔那段的限流：那會讓呼叫端中止整輪
           expect(result.rateLimited, isFalse);
           verify(
@@ -1002,7 +1000,6 @@ void main() {
         final message = (result.marketDayError! as ParseException).message;
         expect(message, contains('上櫃'));
         expect(message, isNot(contains('上市')));
-        expect(isRateLimitError(message), isFalse);
       });
 
       test('上櫃已經齊、上市每天都拋錯 → 三天就停，並帶出原因', () async {

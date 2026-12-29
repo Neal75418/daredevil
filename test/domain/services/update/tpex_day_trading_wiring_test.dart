@@ -115,7 +115,7 @@ void main() {
     ).called(1);
     expect(r.tpexDayTradingCount, 0);
     expect(r.dayTradingCount, 11, reason: '上市不受牽連');
-    expect(r.errors.single, allOf(contains('上櫃當沖'), contains('TPEx 掛了')));
+    expect(r.errors.single, allOf(contains('上櫃當沖'), contains('掛了')));
   });
 
   test('全部成功時沒有錯誤', () async {

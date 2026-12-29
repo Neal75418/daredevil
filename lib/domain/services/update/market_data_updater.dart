@@ -4,6 +4,7 @@ import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/constants/rule_params_institutional.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
@@ -72,7 +73,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '上市當沖資料同步失敗', e);
-      errors.add('上市當沖: $e');
+      errors.add('上市當沖: ${describeFailure(e)}');
     }
 
     // 上櫃當沖：除了限流，任何失敗都不往上拋（網路錯誤也是，跟另外三個來源
@@ -89,7 +90,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '上櫃當沖同步失敗（續跑）', e);
-      errors.add('上櫃當沖: $e');
+      errors.add('上櫃當沖: ${describeFailure(e)}');
     }
 
     // 從 TWSE/TPEX 批次同步融資融券資料
@@ -110,7 +111,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '融資融券資料同步失敗', e);
-      errors.add('融資融券: $e');
+      errors.add('融資融券: ${describeFailure(e)}');
     }
 
     // 上市外資持股(MI_QFIIS,免費、一次全市場);上櫃見
@@ -129,7 +130,7 @@ class MarketDataUpdater {
       rethrow;
     } catch (e) {
       AppLogger.warning('MarketDataUpdater', '上市外資持股同步失敗', e);
-      errors.add('上市外資持股: $e');
+      errors.add('上市外資持股: ${describeFailure(e)}');
     }
 
     // 外資持股歷史回補:變化量規則要比 foreignShareholdingLookbackDays 個

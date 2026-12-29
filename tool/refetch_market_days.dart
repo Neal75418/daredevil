@@ -29,6 +29,7 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
@@ -361,6 +362,7 @@ Future<int> refetchValuation({
 }
 
 Future<void> main(List<String> args) async {
+  AppLogger.forceOutput = true; // CLI：失敗的原文只在日誌，摘要只有一句原因
   exit(await runRefetchCli(args));
 }
 

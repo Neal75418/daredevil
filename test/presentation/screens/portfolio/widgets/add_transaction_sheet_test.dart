@@ -261,7 +261,7 @@ void main() {
     widenViewport(tester);
     when(
       () => stockRepo.searchStocks('23'),
-    ).thenAnswer((_) async => throw const DatabaseException('讀取失敗'));
+    ).thenAnswer((_) async => throw const DatabaseException('Failed'));
     when(() => stockRepo.searchStocks('233')).thenAnswer((_) async => []);
     await tester.pumpWidget(buildSheet(const AddTransactionSheet()));
 
@@ -277,12 +277,12 @@ void main() {
         .errorText;
 
     await search('23');
-    expect(searchError(), '讀取失敗');
+    expect(searchError(), 'error.unknown');
     await search('233');
     expect(searchError(), isNull);
 
     await search('23');
-    expect(searchError(), '讀取失敗');
+    expect(searchError(), 'error.unknown');
     await search('');
     expect(searchError(), isNull);
   });

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
@@ -27,8 +28,29 @@ void main() {
         expect(result.errors, hasLength(1));
       });
 
+      test('連線層包起來的 429 也是限流', () {
+        final request = RequestOptions(path: '/x');
+        result.recordError(
+          '價格同步失敗',
+          NetworkException(
+            'TWSE network error',
+            DioException(
+              requestOptions: request,
+              type: DioExceptionType.badResponse,
+              response: Response<void>(
+                requestOptions: request,
+                statusCode: 429,
+              ),
+            ),
+          ),
+        );
+
+        expect(result.hasRateLimitError, isTrue);
+      });
+
       test('not set hasRateLimitError for other exceptions', () {
         result.recordError('DB 錯誤', const DatabaseException('connection'));
+        result.recordError('連不上', const NetworkException('財報來源連不上'));
 
         expect(result.hasRateLimitError, isFalse);
       });

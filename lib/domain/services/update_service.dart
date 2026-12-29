@@ -8,8 +8,10 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/constants/default_stocks.dart';
 import 'package:daredevil/core/constants/calibrated_scores/calibrated_scores_registry.dart';
+import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
@@ -450,11 +452,12 @@ class UpdateService {
       return result;
     } catch (e, st) {
       // 頂層 catch 必記 stack trace(2026-07-29 審查):這是最嚴重的失敗
-      // 類別(整輪中止),卻曾是唯一不落 log 的路徑——事後只剩 e.toString()
+      // 類別(整輪中止),訊息裡只有一句原因,原文只在日誌
       AppLogger.error('UpdateService', '更新失敗(未捕捉例外)', e, st);
       result.success = false;
-      result.message = '更新失敗: $e';
-      result.recordError(e.toString(), e);
+      final reason = describeFailure(e);
+      result.message = '更新失敗: $reason';
+      result.recordError(reason, e);
       await _db.finishUpdateRun(
         runId,
         UpdateStatus.failed.code,
@@ -562,10 +565,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '股票清單同步失敗 (rate limit)', e);
-      ctx.result.recordError('股票清單同步失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('股票清單同步失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '股票清單同步失敗', e);
-      ctx.result.recordError('股票清單同步失敗: $e', e);
+      ctx.result.recordFailure('股票清單同步失敗', e);
     }
   }
 
@@ -597,10 +600,10 @@ class UpdateService {
       } on RateLimitException catch (e) {
         ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', '大盤指數同步失敗 (rate limit)', e);
-        ctx.result.recordError('大盤指數同步失敗 (rate limit): $e', e);
+        ctx.result.recordFailure('大盤指數同步失敗', e);
       } catch (e) {
         AppLogger.warning('UpdateService', '大盤指數同步失敗', e);
-        ctx.result.recordError('大盤指數同步失敗: $e', e);
+        ctx.result.recordFailure('大盤指數同步失敗', e);
       }
     }
 
@@ -611,10 +614,10 @@ class UpdateService {
       } on RateLimitException catch (e) {
         ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', 'TDCC 股權分散表同步失敗 (rate limit)', e);
-        ctx.result.recordError('TDCC 股權分散表同步失敗 (rate limit): $e', e);
+        ctx.result.recordFailure('集保股權分散表同步失敗', e);
       } catch (e) {
         AppLogger.warning('UpdateService', 'TDCC 股權分散表同步失敗', e);
-        ctx.result.recordError('TDCC 股權分散表同步失敗: $e', e);
+        ctx.result.recordFailure('集保股權分散表同步失敗', e);
       }
     }
 
@@ -636,10 +639,10 @@ class UpdateService {
       } on RateLimitException catch (e) {
         ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', '股東會同步失敗 (rate limit)', e);
-        ctx.result.recordError('股東會同步失敗 (rate limit): $e', e);
+        ctx.result.recordFailure('股東會同步失敗', e);
       } catch (e) {
         AppLogger.warning('UpdateService', '股東會同步失敗', e);
-        ctx.result.recordError('股東會同步失敗: $e', e);
+        ctx.result.recordFailure('股東會同步失敗', e);
       }
     }
 
@@ -653,10 +656,10 @@ class UpdateService {
       } on RateLimitException catch (e) {
         ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', '內部人轉讓同步失敗 (rate limit)', e);
-        ctx.result.recordError('內部人轉讓同步失敗 (rate limit): $e', e);
+        ctx.result.recordFailure('內部人轉讓同步失敗', e);
       } catch (e) {
         AppLogger.warning('UpdateService', '內部人轉讓同步失敗', e);
-        ctx.result.recordError('內部人轉讓同步失敗: $e', e);
+        ctx.result.recordFailure('內部人轉讓同步失敗', e);
       }
     }
     // 季報快照(t187ap06 兩市場,12 個免額度 openapi 端點):每次更新都
@@ -671,10 +674,10 @@ class UpdateService {
       } on RateLimitException catch (e) {
         ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', '季報同步失敗 (rate limit)', e);
-        ctx.result.recordError('季報同步失敗 (rate limit): $e', e);
+        ctx.result.recordFailure('季報同步失敗', e);
       } catch (e) {
         AppLogger.warning('UpdateService', '季報同步失敗', e);
-        ctx.result.recordError('季報同步失敗: $e', e);
+        ctx.result.recordFailure('季報同步失敗', e);
       }
     }
   }
@@ -690,10 +693,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '新聞同步失敗 (rate limit)', e);
-      ctx.result.recordError('新聞同步失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('新聞同步失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '新聞同步失敗', e);
-      ctx.result.recordError('新聞同步失敗: $e', e);
+      ctx.result.recordFailure('新聞同步失敗', e);
     }
   }
 
@@ -714,14 +717,16 @@ class UpdateService {
       // 不會自己消失，進 errors 會讓之後每一輪 launchd 都 exit 1（spec §6）
       if (summary.rateLimited) {
         ctx.rateLimitedAbort = true;
-        ctx.result.recordError(
-          '未定案重抓中止 (rate limit): ${summary.rateLimitError}',
+        AppLogger.warning(
+          'UpdateService',
+          '未定案重抓中止 (rate limit)',
           summary.rateLimitError,
         );
+        ctx.result.recordFailure('未定案重抓中止', summary.rateLimitError!);
       }
     } catch (e) {
       AppLogger.warning('UpdateService', '未定案重抓失敗', e);
-      ctx.result.recordError('未定案重抓失敗: $e', e);
+      ctx.result.recordFailure('未定案重抓失敗', e);
     }
   }
 
@@ -748,13 +753,13 @@ class UpdateService {
       );
     } catch (e) {
       AppLogger.warning('UpdateService', '單季財報同步失敗', e);
-      ctx.result.recordError('單季財報同步失敗: $e', e);
+      ctx.result.recordFailure('單季財報同步失敗', e);
     }
     try {
       await syncer.syncEquityHistory(date: ctx.normalizedDate);
     } catch (e) {
       AppLogger.warning('UpdateService', '過去的權益總計同步失敗', e);
-      ctx.result.recordError('過去的權益總計同步失敗: $e', e);
+      ctx.result.recordFailure('過去的權益總計同步失敗', e);
     }
   }
 
@@ -796,11 +801,11 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '除權除息同步中止 (rate limit)', e);
-      ctx.result.recordError('除權除息同步中止 (rate limit): $e', e);
+      ctx.result.recordFailure('除權除息同步中止', e);
       return;
     } catch (e) {
       AppLogger.warning('UpdateService', '除權除息同步失敗', e);
-      ctx.result.recordError('除權除息同步失敗: $e', e);
+      ctx.result.recordFailure('除權除息同步失敗', e);
       return;
     }
 
@@ -864,7 +869,7 @@ class UpdateService {
       // 這是真的失敗，不是盤前未發布那種預期的零筆。
       for (final MapEntry(key: market, value: error)
           in syncResult.marketErrors.entries) {
-        ctx.result.recordError('$market 價格取得失敗: $error', error);
+        ctx.result.recordFailure('${marketNameZh(market)}價格取得失敗', error);
       }
 
       // 缺整個市場的當日價格必須可見：兩市場皆空時 repository 提早回傳；僅
@@ -880,9 +885,9 @@ class UpdateService {
       if (!syncResult.skipped &&
           !dateRolledBack &&
           syncResult.emptyMarkets.isNotEmpty) {
-        final markets = syncResult.emptyMarkets.join('/');
+        final markets = syncResult.emptyMarkets.map(marketNameZh).join('、');
         AppLogger.warning('UpdateService', '價格同步缺市場: $markets');
-        ctx.result.recordError('$markets 當日價格為零筆，評分資料不完整');
+        ctx.result.recordError('$markets當日價格為零筆，評分資料不完整');
       }
 
       // 平盤價狀態（除權息漲跌修正 spec 第 3 節呼叫端表）：平盤價的錯誤不拋
@@ -890,22 +895,22 @@ class UpdateService {
       // 回傳值；先照常處理完回傳值再記 errors／設旗標。
       // 「缺」＝沒回報定案而且不是限流：這天會被步驟 5.5 重抓，本輪 PARTIAL。
       for (final entry in syncResult.basePrices.entries) {
-        final market = entry.key;
+        final market = marketNameZh(entry.key);
         final status = entry.value;
         if (status.rateLimited) {
           ctx.rateLimitedAbort = true;
           AppLogger.warning(
             'UpdateService',
-            '$market 平盤價抓取失敗 (rate limit)',
+            '$market平盤價抓取失敗 (rate limit)',
             status.error,
           );
-          ctx.result.recordError(
-            '$market 平盤價抓取失敗 (rate limit): ${status.error}',
-            status.error,
+          ctx.result.recordFailure(
+            '$market平盤價抓取失敗',
+            status.error ?? const RateLimitException(),
           );
         } else if (status.shouldRecordError) {
           ctx.result.recordError(
-            '$market 平盤價缺 ${status.missing} 列，漲跌暫存空值'
+            '$market平盤價缺 ${status.missing} 列，漲跌暫存空值'
             '（${status.reason}）',
           );
         }
@@ -913,10 +918,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '價格同步失敗 (rate limit)', e);
-      ctx.result.recordError('價格資料更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('價格資料更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '價格同步失敗', e);
-      ctx.result.recordError('價格資料更新失敗: $e', e);
+      ctx.result.recordFailure('價格資料更新失敗', e);
     }
     return normalizedDate;
   }
@@ -941,7 +946,7 @@ class UpdateService {
       }
       final marketDayError = historyResult.marketDayError;
       if (marketDayError != null) {
-        ctx.result.recordError('歷史行情沒補齊: $marketDayError', marketDayError);
+        ctx.result.recordFailure('歷史行情沒補齊', marketDayError);
       }
       // syncer 撞限流時**不 rethrow**（已抓到的歷史資料要保留），所以下面
       // 的 `on RateLimitException` 接不到——必須改從 result 判讀。否則
@@ -954,10 +959,9 @@ class UpdateService {
           '歷史資料更新失敗 (rate limit)',
           historyResult.rateLimitError,
         );
-        ctx.result.recordError(
-          '歷史資料更新失敗 (rate limit): '
-          '${historyResult.failedSymbols.length} 檔未同步',
-          historyResult.rateLimitError,
+        ctx.result.recordFailure(
+          '歷史資料更新失敗（${historyResult.failedSymbols.length} 檔未同步）',
+          historyResult.rateLimitError!,
         );
       } else if (historyResult.hasErrors) {
         ctx.result.errors.add(
@@ -967,10 +971,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '歷史資料更新失敗 (rate limit)', e);
-      ctx.result.recordError('歷史資料更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('歷史資料更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '歷史資料更新失敗', e);
-      ctx.result.recordError('歷史資料更新失敗: $e', e);
+      ctx.result.recordFailure('歷史資料更新失敗', e);
     }
   }
 
@@ -999,10 +1003,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '法人資料更新失敗 (rate limit)', e);
-      ctx.result.recordError('法人資料更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('法人資料更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '法人資料更新失敗', e);
-      ctx.result.recordError('法人資料更新失敗: $e', e);
+      ctx.result.recordFailure('法人資料更新失敗', e);
     }
   }
 
@@ -1058,16 +1062,16 @@ class UpdateService {
             '上市外資持股=${marketResult.foreignShareholdingCount}'
             '$backfillLabel',
       );
-      for (final error in marketResult.errors) {
-        ctx.result.recordError('籌碼資料同步失敗: $error');
+      for (final err in marketResult.errors) {
+        ctx.result.recordError('籌碼資料同步失敗: $err');
       }
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '籌碼資料更新失敗 (rate limit)', e);
-      ctx.result.recordError('籌碼資料更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('籌碼資料更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '籌碼資料更新失敗', e);
-      ctx.result.recordError('籌碼資料更新失敗: $e', e);
+      ctx.result.recordFailure('籌碼資料更新失敗', e);
     }
   }
 
@@ -1088,10 +1092,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '上櫃外資持股更新失敗 (rate limit)', e);
-      ctx.result.recordError('上櫃外資持股更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('上櫃外資持股更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '上櫃外資持股更新失敗', e);
-      ctx.result.recordError('上櫃外資持股更新失敗: $e', e);
+      ctx.result.recordFailure('上櫃外資持股更新失敗', e);
     }
   }
 
@@ -1118,10 +1122,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '基本面資料更新失敗 (rate limit)', e);
-      ctx.result.recordError('基本面資料更新失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('基本面資料更新失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '基本面資料更新失敗', e);
-      ctx.result.recordError('基本面資料更新失敗: $e', e);
+      ctx.result.recordFailure('基本面資料更新失敗', e);
     }
   }
 
@@ -1137,10 +1141,10 @@ class UpdateService {
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
       AppLogger.warning('UpdateService', '資產負債表同步失敗 (rate limit)', e);
-      ctx.result.recordError('資產負債表同步失敗 (rate limit): $e', e);
+      ctx.result.recordFailure('資產負債表同步失敗', e);
     } catch (e) {
       AppLogger.warning('UpdateService', '資產負債表同步失敗', e);
-      ctx.result.recordError('資產負債表同步失敗: $e', e);
+      ctx.result.recordFailure('資產負債表同步失敗', e);
     }
   }
 
@@ -1164,17 +1168,11 @@ class UpdateService {
       // 警示不是「額外功能」：處置股是三模式榜的**硬性宇宙排除**（-50 分 +
       // droppedDisposal），缺名單是 fail-open——危險股照常上榜、風險徽章不亮，
       // 而使用者看到的是綠燈。必須讓 run 降級為 partial。
-      if (killerResult.warningError != null) {
-        ctx.result.recordError(
-          '警示（注意/處置）資料同步失敗: ${killerResult.warningError}',
-          killerResult.warningError,
-        );
+      if (killerResult.warningError case final error?) {
+        ctx.result.recordFailure('警示（注意/處置）資料同步失敗', error);
       }
-      if (killerResult.insiderError != null) {
-        ctx.result.recordError(
-          '董監持股資料同步失敗: ${killerResult.insiderError}',
-          killerResult.insiderError,
-        );
+      if (killerResult.insiderError case final error?) {
+        ctx.result.recordFailure('董監持股資料同步失敗', error);
       }
     } on RateLimitException catch (e) {
       ctx.rateLimitedAbort = true;
@@ -1183,7 +1181,7 @@ class UpdateService {
         'Killer Features 資料更新失敗 (rate limit)',
         e,
       );
-      ctx.result.recordError('Killer Features (rate limit): $e', e);
+      ctx.result.recordFailure('警示與董監持股資料更新失敗', e);
     } catch (e) {
       // 過去這裡註記「額外功能不影響主流程」故不記 errors，但該假設不成立：
       // 警示線失敗會讓處置股漏掉硬排除。且 warning_repository 對每個來源
@@ -1191,7 +1189,7 @@ class UpdateService {
       // 4xx/5xx/timeout/連線錯誤都轉成 NetworkException——
       // 也就是**最常見的失敗會直接穿透到這裡**，過去一個字都不會留下。
       AppLogger.warning('UpdateService', 'Killer Features 資料更新失敗', e);
-      ctx.result.recordError('Killer Features（警示/董監）資料更新失敗: $e', e);
+      ctx.result.recordFailure('警示與董監持股資料更新失敗', e);
     }
   }
 
@@ -1264,7 +1262,7 @@ class UpdateService {
       AppLogger.info('UpdateService', '步驟 10+: 規則準確度統計更新完成');
     } catch (e, stack) {
       AppLogger.error('UpdateService', '規則準確度統計更新失敗（fail-safe）', e, stack);
-      ctx.result.recordError('規則準確度統計更新失敗: $e', e);
+      ctx.result.recordFailure('規則準確度統計更新失敗', e);
     }
   }
 
@@ -1281,7 +1279,7 @@ class UpdateService {
       // 非關鍵路徑（顯示層不依賴此表）：降級 warning，只留 Sentry
       // breadcrumb，不觸發 Sentry 錯誤事件（`.error` 才會 capture exception）
       AppLogger.warning('UpdateService', '新聞提及快照失敗（不影響更新）', e);
-      ctx.result.recordError('新聞提及快照失敗: $e', e);
+      ctx.result.recordFailure('新聞提及快照失敗', e);
     }
   }
 
@@ -1296,7 +1294,7 @@ class UpdateService {
       AppLogger.info('UpdateService', '步驟 10+: 釘選論點檢查完成（失效 $n 筆）');
     } catch (e, stack) {
       AppLogger.error('UpdateService', '釘選論點檢查失敗（fail-safe）', e, stack);
-      ctx.result.recordError('釘選論點檢查失敗: $e', e);
+      ctx.result.recordFailure('釘選論點檢查失敗', e);
     }
   }
 
@@ -1312,7 +1310,7 @@ class UpdateService {
       AppLogger.info('UpdateService', '步驟 10+: 均線階梯提醒重算完成（$n 檔）');
     } catch (e, stack) {
       AppLogger.error('UpdateService', '均線階梯提醒重算失敗（fail-safe）', e, stack);
-      ctx.result.recordError('均線階梯提醒重算失敗: $e', e);
+      ctx.result.recordFailure('均線階梯提醒重算失敗', e);
     }
   }
 
@@ -1338,7 +1336,7 @@ class UpdateService {
       } catch (e) {
         if (e is RateLimitException) ctx.rateLimitedAbort = true;
         AppLogger.warning('UpdateService', '行事曆$name同步失敗', e);
-        ctx.result.recordError('行事曆$name同步失敗: $e', e);
+        ctx.result.recordFailure('行事曆$name同步失敗', e);
       }
     }
   }
@@ -1467,13 +1465,22 @@ class UpdateResult {
   Map<String, double> currentPrices = {};
   Map<String, double> priceChanges = {};
 
-  /// 記錄錯誤，同時自動偵測 RateLimitException
+  /// 記錄錯誤，同時偵測是不是被限流（連線層包起來的 429 也算）
   /// [exception] 可為 null——並非所有失敗都來自例外，缺整個市場的當日價格
   /// 是資料條件而非拋錯，但同樣必須讓 run 降級為 partial。
   void recordError(String message, [Object? exception]) {
     errors.add(message);
-    if (exception is RateLimitException) hasRateLimitError = true;
+    if (exception != null && ErrorKind.of(exception) == ErrorKind.rateLimit) {
+      hasRateLimitError = true;
+    }
   }
+
+  /// 記錄 [error] 造成的失敗，寫成「[what]: 原因」。
+  ///
+  /// 這串文字會顯示在今日頁與更新紀錄，原因怎麼寫見 [describeFailure]；
+  /// 原文由呼叫端寫進日誌
+  void recordFailure(String what, Object error) =>
+      recordError('$what: ${describeFailure(error)}', error);
 
   /// 是否為部分成功（成功但有步驟失敗）
   bool get hasWarnings => errors.isNotEmpty && success;

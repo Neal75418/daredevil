@@ -446,7 +446,8 @@ class TodayNotifier extends Notifier<TodayState> {
         error: e.message ?? '更新超時',
       );
       rethrow;
-    } catch (e) {
+    } catch (e, st) {
+      AppLogger.warning('TodayNotifier', '更新失敗', e, st);
       state = state.copyWith(
         isUpdating: false,
         updateProgress: null,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -32,9 +33,54 @@ void main() {
       },
     );
 
-    test('Other AppException still returns its message verbatim', () {
-      const error = DatabaseException('db fubar');
-      expect(ErrorDisplay.message(error), 'db fubar');
+    // 例外的訊息多半是英文，中文的也只有一種語系；畫面一律照種類翻譯
+    for (final (error, key) in <(Object, String)>[
+      (const NetworkException('TWSE network error'), 'error.network'),
+      (NetworkException('x', TimeoutException('slow')), 'error.timeout'),
+      (const RateLimitException(), 'error.rateLimit'),
+      (const ApiException('資料來源的網址已失效', 404), 'error.endpointGone'),
+      (const ApiException('TWSE API error: 500', 500), 'error.server'),
+      (const ParseException('TWSE 估值: 非預期資料型別'), 'error.format'),
+      (const EmptySourceException('上市除權息預告沒有資料'), 'error.noData'),
+      (const DatabaseException('db fubar'), 'error.unknown'),
+    ]) {
+      test('${error.runtimeType} → $key', () {
+        expect(ErrorDisplay.message(error), key);
+      });
+    }
+
+    test('原文留在日誌：畫面上只看得到種類', () {
+      for (final (error, original) in <(Object, String)>[
+        (const NetworkException('TWSE network error'), 'TWSE network error'),
+        (const DatabaseException('db fubar'), 'db fubar'),
+      ]) {
+        final lines = <String>[];
+        runZoned(
+          () => ErrorDisplay.message(error),
+          zoneSpecification: ZoneSpecification(
+            print: (_, _, _, line) => lines.add(line),
+          ),
+        );
+        expect(lines, anyElement(contains(original)));
+      }
+    });
+
+    test('翻譯出來的網路類訊息，兩種語系都認得出是網路問題', () {
+      for (final locale in ['zh-TW', 'en']) {
+        final json =
+            jsonDecode(
+                  File('assets/translations/$locale.json').readAsStringSync(),
+                )
+                as Map<String, dynamic>;
+        final texts = json['error'] as Map<String, dynamic>;
+        bool looksNetwork(String key) =>
+            ErrorDisplay.isNetworkError(texts[key] as String);
+        expect(looksNetwork('network'), isTrue, reason: locale);
+        expect(looksNetwork('timeout'), isTrue, reason: locale);
+        for (final key in ['rateLimit', 'endpointGone', 'server', 'noData']) {
+          expect(looksNetwork(key), isFalse, reason: '$locale $key');
+        }
+      }
     });
 
     test('SocketException returns network i18n key', () {

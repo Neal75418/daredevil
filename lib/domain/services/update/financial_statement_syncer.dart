@@ -292,7 +292,7 @@ class FinancialStatementSyncer {
         );
         if (rows.isEmpty) {
           throw ParseException(
-            '權益總計 ${DateContext.formatYmd(quarterEnd)}(${market.name}) 沒有資料',
+            '${market.label} ${DateContext.formatYmd(quarterEnd)} 的權益總計沒有資料',
           );
         }
         equity.addAll(rows);
@@ -328,8 +328,7 @@ class FinancialStatementSyncer {
       return await send();
     } catch (e) {
       if (e is! RateLimitException && e is! NetworkException) rethrow;
-      // 不帶原因：設定頁用訊息文字判斷每日行情的來源有沒有被限流，網路錯誤
-      // 的原因裡也可能有 429
+      // 被限流也當網路錯誤：這兩個網站不是每日行情的主機，不該中止整輪
       AppLogger.warning(_tag, '財報來源連不上', e);
       throw const NetworkException('財報來源連不上');
     } finally {

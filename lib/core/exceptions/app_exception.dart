@@ -39,10 +39,7 @@ bool isMissingEndpoint(Object? error) => switch (error) {
 
 /// API 請求頻率超過限制
 final class RateLimitException extends AppException {
-  const RateLimitException([
-    super.message = 'API 請求頻率超過限制，請稍後再試。',
-    super.cause,
-  ]);
+  const RateLimitException([super.message = '短時間查詢太多次，暫時被擋下', super.cause]);
 }
 
 /// 資料庫例外
@@ -53,6 +50,11 @@ final class DatabaseException extends AppException {
 /// 解析或格式錯誤例外
 final class ParseException extends AppException {
   const ParseException(super.message, [super.cause]);
+}
+
+/// 來源回了空清單，但既有的資料看得出這次應該要有
+final class EmptySourceException extends ParseException {
+  const EmptySourceException(super.message);
 }
 
 /// 使用者輸入驗證例外

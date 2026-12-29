@@ -1303,7 +1303,7 @@ class TwseClient {
         tag: _tag,
         label: '季報',
         dio: _dio,
-        suffixes: ApiEndpoints.quarterlyReportIndustrySuffixes,
+        industries: ApiEndpoints.quarterlyReportIndustries,
         endpointFor: ApiEndpoints.twseQuarterlyReport,
         parseRow: (row) {
           final parsed = QuarterlyReportEntry.tryFromJson(row);
@@ -1331,7 +1331,7 @@ class TwseClient {
         tag: _tag,
         label: '資產負債表',
         dio: _dio,
-        suffixes: ApiEndpoints.quarterlyReportIndustrySuffixes,
+        industries: ApiEndpoints.quarterlyReportIndustries,
         endpointFor: ApiEndpoints.twseBalanceSheet,
         parseRow: MarketWideFinancial.parseBalance,
       );

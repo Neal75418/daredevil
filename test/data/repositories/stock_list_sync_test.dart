@@ -15,7 +15,6 @@ import 'package:daredevil/data/remote/company_roster.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/stock_repository.dart';
-import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 
 class MockTwseClient extends Mock implements TwseClient {}
 
@@ -360,18 +359,9 @@ void main() {
       expect(await active('3474'), isTrue);
     });
 
-    test('被限流改拋 NetworkException：不中止整輪更新，訊息也不會被當成限流', () async {
+    test('被限流改拋 NetworkException：不中止整輪更新', () async {
       stub(twseAnswer: () async => throw const RateLimitException('限流 429'));
-      await expectLater(
-        repo.syncStockList(),
-        throwsA(
-          isA<NetworkException>().having(
-            (e) => isRateLimitError('$e'),
-            '會被設定頁當成限流',
-            isFalse,
-          ),
-        ),
-      );
+      await expectLater(repo.syncStockList(), throwsA(isA<NetworkException>()));
     });
 
     test('名冊家數低於下限：當作不完整，不寫、不停用、要拋錯', () async {

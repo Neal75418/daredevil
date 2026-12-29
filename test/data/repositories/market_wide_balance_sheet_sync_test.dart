@@ -72,7 +72,7 @@ void main() {
   });
 
   test('缺一個業別：抓到的照寫，寫完才拋', () async {
-    const partial = NetworkException('TWSE 資產負債表：1/6 個業別取得失敗（ci）');
+    const partial = NetworkException('TWSE 資產負債表：一般業取得失敗');
     when(
       () => twse.getAllBalanceSheets(),
     ).thenAnswer((_) async => (rows: [equity('1111', 100)], error: partial));

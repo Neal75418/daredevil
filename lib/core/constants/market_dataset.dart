@@ -6,19 +6,27 @@ import 'package:daredevil/core/constants/market_codes.dart';
 /// [minCoverageRatio]：一次抓取寫入的列數達到「該市場在市股票數 × 比例」
 /// 才記錄抓取狀態，未達視為尚未發布或抓取不完整。
 enum MarketDataset {
-  prices('prices', ApiConfig.historicalMarketDayMinCoverageRatio),
-  institutional('institutional', ApiConfig.finalityNewDatasetMinCoverageRatio),
-  dayTrading('dayTrading', ApiConfig.finalityNewDatasetMinCoverageRatio),
-  margin('margin', ApiConfig.tradingBackfillMinCoverageRatio),
+  prices('prices', '價格', ApiConfig.historicalMarketDayMinCoverageRatio),
+  institutional(
+    'institutional',
+    '法人',
+    ApiConfig.finalityNewDatasetMinCoverageRatio,
+  ),
+  dayTrading('dayTrading', '當沖', ApiConfig.finalityNewDatasetMinCoverageRatio),
+  margin('margin', '融資融券', ApiConfig.tradingBackfillMinCoverageRatio),
   foreignShareholding(
     'foreignShareholding',
+    '外資持股',
     ApiConfig.foreignShareholdingMinCoverageRatio,
   );
 
-  const MarketDataset(this.code, this.minCoverageRatio);
+  const MarketDataset(this.code, this.label, this.minCoverageRatio);
 
   /// 寫入 `market_day_fetch.dataset` 的值（不可改名：既有資料以此為鍵）
   final String code;
+
+  /// 更新紀錄裡的名稱
+  final String label;
   final double minCoverageRatio;
 }
 

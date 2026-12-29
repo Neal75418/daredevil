@@ -377,7 +377,7 @@ void main() {
         await expectLater(
           repo.syncDividendEvents(),
           throwsA(
-            isA<ParseException>().having(
+            isA<EmptySourceException>().having(
               (e) => e.message,
               'message',
               contains(market == MarketCode.twse ? '上市' : '上櫃'),

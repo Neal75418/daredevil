@@ -1,4 +1,5 @@
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/repositories/fundamental_repository.dart';
 import 'package:daredevil/data/repositories/market_data_repository.dart';
@@ -30,7 +31,7 @@ class FundamentalSyncer {
         rethrow;
       } catch (e) {
         AppLogger.warning('FundamentalSyncer', '$label同步失敗', e);
-        errors.add('$label: $e');
+        errors.add('$label: ${describeFailure(e)}');
         return 0;
       }
     }

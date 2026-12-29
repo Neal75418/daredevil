@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -124,7 +125,7 @@ class DividendSyncer {
       } catch (e) {
         twseMeetingsFailed = true;
         AppLogger.warning('DividendSyncer', 'TWSE 已宣告股利（股東會）同步失敗', e);
-        errors.add('TWSE 已宣告股利: $e');
+        errors.add('上市股東會: ${describeFailure(e)}');
       }
     }
 
@@ -157,7 +158,7 @@ class DividendSyncer {
       } catch (e) {
         tpexMeetingsFailed = true;
         AppLogger.warning('DividendSyncer', 'TPEX 股東會同步失敗', e);
-        errors.add('TPEX 股東會: $e');
+        errors.add('上櫃股東會: ${describeFailure(e)}');
       }
     }
 
@@ -189,7 +190,7 @@ class DividendSyncer {
         AppLogger.info('DividendSyncer', '股東會事件寫入: $meetingEventsCreated 筆');
       } catch (e) {
         AppLogger.warning('DividendSyncer', '股東會事件寫入失敗', e);
-        errors.add('股東會事件: $e');
+        errors.add('股東會事件: ${describeFailure(e)}');
       }
     }
 
@@ -272,7 +273,7 @@ class DividendSyncer {
         rethrow;
       } catch (e) {
         AppLogger.warning('DividendSyncer', 'TPEX 除權除息同步失敗', e);
-        errors.add('TPEX 除權除息: $e');
+        errors.add('上櫃除權除息: ${describeFailure(e)}');
       }
     }
 
@@ -324,7 +325,7 @@ class DividendSyncer {
               if (!row.matchesReference(detail)) {
                 reasons[key] = DividendUnresolvedReason.referenceMismatch;
                 errors.add(
-                  'TWSE 除權除息明細 ${row.symbol} '
+                  '上市除權除息明細 ${row.symbol} '
                   '${_dateFormat.format(row.exDate)}: 明細推算的參考價與列表不符'
                   '（查到的可能是別次除權息）',
                 );
@@ -343,8 +344,8 @@ class DividendSyncer {
                 e,
               );
               errors.add(
-                'TWSE 除權除息明細 ${row.symbol} '
-                '${_dateFormat.format(row.exDate)}: $e',
+                '上市除權除息明細 ${row.symbol} '
+                '${_dateFormat.format(row.exDate)}: ${describeFailure(e)}',
               );
             }
           }
@@ -369,7 +370,7 @@ class DividendSyncer {
         rethrow;
       } catch (e) {
         AppLogger.warning('DividendSyncer', 'TWSE 除權除息同步失敗', e);
-        errors.add('TWSE 除權除息: $e');
+        errors.add('上市除權除息: ${describeFailure(e)}');
       }
     }
 
@@ -421,7 +422,7 @@ class DividendSyncer {
       );
     } catch (e) {
       AppLogger.warning('DividendSyncer', '$market 除權除息完整度紀錄失敗', e);
-      errors.add('$market 除權除息完整度紀錄: $e');
+      errors.add('${marketNameZh(market)}除權除息完整度紀錄: ${describeFailure(e)}');
     }
   }
 

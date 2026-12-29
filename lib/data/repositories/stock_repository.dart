@@ -60,8 +60,7 @@ class StockRepository implements IStockRepository {
   ///
   /// 一個市場的名冊抓不到或不完整時，那個市場的公司不動、另一個照寫，寫完才
   /// 拋錯。被限流也改拋 [NetworkException]：名冊一週才更新一次，不值得為它
-  /// 中止整輪；例外不帶原因，否則設定頁會因為訊息裡的 429 誤判成每日行情
-  /// 被限流。
+  /// 中止整輪。
   @override
   Future<int> syncStockList() async {
     final (twse, tpex) = await (

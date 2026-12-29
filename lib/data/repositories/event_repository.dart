@@ -168,7 +168,7 @@ class EventRepository {
     for (final e in await _autoEvents(types)) {
       if (!e.eventDate.isAfter(today)) continue;
       if (isFrom == null || isFrom(e.symbol)) {
-        throw ParseException('$source沒有資料，行事曆上還有它之後的日期');
+        throw EmptySourceException('$source沒有資料，行事曆上還有它之後的日期');
       }
     }
   }

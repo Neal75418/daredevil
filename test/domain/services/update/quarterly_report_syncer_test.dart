@@ -113,7 +113,7 @@ void main() {
   });
 
   test('缺一個業別:抓到的照寫,寫完才拋', () async {
-    const partial = NetworkException('TWSE 季報：1/6 個業別取得失敗（ci）');
+    const partial = NetworkException('TWSE 季報：一般業取得失敗');
     when(
       () => twse.getQuarterlyReports(),
     ).thenAnswer((_) async => (rows: [_entry('1232')], error: partial));

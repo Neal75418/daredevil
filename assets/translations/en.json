@@ -25,6 +25,9 @@
     "timeout": "Connection timed out. Please try again later.",
     "server": "Server error. Please try again later.",
     "format": "Data format error. Please try again later.",
+    "rateLimit": "Too many requests in a short time. The data source is blocking access for now; please try again later.",
+    "endpointGone": "The data source's address no longer works.",
+    "noData": "The data source returned no data. Please try again later.",
     "unknown": "An unexpected error occurred. Please try again later."
   },
   "nav": {
@@ -910,7 +913,7 @@
     "forceSyncFailed": "Sync failed: {error}",
     "historyProgress": "Historical data: {completed}/{total} ({percent}%)",
     "rateLimitTitle": "API Rate Limit",
-    "rateLimitMessage": "The TWSE/TPEx data source is temporarily throttled due to rapid requests.\n\nIt usually recovers within a few minutes — please try syncing again shortly.",
+    "rateLimitMessage": "A data source has temporarily blocked requests because there were too many in a short time.\n\nIt usually recovers within a few minutes — please try syncing again shortly.",
     "rateLimitOk": "Got it",
     "advancedFeatures": "Advanced Features",
     "showWarningBadges": "Show Warning Badges",
@@ -1585,6 +1588,7 @@
     "typeShortSuspension": "Short-sell halt",
     "noUpcomingWatchlistEvents": "No events in the next 14 days for the current filter (sync to refresh, or switch filter)",
     "showAllEvents": "Show all markets",
+    "syncExDateFail": "Ex-dividend sync failed: {reason}",
     "syncPartialFail": "{sources} sync failed",
     "source": {
       "disposalEnd": "disposal-end",

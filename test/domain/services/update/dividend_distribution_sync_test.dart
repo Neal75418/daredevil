@@ -386,7 +386,10 @@ void main() {
 
     final result = await syncer.syncDistributions(today: today, maxCalls: 30);
 
-    expect(result.errors.single, contains('2836'));
+    expect(
+      result.errors.single,
+      allOf(contains('2836'), endsWith(': 上市除權除息明細: 回應不可信')),
+    );
     expect(await db.getDividendDistributions('2330'), hasLength(1));
     expect(await db.getDividendDistributions('2836'), isEmpty);
   });
@@ -402,7 +405,7 @@ void main() {
 
     final result = await syncer.syncDistributions(today: today, maxCalls: 30);
 
-    expect(result.errors.single, contains('TPEX'));
+    expect(result.errors.single, '上櫃除權除息: 上櫃除權除息計算結果: 回應不可信');
     expect(await db.getDividendDistributions('2330'), hasLength(1));
   });
 
@@ -426,7 +429,7 @@ void main() {
 
     final result = await syncer.syncDistributions(today: today, maxCalls: 30);
 
-    expect(result.errors.single, contains('TWSE'));
+    expect(result.errors.single, '上市除權除息: 上市除權除息計算結果: 回應不可信');
     expect(await db.getDividendDistributions('6762'), hasLength(1));
   });
 

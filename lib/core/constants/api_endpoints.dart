@@ -85,16 +85,16 @@ abstract final class ApiEndpoints {
   static const String twseInsiderTransfer =
       '$twseOpenDataBaseUrl/v1/opendata/t187ap12_L';
 
-  /// 綜合損益表六業別後綴(ci=一般業、basi=金融保險、bd=證券期貨、
-  /// fh=金控、ins=保險、mim=異業;兩市場共用同一組,2026-08-06 季報總覽)
-  static const List<String> quarterlyReportIndustrySuffixes = [
-    'ci',
-    'basi',
-    'bd',
-    'fh',
-    'ins',
-    'mim',
-  ];
+  /// 綜合損益表與資產負債表的六個業別：網址後綴 → 證交所的業別名稱
+  /// （兩市場共用同一組）
+  static const Map<String, String> quarterlyReportIndustries = {
+    'ci': '一般業',
+    'basi': '金融業',
+    'bd': '證券期貨業',
+    'fh': '金控業',
+    'ins': '保險業',
+    'mim': '異業',
+  };
 
   /// 上市綜合損益表(季報,t187ap06_L_業別;公布期逐日填充)
   static String twseQuarterlyReport(String suffix) =>

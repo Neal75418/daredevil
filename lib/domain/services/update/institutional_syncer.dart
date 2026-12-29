@@ -1,6 +1,7 @@
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/repositories/institutional_repository.dart';
@@ -93,7 +94,7 @@ class InstitutionalSyncer {
       } on NetworkException {
         rethrow;
       } catch (e) {
-        errors.add('當日法人資料同步失敗: $e');
+        errors.add('當日法人資料同步失敗: ${describeFailure(e)}');
         AppLogger.warning('InstitutionalSyncer', '當日法人資料同步失敗', e);
       }
     }
@@ -133,7 +134,7 @@ class InstitutionalSyncer {
         rethrow;
       } catch (e) {
         final dateStr = '${backDate.month}/${backDate.day}';
-        errors.add('法人資料回補失敗 ($dateStr): $e');
+        errors.add('法人資料回補失敗 ($dateStr): ${describeFailure(e)}');
         AppLogger.warning('InstitutionalSyncer', '法人資料回補失敗 ($dateStr)', e);
       }
 

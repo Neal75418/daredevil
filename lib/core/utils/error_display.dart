@@ -1,9 +1,7 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:easy_localization/easy_localization.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 
 /// 將例外轉換為使用者友善的錯誤訊息
@@ -28,28 +26,23 @@ abstract final class ErrorDisplay {
       return error.message.tr();
     }
 
-    // AppException 子類別已包含中文訊息
-    if (error is AppException) {
-      return error.message;
+    // 例外的 message 是給日誌看的（多半是英文），不顯示
+    final kind = ErrorKind.of(error);
+    if (kind == ErrorKind.unknown) {
+      AppLogger.warning('ErrorDisplay', '未分類的例外類型', error);
+    } else {
+      AppLogger.debug('ErrorDisplay', '${kind.name}: $error');
     }
-
-    // 標準例外類型 — 使用 i18n key
-    if (error is SocketException) {
-      return 'error.network'.tr();
-    }
-    if (error is TimeoutException) {
-      return 'error.timeout'.tr();
-    }
-    if (error is HttpException) {
-      return 'error.server'.tr();
-    }
-    if (error is FormatException) {
-      return 'error.format'.tr();
-    }
-
-    // 未預期的例外：記錄完整錯誤以便除錯
-    AppLogger.warning('ErrorDisplay', '未分類的例外類型', error);
-    return 'error.unknown'.tr();
+    return switch (kind) {
+      ErrorKind.network => 'error.network'.tr(),
+      ErrorKind.timeout => 'error.timeout'.tr(),
+      ErrorKind.rateLimit => 'error.rateLimit'.tr(),
+      ErrorKind.endpointGone => 'error.endpointGone'.tr(),
+      ErrorKind.server => 'error.server'.tr(),
+      ErrorKind.format => 'error.format'.tr(),
+      ErrorKind.noData => 'error.noData'.tr(),
+      ErrorKind.unknown => 'error.unknown'.tr(),
+    };
   }
 
   /// 判斷錯誤訊息是否為網路相關（用於 UI 選擇空狀態樣式）

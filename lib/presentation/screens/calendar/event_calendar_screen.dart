@@ -6,6 +6,7 @@ import 'package:table_calendar/table_calendar.dart';
 import 'package:daredevil/core/theme/breakpoints.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/error_display.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
@@ -896,6 +897,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
           );
         }
       } catch (e) {
+        AppLogger.warning('EventCalendar', '刪除事件失敗', e);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -918,7 +920,9 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
         final reloadError = ref.read(eventCalendarProvider).error;
         final exDateError = result.exDateError;
         var message = exDateError != null
-            ? ErrorDisplay.message(exDateError)
+            ? 'calendar.syncExDateFail'.tr(
+                namedArgs: {'reason': ErrorDisplay.message(exDateError)},
+              )
             : 'calendar.syncDetailComplete'.tr(
                 namedArgs: {
                   'exDividend': '${result.exDividend}',
@@ -943,6 +947,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
         );
       }
     } catch (e) {
+      AppLogger.warning('EventCalendar', '同步行事曆失敗', e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

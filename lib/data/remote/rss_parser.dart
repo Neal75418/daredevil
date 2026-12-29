@@ -5,6 +5,7 @@ import 'package:xml/xml.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/models/news_feed.dart';
 import 'package:daredevil/core/utils/device_time.dart';
@@ -41,13 +42,13 @@ class RssParser {
       }
 
       throw ApiException(
-        'Failed to fetch RSS feed: ${source.name}',
+        'RSS error: ${response.statusCode}',
         response.statusCode,
       );
     } on DioException catch (e) {
-      throw NetworkException('Failed to fetch RSS: ${source.name}', e);
+      throw NetworkException('RSS request failed', e);
     } on XmlException catch (e) {
-      throw ParseException('Failed to parse RSS XML: ${source.name}', e);
+      throw ParseException('RSS is not valid XML', e);
     }
   }
 
@@ -63,8 +64,12 @@ class RssParser {
       try {
         return (items: await parseFeed(source), error: null, source: source);
       } catch (e) {
-        // 擷取錯誤詳情供除錯用
-        return (items: <RssNewsItem>[], error: e.toString(), source: source);
+        AppLogger.warning('RssParser', '${source.name} 抓取失敗', e);
+        return (
+          items: <RssNewsItem>[],
+          error: describeFailure(e),
+          source: source,
+        );
       }
     });
 

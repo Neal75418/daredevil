@@ -31,7 +31,7 @@ void main() {
     expect(find.text('API 流量限制'), findsOneWidget);
     expect(
       find.text(
-        'TWSE／TPEx 資料源因短時間密集請求被暫時限流。\n\n'
+        '短時間內查詢太多次，資料來源暫時擋下連線。\n\n'
         '通常稍候幾分鐘即自動恢復，請稍後再同步一次。',
       ),
       findsOneWidget,

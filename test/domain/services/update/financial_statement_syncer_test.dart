@@ -11,7 +11,6 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/financial_compare_client.dart';
 import 'package:daredevil/data/remote/mops_client.dart';
 import 'package:daredevil/domain/services/update/financial_statement_syncer.dart';
-import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 
 typedef _Series = Map<String, Map<DateTime, double?>>;
 
@@ -577,24 +576,14 @@ void main() {
         expect(await stored('1150'), isNotEmpty);
       });
 
-      test('被限流：改拋網路錯誤，不中止整輪更新，訊息也不像限流', () async {
+      test('被限流：改拋網路錯誤，不中止整輪更新', () async {
         await twoBatches();
         for (final error in const [
           RateLimitException(),
           NetworkException('請求失敗', '狀態碼 429'),
         ]) {
           compare.failWhen = (_, _) => error;
-          await expectLater(
-            sync(),
-            throwsA(
-              isA<NetworkException>().having(
-                // 設定頁用訊息文字判斷是不是每日行情的來源被限流
-                (e) => isRateLimitError('$e'),
-                '訊息像限流',
-                isFalse,
-              ),
-            ),
-          );
+          await expectLater(sync(), throwsA(isA<NetworkException>()));
         }
       });
     });
@@ -744,7 +733,16 @@ void main() {
 
       mops.respond = (y, q, market) =>
           market == MopsMarket.otc ? const {} : ok(y, q, market);
-      await expectLater(sync(), throwsA(isA<ParseException>()));
+      await expectLater(
+        sync(),
+        throwsA(
+          isA<ParseException>().having(
+            (e) => e.message,
+            'message',
+            startsWith('上櫃 '),
+          ),
+        ),
+      );
       expect(await stored('1101'), isEmpty);
     });
 

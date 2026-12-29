@@ -5,6 +5,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/constants/rule_enums.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tdcc_client.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
@@ -576,7 +577,7 @@ void main() {
 
       // 步驟 4(record .wait 分支)裡補歷史價格也讀自選,必須記錄而非裸拋;
       // 全域 stub 也會讓步驟 6(candidate_selector,順序路徑)拋錯終止 run,
-      // 那是頂層 catch 的正常職責——重點是訊息必須可讀、不得是
+      // 那是頂層 catch 的正常職責——重點是訊息要說得出原本的錯誤、不得是
       // ParallelWaitError 包裝(修復前步驟 4 會先以 ParallelWaitError 收場)
       expect(result.errors, anyElement(startsWith('歷史資料更新失敗')));
       expect(
@@ -586,8 +587,8 @@ void main() {
       );
       expect(
         result.message ?? '',
-        contains('db corrupt'),
-        reason: '終止訊息應保留原始例外內容(可讀的故障現場)',
+        '更新失敗: 未預期的錯誤（StateError）',
+        reason: '說得出是哪一種錯誤;原文與 stack trace 在日誌',
       );
     });
   });
@@ -612,7 +613,7 @@ void main() {
       );
       expect(
         result.message ?? '',
-        contains('TDCC'),
+        contains('集保'),
         reason: 'message 應帶出實際失敗內容供 CLI 直接輸出',
       );
     });
@@ -651,7 +652,7 @@ void main() {
       // 失敗必須可見：TDCC 失敗應進 errors 使 status 成為 partial
       expect(
         result.errors,
-        anyElement(contains('TDCC')),
+        anyElement(contains('集保')),
         reason: 'TDCC generic 失敗被靜默吞掉，使用者無從得知資料 stale',
       );
       expect(result.hasWarnings, isTrue);
@@ -678,7 +679,7 @@ void main() {
               as String?;
       expect(
         captured,
-        contains('TDCC'),
+        contains('集保'),
         reason: 'message 不含失敗步驟細節,故障現場無法從 update_run 重建',
       );
     });
@@ -686,7 +687,7 @@ void main() {
     test('PARTIAL message 超長錯誤必須截斷至 500 字(含省略號)', () async {
       when(
         () => mockTdcc.getAllHoldingDistribution(),
-      ).thenThrow(Exception('boom ${'x' * 700}'));
+      ).thenThrow(ParseException('資料列數不對${'，' * 700}'));
 
       final service = buildService();
       await service.runDailyUpdate(forDate: tradingDay);
@@ -713,7 +714,7 @@ void main() {
     test('超長錯誤又需更新交易日曆：仍在 500 字內、提醒保留在結尾', () async {
       when(
         () => mockTdcc.getAllHoldingDistribution(),
-      ).thenThrow(Exception('boom ${'x' * 700}'));
+      ).thenThrow(ParseException('資料列數不對${'，' * 700}'));
 
       await buildService(
         clock: _Clock(calendarUncoveredNow),
@@ -755,7 +756,7 @@ void main() {
 
       expect(
         result.errors,
-        anyElement(contains('TWSE')),
+        anyElement(contains('上市')),
         reason: '缺半個市場卻回報成功，等於讓使用者用殘缺資料下單',
       );
       expect(result.hasWarnings, isTrue);
@@ -785,13 +786,13 @@ void main() {
       final result = await service.runDailyUpdate(forDate: tradingDay);
 
       expect(
-        result.errors.where((e) => e.contains('TPEx')),
+        result.errors.where((e) => e.contains('上櫃')),
         isEmpty,
         reason: '日期已回滾到有完整資料的那天，不該報缺市場',
       );
     });
 
-    test('單一市場網路錯誤必須記錯：訊息帶市場與原始錯誤', () async {
+    test('單一市場網路錯誤必須記錯：訊息帶市場與原因，不印英文原文', () async {
       // 上櫃行情斷線時 repository 不再整個拋出（上市照寫），改把錯誤放在
       // marketErrors；呼叫端不轉發就等於斷線無聲。
       when(
@@ -814,15 +815,7 @@ void main() {
       final service = buildService();
       final result = await service.runDailyUpdate(forDate: tradingDay);
 
-      expect(
-        result.errors,
-        anyElement(
-          allOf(
-            contains('TPEx'),
-            contains('TPEX request failed after 2 retries'),
-          ),
-        ),
-      );
+      expect(result.errors, contains('上櫃價格取得失敗: 網路連線失敗'));
     });
 
     test('🚨 日期回滾時單一市場網路錯誤仍要記錯', () async {
@@ -849,7 +842,7 @@ void main() {
       final service = buildService();
       final result = await service.runDailyUpdate(forDate: tradingDay);
 
-      expect(result.errors, anyElement(contains('TPEx')));
+      expect(result.errors, contains('上櫃價格取得失敗: 網路連線失敗'));
     });
 
     test('兩個市場都有資料時不得誤報錯誤', () async {
@@ -1066,7 +1059,10 @@ void main() {
         );
         final result = await service.runDailyUpdate(forDate: tradingDay);
 
-        expect(result.errors, anyElement(contains('上櫃外資持股更新失敗 (rate limit)')));
+        expect(
+          result.errors,
+          contains('上櫃外資持股更新失敗: ${ErrorKind.rateLimit.label}'),
+        );
         expect(result.hasRateLimitError, isTrue);
         verifyNever(
           () => warning.syncAllMarketWarnings(force: any(named: 'force')),
@@ -1183,8 +1179,8 @@ void main() {
       expect(result.success, isTrue);
       // ShareholderMeetingSyncResult.errors 必須被 caller 讀取並轉發，否則靜默。
       // 要帶 syncer 的來源標籤：syncer 若改成往外拋，UpdateService 的 catch
-      // 也會記「股東會同步失敗」，但沒有「TPEX 股東會」
-      expect(result.errors, anyElement(startsWith('股東會同步失敗: TPEX 股東會')));
+      // 也會記「股東會同步失敗」，但沒有「上櫃股東會」
+      expect(result.errors, anyElement(startsWith('股東會同步失敗: 上櫃股東會')));
     });
 
     test('除權除息同步內部收集的錯誤應轉發到 result.errors', () async {
@@ -1507,7 +1503,7 @@ void main() {
             '判讀出來，否則限流被記成一般失敗、UI 的限流提示永遠不亮',
       );
       expect(
-        result.errors.any((e) => e.contains('rate limit')),
+        result.errors.any((e) => e.contains(ErrorKind.rateLimit.label)),
         isTrue,
         reason: '錯誤訊息要標明限流，否則事後追查配額問題時語意消失',
       );
@@ -1565,9 +1561,9 @@ void main() {
 
   // 上櫃的歷史只有整市場回補這一條路：不記錯就沒有任何訊號
   group('步驟 3.5：整市場的歷史行情沒補齊', () {
-    for (final (error, isRateLimit) in const [
-      (NetworkException('斷線'), false),
-      (RateLimitException('限流'), true),
+    for (final (error, reason, isRateLimit) in const [
+      (NetworkException('TPEX receive timeout'), '上櫃連不上', false),
+      (RateLimitException(), '上櫃被限流', true),
     ]) {
       test('${error.runtimeType}：記錯、後面的步驟照跑', () async {
         when(
@@ -1608,7 +1604,7 @@ void main() {
 
         final result = await buildService().runDailyUpdate(forDate: tradingDay);
 
-        expect(result.errors, contains(contains('歷史行情沒補齊')));
+        expect(result.errors, contains('歷史行情沒補齊: $reason'));
         expect(result.hasRateLimitError, isRateLimit);
         verify(() => mockTdcc.getAllHoldingDistribution()).called(1);
       });
@@ -1644,7 +1640,7 @@ void main() {
         final result = await service.runDailyUpdate(forDate: tradingDay);
 
         expect(result.errors.where((e) => e.contains(error.message)), [
-          contains('股票清單'),
+          matches('^股票清單.*失敗: ${error.message}\$'),
         ]);
         expect(result.hasRateLimitError, isFalse);
         verify(
@@ -2445,10 +2441,7 @@ void main() {
           greaterThanOrEqualTo(2),
           reason: '回傳值照常處理（count 之外還會加上歷史同步的列數）',
         );
-        expect(
-          result.errors,
-          anyElement(allOf(contains('TWSE'), contains('平盤價缺 3 列'))),
-        );
+        expect(result.errors, anyElement(startsWith('上市平盤價缺 3 列')));
         expect(result.hasRateLimitError, isFalse);
         expect(result.hasWarnings, isTrue);
         verify(() => mockDb.getStocksByMarket(any())).called(greaterThan(0));
@@ -2480,12 +2473,9 @@ void main() {
         expect(result.hasRateLimitError, isTrue);
         expect(
           result.errors,
-          anyElement(allOf(contains('TPEx'), contains('rate limit'))),
+          contains('上櫃平盤價抓取失敗: ${ErrorKind.rateLimit.label}'),
         );
-        expect(
-          result.errors.where((e) => e.contains('TWSE') && e.contains('平盤價')),
-          isEmpty,
-        );
+        expect(result.errors.where((e) => e.contains('上市平盤價')), isEmpty);
         verifyNever(() => mockDb.getStocksByMarket(any()));
       },
     );

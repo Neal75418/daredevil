@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/exceptions/error_kind.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/remote/rss_parser.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
@@ -43,6 +45,50 @@ void main() {
       ),
     );
   }
+
+  group('抓不到的來源', () {
+    Future<String> errorOf(Object thrown) async {
+      when(() => dio.get<dynamic>(any())).thenAnswer((_) async => throw thrown);
+      final result = await parser.parseAllFeeds([source]);
+      expect(result.items, isEmpty);
+      return result.errors.single.error;
+    }
+
+    test('更新紀錄看得到原因，不是套件的英文說明；原文在日誌', () async {
+      final logged = <String>[];
+      AppLogger.setSentryDelegates(
+        breadcrumb: (message, _, _, data) =>
+            logged.add('$message ${data?['error']}'),
+      );
+      addTearDown(AppLogger.setSentryDelegates);
+      expect(
+        await errorOf(
+          DioException(
+            requestOptions: RequestOptions(path: source.url),
+            type: DioExceptionType.connectionTimeout,
+            message: 'The request connection took longer than 0:00:10',
+          ),
+        ),
+        ErrorKind.timeout.label,
+      );
+      expect(
+        logged,
+        anyElement(allOf(contains('測試來源'), contains('took longer'))),
+      );
+    });
+
+    test('內容不是 XML', () async {
+      when(() => dio.get<dynamic>(any())).thenAnswer(
+        (_) async => Response<dynamic>(
+          requestOptions: RequestOptions(path: source.url),
+          statusCode: 200,
+          data: '<html><p>維護中</html>',
+        ),
+      );
+      final result = await parser.parseAllFeeds([source]);
+      expect(result.errors.single.error, ErrorKind.format.label);
+    });
+  });
 
   group('RSS 2.0 fixture', () {
     test('解析出全部有效項目;缺 link 的跳過', () async {

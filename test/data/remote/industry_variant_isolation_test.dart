@@ -16,6 +16,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/api_endpoints.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 
@@ -29,7 +30,7 @@ void main() {
     registerFallbackValue(RequestOptions(path: '/'));
   });
 
-  const suffixes = ApiEndpoints.quarterlyReportIndustrySuffixes;
+  final suffixes = ApiEndpoints.quarterlyReportIndustries.keys.toList();
 
   Response<dynamic> ok(List<dynamic> body) => Response<dynamic>(
     requestOptions: RequestOptions(path: '/'),
@@ -119,11 +120,7 @@ void main() {
         expect(rows, isNotEmpty, reason: '金融業別平日常態零星,單端點異常不該砍掉整份清單');
         expect(
           '$error',
-          allOf(
-            contains('1/${suffixes.length} 個業別'),
-            contains(suffixes.first),
-            contains('${suffixes.first} down'),
-          ),
+          allOf(contains('一般業取得失敗'), contains('${suffixes.first} down')),
           reason: '要說得出是哪個業別、為什麼',
         );
       });
@@ -132,14 +129,7 @@ void main() {
         final failing = suffixes.take(2).toSet();
         stubByPath(failing: failing, rows: rowsFor(label));
         final (rows: _, :error) = await call();
-        expect(
-          '$error',
-          allOf(
-            contains('2/${suffixes.length} 個業別'),
-            contains(failing.first),
-            contains(failing.last),
-          ),
-        );
+        expect('$error', contains('一般業、金融業取得失敗'));
       });
 
       test('🚨 全部業別失敗 → 拋出(不得回空當成「今天沒資料」)', () async {
@@ -195,7 +185,7 @@ void main() {
         });
         final (:rows, :error) = await call();
         expect(rows, isNotEmpty);
-        expect('$error', contains(suffixes.first));
+        expect('$error', contains('一般業取得失敗'));
       });
 
       test('全部業別都是非 List 型別 → 拋出', () async {
@@ -235,7 +225,7 @@ void main() {
         });
         final (:rows, :error) = await call();
         expect(rows, isNotEmpty);
-        expect('$error', contains(suffixes.first));
+        expect('$error', contains('一般業取得失敗'));
       });
     });
   }
@@ -248,7 +238,7 @@ void main() {
           requestOptions: options,
           type: DioExceptionType.receiveTimeout,
         ),
-        'receiveTimeout',
+        '上市資產負債表：一般業取得失敗（連線逾時）',
       ),
       (
         DioException(
@@ -256,14 +246,15 @@ void main() {
           type: DioExceptionType.badResponse,
           response: Response(requestOptions: options, statusCode: 503),
         ),
-        'HTTP 503',
+        '上市資產負債表：一般業取得失敗（伺服器回應異常）',
       ),
       (
         DioException(
           requestOptions: options,
+          response: Response(requestOptions: options, statusCode: 200),
           error: const ApiException('資料來源的網址已失效', 404),
         ),
-        '資料來源的網址已失效',
+        '上市資產負債表：一般業取得失敗（資料來源的網址已失效）',
       ),
     ]) {
       stubByPath(
@@ -274,8 +265,7 @@ void main() {
       final (rows: _, error: reported) = await TwseClient(
         dio: dio,
       ).getAllBalanceSheets();
-      expect('$reported', contains(expected));
-      expect('$reported', isNot(contains('DioException')));
+      expect(describeFailure(reported!), expected);
     }
   });
 

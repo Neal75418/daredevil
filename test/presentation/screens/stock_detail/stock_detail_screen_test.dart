@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
@@ -52,8 +53,12 @@ class FakeStockDetailNotifier extends StockDetailNotifier {
   @override
   Future<void> loadChipData() async {}
 
+  Object? toggleError;
+
   @override
-  Future<void> toggleWatchlist() async {}
+  Future<void> toggleWatchlist() async {
+    if (toggleError case final error?) throw error;
+  }
 }
 
 class FakePriceAlertNotifier extends PriceAlertNotifier {
@@ -226,6 +231,32 @@ void main() {
 
       // Not in watchlist → star_border
       expect(find.byIcon(Icons.star_border), findsOneWidget);
+    });
+
+    testWidgets('加自選失敗：自己寫的理由照顯示，其他例外換成看得懂的說法', (tester) async {
+      widenViewport(tester);
+      await tester.pumpWidget(buildTestWidget());
+      await tester.pump(const Duration(seconds: 1));
+
+      for (final (error, message) in <(Object, String)>[
+        (StateError('自選股已達上限'), '自選股已達上限'),
+        (const NetworkException('TWSE network error'), 'error.network'),
+        (const DatabaseException('Failed to write'), 'error.unknown'),
+      ]) {
+        lastStockNotifier!.toggleError = error;
+        await tester.tap(find.byIcon(Icons.star_border));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(message),
+          ),
+          findsOneWidget,
+        );
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pump(const Duration(seconds: 1));
+      }
     });
 
     testWidgets('shows filled star when in watchlist', (tester) async {

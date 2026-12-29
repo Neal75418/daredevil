@@ -2,6 +2,7 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/market_day_finality.dart';
@@ -299,10 +300,11 @@ class MarketDayRefetcher {
       calls++;
       summary.attempted[group] = (summary.attempted[group] ?? 0) + 1;
       final label =
-          '${group.dataset.code}/${group.market} ${DateContext.formatYmd(day)}';
-      void fail(String message) {
+          '${marketNameZh(group.market)}${group.dataset.label} '
+          '${DateContext.formatYmd(day)}';
+      void fail(String message, [Object? error]) {
         // 更新結果同一組只列第一天，每一天的原因留在日誌
-        AppLogger.warning('MarketDayRefetcher', message);
+        AppLogger.warning('MarketDayRefetcher', message, error);
         (summary.errorsByGroup[group] ??= []).add(message);
       }
 
@@ -318,11 +320,11 @@ class MarketDayRefetcher {
         // 網路異常：單一（資料集, 市場, 日）失敗不代表整輪都會失敗（可能是
         // 該日 4xx／逾時，executeRequest 不會重試）。只停這一組之後的天數，
         // 其餘組別照常執行；下一輪自然再試（spec §6）
-        fail('$label: $e');
+        fail('$label: ${describeFailure(e)}', e);
         summary.stoppedAt ??= day;
         return _AttemptOutcome.groupStop;
       } on Exception catch (e) {
-        fail('$label: $e');
+        fail('$label: ${describeFailure(e)}', e);
         // 網址不存在：這組的每一天都是同一個網址，再打也一樣
         if (isMissingEndpoint(e)) {
           summary.stoppedAt ??= day;
@@ -353,7 +355,7 @@ class MarketDayRefetcher {
           final error = basePrice.error;
           summary.rateLimitError = error is RateLimitException
               ? error
-              : RateLimitException('平盤價限流: $error');
+              : RateLimitException('平盤價限流', error);
           if (!finalizedToday) summary.stoppedAt ??= day;
           return _AttemptOutcome.rateLimitAbort;
         }

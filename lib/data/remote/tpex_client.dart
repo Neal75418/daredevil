@@ -1128,7 +1128,7 @@ class TpexClient {
       final results = data == null ? null : _parseTpexIndexMonth(data, first);
       if (results == null) {
         throw ApiException(
-          '$_tag 櫃買指數月查詢: 回應不可信 (${TwParseUtils.formatDateYmd(first)})',
+          '櫃買指數月查詢: 回應不可信 (${TwParseUtils.formatDateYmd(first)})',
           response.statusCode,
         );
       }
@@ -1290,7 +1290,7 @@ class TpexClient {
         tag: _tag,
         label: '資產負債表',
         dio: _dio,
-        suffixes: ApiEndpoints.quarterlyReportIndustrySuffixes,
+        industries: ApiEndpoints.quarterlyReportIndustries,
         endpointFor: ApiEndpoints.tpexBalanceSheet,
         parseRow: MarketWideFinancial.parseBalance,
         options: Options(headers: const {'Accept': 'application/json'}),
@@ -1316,7 +1316,7 @@ class TpexClient {
         tag: _tag,
         label: '季報',
         dio: _dio,
-        suffixes: ApiEndpoints.quarterlyReportIndustrySuffixes,
+        industries: ApiEndpoints.quarterlyReportIndustries,
         endpointFor: ApiEndpoints.tpexQuarterlyReport,
         parseRow: (row) {
           final parsed = QuarterlyReportEntry.tryFromJson(row);

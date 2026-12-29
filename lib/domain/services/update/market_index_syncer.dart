@@ -147,7 +147,7 @@ class MarketIndexSyncer {
 
     // 在回補之前抓：新安裝時回補會連打幾十次證交所，容易撞到限流。限流也當
     // 網路錯誤拋：呼叫端看到限流會中止整輪更新，只供一個徽章用的資料不該有
-    // 這個影響。原因只寫進日誌：訊息裡有限流字樣，設定頁會當成每日行情被擋。
+    // 這個影響。
     try {
       synced += await _syncTotalReturnIndex();
     } on AppException catch (e) {

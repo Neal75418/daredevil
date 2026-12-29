@@ -244,8 +244,8 @@ class FundamentalRepository implements IFundamentalRepository {
   ///
   /// 抓取時間記在 `market_day_fetch`（[monthlyRevenueDataset]）。
   ///
-  /// 連不上時停下來、拋不帶原因的 [NetworkException]：觀測站不是每日行情的
-  /// 主機，被擋不該中止整輪更新，訊息帶著 429 會被設定頁當成行情來源限流。
+  /// 連不上時停下來、拋 [NetworkException]，被限流也是：觀測站不是每日行情的
+  /// 主機，被擋不該中止整輪更新。
   /// 內容不對或沒有任何在市公司的檔案跳過、不算抓過，其餘照抓，最後拋第一個
   /// [ParseException]。只有最新月在申報期限（[ApiConfig.mopsRevenueDeadlineDay]）
   /// 以前例外：可能還沒有人申報，空的不算失敗。
@@ -277,7 +277,7 @@ class FundamentalRepository implements IFundamentalRepository {
       if (shouldStop?.call() ?? false) break;
       if (index > 0) await Future<void>.delayed(_mopsRequestDelay);
       onProgress?.call(index + 1, plan.length);
-      final label = '${month.year}/${month.month}(${market.name})';
+      final label = '${market.label} ${month.year}/${month.month} 月營收檔案';
       final List<MopsMonthlyRevenue> rows;
       try {
         final file = await _mops.getMonthlyRevenue(
@@ -287,17 +287,17 @@ class FundamentalRepository implements IFundamentalRepository {
         );
         rows = file.where((r) => active.contains(r.code)).toList();
       } on FormatException catch (e) {
-        AppLogger.warning('FundamentalRepo', '月營收檔案 $label 不收', e);
-        firstError ??= ParseException('月營收檔案 $label 內容不對', e);
+        AppLogger.warning('FundamentalRepo', '$label不收', e);
+        firstError ??= ParseException('$label內容不對', e);
         continue;
       } catch (e) {
-        AppLogger.warning('FundamentalRepo', '月營收檔案 $label 連不上', e);
-        throw NetworkException('月營收檔案 $label 連不上');
+        AppLogger.warning('FundamentalRepo', '$label連不上', e);
+        throw NetworkException('$label連不上');
       }
       if (rows.isEmpty) {
         if (month != latest || latestIsDue) {
-          AppLogger.warning('FundamentalRepo', '月營收檔案 $label 沒有資料');
-          firstError ??= ParseException('月營收檔案 $label 沒有資料');
+          AppLogger.warning('FundamentalRepo', '$label沒有資料');
+          firstError ??= ParseException('$label沒有資料');
         }
         continue;
       }

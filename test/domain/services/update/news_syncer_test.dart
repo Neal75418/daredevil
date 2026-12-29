@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
+import 'package:daredevil/domain/models/news_feed.dart';
 import 'package:daredevil/domain/repositories/news_repository.dart' as repo_if;
 import 'package:daredevil/domain/services/update/news_syncer.dart';
 
@@ -62,5 +64,26 @@ void main() {
     expect(result.itemsAdded, 7);
     expect(result.errors, hasLength(1));
     expect(result.errors.single, contains('重大訊息'));
+  });
+
+  test('抓不到的新聞來源：列出是哪一家與原因，不帶網址', () async {
+    when(() => mockRepo.syncNews()).thenAnswer(
+      (_) async => repo_if.NewsSyncResult(
+        itemsAdded: 0,
+        errors: [
+          NewsFeedError(
+            sourceName: '中央社',
+            url: 'https://news.example.tw/rss',
+            error: ErrorKind.timeout.label,
+            timestamp: DateTime(2026, 9, 18),
+          ),
+        ],
+      ),
+    );
+    when(() => mockRepo.syncMaterialInfo()).thenAnswer((_) async => 0);
+
+    final result = await syncer.syncNews();
+
+    expect(result.errors, ['新聞來源「中央社」抓取失敗: 連線逾時']);
   });
 }

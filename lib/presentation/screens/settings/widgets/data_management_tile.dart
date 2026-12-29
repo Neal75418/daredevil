@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -72,7 +73,7 @@ class _DataManagementTileState extends ConsumerState<DataManagementTile> {
           .runUpdate(force: true);
 
       if (mounted) {
-        if (result.errors.any(isRateLimitError)) {
+        if (result.hasRateLimitError) {
           showApiRateLimitDialog(context);
         }
 
@@ -92,7 +93,7 @@ class _DataManagementTileState extends ConsumerState<DataManagementTile> {
       }
     } catch (e) {
       if (mounted) {
-        if (isRateLimitError(e.toString())) {
+        if (e is RateLimitException) {
           showApiRateLimitDialog(context);
         }
 

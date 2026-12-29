@@ -5,7 +5,6 @@ import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/services/update/market_index_syncer.dart';
-import 'package:daredevil/presentation/widgets/api_rate_limit_dialog.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -300,15 +299,7 @@ void main() {
     });
 
     final failsNamingTheIndex = throwsA(
-      isA<NetworkException>().having(
-        (e) => '$e',
-        '訊息',
-        allOf(
-          contains('含息報酬指數'),
-          // 設定頁用訊息文字判斷是不是限流
-          predicate<String>((m) => !isRateLimitError(m), '不像限流'),
-        ),
-      ),
+      isA<NetworkException>().having((e) => '$e', '訊息', contains('含息報酬指數')),
     );
 
     test('一筆都沒有：算失敗，不寫', () async {
@@ -347,7 +338,7 @@ void main() {
       );
       verify(() => mockDb.upsertMarketIndices(any())).called(1);
 
-      // 含息報酬指數也失敗：兩個都列；它的原因可能是限流，不放進訊息
+      // 含息報酬指數也失敗：兩個都列，原因用先失敗的那個
       when(
         () => mockTwse.getTotalReturnIndex(any()),
       ).thenAnswer((_) async => throw const RateLimitException('疑似限流'));
@@ -357,11 +348,7 @@ void main() {
           isA<NetworkException>().having(
             (e) => '$e',
             '訊息',
-            allOf(
-              contains('加權指數、含息報酬指數同步失敗'),
-              contains('資料來源的網址已失效'),
-              predicate<String>((m) => !isRateLimitError(m), '不像限流'),
-            ),
+            allOf(contains('加權指數、含息報酬指數同步失敗'), contains('資料來源的網址已失效')),
           ),
         ),
       );

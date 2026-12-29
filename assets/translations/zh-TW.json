@@ -25,6 +25,9 @@
     "timeout": "連線逾時，請稍後再試",
     "server": "伺服器回應異常，請稍後再試",
     "format": "資料格式錯誤，請稍後再試",
+    "rateLimit": "短時間查詢太多次，被資料來源暫時擋下，請稍後再試",
+    "endpointGone": "資料來源的網址已失效",
+    "noData": "資料來源這次沒有資料，請稍後再試",
     "unknown": "發生未預期的錯誤，請稍後再試"
   },
   "nav": {
@@ -910,7 +913,7 @@
     "forceSyncFailed": "同步失敗：{error}",
     "historyProgress": "歷史資料：{completed}/{total} 檔 ({percent}%)",
     "rateLimitTitle": "API 流量限制",
-    "rateLimitMessage": "TWSE／TPEx 資料源因短時間密集請求被暫時限流。\n\n通常稍候幾分鐘即自動恢復，請稍後再同步一次。",
+    "rateLimitMessage": "短時間內查詢太多次，資料來源暫時擋下連線。\n\n通常稍候幾分鐘即自動恢復，請稍後再同步一次。",
     "rateLimitOk": "我知道了",
     "advancedFeatures": "進階功能",
     "showWarningBadges": "顯示警示標記",
@@ -1585,6 +1588,7 @@
     "typeShortSuspension": "停券預告",
     "noUpcomingWatchlistEvents": "未來 14 天內無符合目前篩選的事件（可按同步更新，或切換篩選）",
     "showAllEvents": "查看全市場",
+    "syncExDateFail": "除權息同步失敗：{reason}",
     "syncPartialFail": "{sources}同步失敗",
     "source": {
       "disposalEnd": "處置出關",

@@ -22,6 +22,9 @@ String marketLabelKey(String market) {
       : 'marketOverview.tpex';
 }
 
+/// 市場代碼 → 中文名稱，給不經翻譯的更新紀錄用；畫面用 [marketLabelKey]
+String marketNameZh(String market) => market == MarketCode.twse ? '上市' : '上櫃';
+
 /// 判定「完整覆蓋交易日」的最低個股報價數門檻。
 ///
 /// 本地資料庫部分日子僅同步候選子集（約半市場：TWSE ~531 / TPEx ~338），

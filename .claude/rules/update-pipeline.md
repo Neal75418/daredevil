@@ -151,7 +151,7 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 - **過去各季的權益**走公開資訊觀測站 t163sb05（`MopsClient.getTotalEquity`），一個市場一季一個請求，每季
   只抓一次；頁面沒有寫年度，靠「資產＝負債＋權益」逐列驗欄位沒有取錯
 - 限流與網路錯誤改拋不帶原因的 `NetworkException`（其餘例外原樣拋），`UpdateService` 只記錯、不中止
-  整輪：兩個網站都不是每日行情的主機。帶原因的話，設定頁會因為訊息裡的 429 誤判成每日行情被限流
+  整輪：兩個網站都不是每日行情的主機
 
 **`QuarterlyReportSyncer`**（2026-08-06）
 
@@ -398,6 +398,15 @@ market index、TDCC holding、dividend、insider transfer、quarterly report。
 > 步驟 5.5 未定案重抓（`MarketDayRefetcher`，見上）發生在步驟 3.8–5 並行同步
 > 之後、步驟 6 篩選候選之前，更在 Post-Update 之前——讓回補到的歷史進得了
 > 本輪評分。6.6 除權除息排在 5.5 與 5.6 之後，是為了不擋前兩步。
+
+### 失敗的訊息
+
+`UpdateResult.errors` 會顯示在今日頁「詳情」與更新紀錄，也存進 `update_run.message`（整串上限 500 字）。
+有例外時用 `recordFailure`（各 syncer 自己的清單用 `describeFailure`），不把例外接進句子；原文由呼叫端寫進日誌
+（守門：`update_failure_text_guard_test`）。例外的訊息有中文就整句顯示、後面補底層原因，其餘只寫原因的種類——所以
+例外的訊息不要中英混寫，包例外時把原本的例外放進 `cause`。
+是不是被限流看 `hasRateLimitError`，不要比對文字；它看得到 `cause`（連線層包起來的 429 也算），只決定要不要跳說明
+視窗，中止整輪看的是 `rateLimitedAbort`。
 
 ### Post-Update（fail-safe）
 

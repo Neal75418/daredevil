@@ -419,7 +419,7 @@ void main() {
           isA<NetworkException>().having(
             (e) => e.message,
             'message',
-            contains('2026/9'),
+            startsWith('上市 2026/9 月營收檔案'),
           ),
         ),
       );
@@ -457,7 +457,7 @@ void main() {
           isA<ParseException>().having(
             (e) => e.message,
             'message',
-            contains('2026/9'),
+            startsWith('上市 2026/9 月營收檔案'),
           ),
         ),
       );

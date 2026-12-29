@@ -118,13 +118,13 @@ abstract final class MarketClientMixin {
   /// - 限流（[RateLimitException]、轉址迴圈）一律直接 rethrow，不降級成 warning
   /// - 非 200 / 非 List 型別：記為該業別失敗，其餘照收
   ///
-  /// [endpointFor] 由 suffix 產生 URL；[parseRow] 把一列 JSON 轉成 0..n
-  /// 個結果（季報一列一筆、資產負債表一列多筆）。
+  /// [industries] 是網址後綴 → 業別名稱；[endpointFor] 由後綴產生 URL；
+  /// [parseRow] 把一列 JSON 轉成 0..n 個結果（季報一列一筆、資產負債表一列多筆）。
   static Future<IndustryVariants<T>> fetchIndustryVariants<T>({
     required String tag,
     required String label,
     required Dio dio,
-    required List<String> suffixes,
+    required Map<String, String> industries,
     required String Function(String suffix) endpointFor,
     required Iterable<T> Function(Map<String, dynamic> row) parseRow,
     Options? options,
@@ -132,7 +132,7 @@ abstract final class MarketClientMixin {
     final results = <T>[];
     final failed = <String>[];
     Object? firstError;
-    for (final suffix in suffixes) {
+    for (final MapEntry(key: suffix, value: name) in industries.entries) {
       try {
         final response = await dio.get(endpointFor(suffix), options: options);
         if (response.statusCode != 200) {
@@ -151,37 +151,25 @@ abstract final class MarketClientMixin {
         // 轉址迴圈也是限流，由 [executeRequest] 轉成 [RateLimitException]
         if (e is DioException && _isRedirectLoop(e)) rethrow;
         AppLogger.warning(tag, '$label($suffix)失敗，其餘業別照收', e);
-        failed.add(suffix);
+        failed.add(name);
         firstError ??= e;
       }
     }
-    if (firstError != null && failed.length == suffixes.length) {
+    if (firstError != null && failed.length == industries.length) {
       throw firstError;
     }
     AppLogger.info(
       tag,
       '$label: ${results.length} 筆'
-      '(${suffixes.length - failed.length}/${suffixes.length} 業別)',
+      '(${industries.length - failed.length}/${industries.length} 業別)',
     );
     return (
       rows: results,
       error: firstError == null
           ? null
-          : NetworkException(
-              '$tag $label：${failed.length}/${suffixes.length} 個業別取得失敗'
-              '（${failed.join('、')}）',
-              _reason(firstError),
-            ),
+          : NetworkException('$tag $label：${failed.join('、')}取得失敗', firstError),
     );
   }
-
-  /// [DioException] 只留原因：整段說明有好幾行，會把每輪的結果訊息擠滿
-  static Object _reason(Object error) => switch (error) {
-    DioException(error: final AppException cause) => cause,
-    DioException(response: Response(:final statusCode?)) => 'HTTP $statusCode',
-    DioException() => _errorLabel(error),
-    _ => error,
-  };
 
   /// 包裝 [fn] 的執行，把 [DioException] 轉成 [NetworkException] 並記錄日誌。
   /// 例外：轉址迴圈轉成 [RateLimitException]，網址不存在拋 [ApiException]（404）。

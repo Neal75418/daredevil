@@ -357,7 +357,7 @@ class HistoricalPriceSyncer {
 
     final problems = [
       for (final MapEntry(key: market, value: reason) in stopped.entries)
-        '${market == MarketCode.twse ? '上市' : '上櫃'}$reason',
+        '${marketNameZh(market)}$reason',
       if (closedDays >= ApiConfig.historicalMarketDayMaxClosedDays)
         '有 $closedDays 天查不到任何資料（端點異常，或交易日曆沒更新）',
     ];

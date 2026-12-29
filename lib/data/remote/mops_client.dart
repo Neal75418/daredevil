@@ -15,11 +15,12 @@ import 'package:daredevil/data/remote/market_client_mixin.dart';
 
 /// MOPS(公開資訊觀測站,舊版 mopsov)月營收 CSV 的市場別
 enum MopsMarket {
-  /// 上市
-  sii,
+  sii('上市'),
+  otc('上櫃');
 
-  /// 上櫃
-  otc,
+  const MopsMarket(this.label);
+
+  final String label;
 }
 
 /// MOPS 月營收單筆資料
@@ -223,7 +224,7 @@ class MopsClient {
       );
       if (response.statusCode != 200 || response.data == null) {
         throw ApiException(
-          '$_tag 上櫃 ETF 外資持股 error: ${response.statusCode}',
+          '$_tag 上櫃 ETF 外資持股: HTTP ${response.statusCode}',
           response.statusCode,
         );
       }
@@ -338,7 +339,7 @@ class MopsClient {
       );
       if (response.statusCode != 200 || response.data == null) {
         throw ApiException(
-          '$_tag 權益總計 error: ${response.statusCode}',
+          '$_tag 權益總計: HTTP ${response.statusCode}',
           response.statusCode,
         );
       }

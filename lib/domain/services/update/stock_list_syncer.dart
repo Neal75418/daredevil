@@ -1,5 +1,6 @@
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/repositories/stock_repository.dart';
 
@@ -32,7 +33,7 @@ class StockListSyncer {
       return StockListSyncResult(
         stockCount: 0,
         success: false,
-        error: e.toString(),
+        error: describeFailure(e),
       );
     }
   }

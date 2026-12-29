@@ -1,5 +1,6 @@
 import 'package:daredevil/core/constants/data_freshness.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/repositories/news_repository.dart';
 
@@ -28,8 +29,8 @@ class NewsSyncer {
       itemsAdded = result.itemsAdded;
 
       if (result.hasErrors) {
-        for (final error in result.errors) {
-          errors.add('RSS 錯誤: $error');
+        for (final feed in result.errors) {
+          errors.add('新聞來源「${feed.sourceName}」抓取失敗: ${feed.error}');
         }
       }
     } on RateLimitException {
@@ -37,7 +38,7 @@ class NewsSyncer {
     } on NetworkException {
       rethrow;
     } catch (e) {
-      errors.add('新聞同步失敗: $e');
+      errors.add('新聞同步失敗: ${describeFailure(e)}');
       AppLogger.warning('NewsSyncer', '新聞同步失敗', e);
     }
 
@@ -50,7 +51,7 @@ class NewsSyncer {
     } on NetworkException {
       rethrow;
     } catch (e) {
-      errors.add('重大訊息同步失敗: $e');
+      errors.add('重大訊息同步失敗: ${describeFailure(e)}');
       AppLogger.warning('NewsSyncer', '重大訊息同步失敗', e);
     }
 

@@ -5,6 +5,7 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/market_dataset.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/market_day_fetch_ledger.dart';
 import 'package:daredevil/data/repositories/shareholding_repository.dart';
@@ -409,7 +410,7 @@ void main() {
       ).thenAnswer((_) async => throw const NetworkException('x'));
       final s = await refetcher.refetchPending(today: today, ledger: ledger);
       expect(calls, contains('foreignShareholding/TPEx'));
-      expect(s.errors.single, contains('foreignShareholding/TWSE'));
+      expect(s.errors.single, startsWith('上市外資持股 '));
     });
 
     test('上市外資持股限流：不再打上櫃外資持股', () async {
@@ -431,6 +432,24 @@ void main() {
       expect(s.stoppedAt, isNull);
     });
 
+    test('失敗的清單只寫原因的種類，原文留在日誌', () async {
+      final logged = <String>[];
+      AppLogger.setSentryDelegates(
+        breadcrumb: (_, _, _, data) => logged.add('${data?['error']}'),
+      );
+      addTearDown(AppLogger.setSentryDelegates);
+      when(
+        () => price.backfillTwsePricesByDate(
+          date: any(named: 'date'),
+          targetSymbols: any(named: 'targetSymbols'),
+          ledger: any(named: 'ledger'),
+        ),
+      ).thenThrow(const NetworkException('TWSE network error'));
+      final s = await refetcher.refetchPending(today: today, ledger: ledger);
+      expect(s.errors.single, matches(r'^上市價格 \d{4}-\d\d-\d\d: 網路連線失敗$'));
+      expect(logged, anyElement(contains('TWSE network error')));
+    });
+
     test('網路異常：只中止該組其餘天數，其他組照常執行', () async {
       when(
         () => price.backfillTwsePricesByDate(
@@ -443,7 +462,7 @@ void main() {
       expect(calls, contains('prices/TPEx'));
       expect(calls, contains('foreignShareholding/TWSE'));
       expect(s.errors, isNotEmpty);
-      expect(s.errors.single, contains('prices/TWSE'));
+      expect(s.errors.single, startsWith('上市價格 '));
       expect(s.rateLimited, isFalse);
       // 🚨 網路錯誤那條 stoppedAt 寫入路徑：候選日只有 9/24 一天，出事就
       // 在這天
@@ -474,7 +493,7 @@ void main() {
         final s = await refetcher.refetchPending(today: today, ledger: ledger);
         expect(
           s.errors.single,
-          allOf(contains('prices/TWSE'), contains('平盤價缺 2 列')),
+          allOf(startsWith('上市價格 '), contains('平盤價缺 2 列')),
         );
         expect(
           s.finalized[(
@@ -601,7 +620,7 @@ void main() {
         ),
       ).called(1);
       expect(calls.where((c) => c == 'prices/TPEx'), hasLength(2));
-      expect(s.errors.single, contains('prices/TWSE'));
+      expect(s.errors.single, startsWith('上市價格 '));
       expect(s.stoppedAt, d);
       expect(s.rateLimited, isFalse);
     });
@@ -626,7 +645,7 @@ void main() {
         ),
       ).called(1);
       expect(calls.where((c) => c == 'institutional/TPEx'), hasLength(2));
-      expect(s.errors.single, contains('institutional/TWSE'));
+      expect(s.errors.single, startsWith('上市法人 '));
       expect(s.stoppedAt, d);
     });
 
@@ -656,7 +675,7 @@ void main() {
         expect(s.errors, hasLength(days));
         expect(
           s.errors.first,
-          allOf(contains('margin/TWSE'), contains('$error')),
+          allOf(startsWith('上市融資融券 '), contains('融資融券抓取失敗')),
         );
         expect(s.stoppedAt, days == 1 ? d : null);
         expect(calls, contains('foreignShareholding/TPEx'));

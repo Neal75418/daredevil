@@ -312,7 +312,9 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
                               messenger.showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    e is StateError ? e.message : '$e',
+                                    e is StateError
+                                        ? e.message
+                                        : ErrorDisplay.message(e),
                                   ),
                                   behavior: SnackBarBehavior.floating,
                                 ),
