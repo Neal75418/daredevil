@@ -46,7 +46,8 @@ class _StockNewsTabState extends ConsumerState<StockNewsTab> {
     final async = ref.watch(stockNewsProvider(widget.symbol));
     final now = ref.read(appClockProvider).now();
 
-    // primary: false 與其他 5 個分頁一致：捲清單不帶動外層報價區收合
+    // primary: false 與其他 5 個分頁一致：清單自己捲，不接整頁共用的
+    // PrimaryScrollController
     return CustomScrollView(
       primary: false,
       slivers: [

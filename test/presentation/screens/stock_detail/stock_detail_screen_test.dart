@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -56,9 +58,11 @@ class FakeStockDetailNotifier extends StockDetailNotifier {
   Future<void> loadChipData() async {}
 
   Object? toggleError;
+  int toggleWatchlistCalls = 0;
 
   @override
   Future<void> toggleWatchlist() async {
+    toggleWatchlistCalls++;
     if (toggleError case final error?) throw error;
   }
 }
@@ -301,12 +305,12 @@ void main() {
       expect(labels.last, 'stockDetail.tabAlerts');
     });
 
-    testWidgets('shows NestedScrollView when loaded', (tester) async {
+    testWidgets('shows tab content when loaded', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(buildTestWidget());
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.byType(NestedScrollView), findsOneWidget);
+      expect(find.byType(TabBarView), findsOneWidget);
     });
   });
 
@@ -332,7 +336,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.byType(StockDetailShimmer), findsNothing);
-      expect(find.byType(NestedScrollView), findsOneWidget);
+      expect(find.byType(TabBarView), findsOneWidget);
     });
 
     testWidgets('重載失敗：保留內容，以 banner 顯示錯誤與重試', (tester) async {
@@ -348,7 +352,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.byType(EmptyState), findsNothing);
-      expect(find.byType(NestedScrollView), findsOneWidget);
+      expect(find.byType(TabBarView), findsOneWidget);
       expect(find.byType(MaterialBanner), findsOneWidget);
       expect(find.text('Database error'), findsOneWidget);
     });
@@ -397,7 +401,7 @@ void main() {
       await tester.tap(find.text('common.dismiss'));
       await tester.pump();
       expect(find.byType(MaterialBanner), findsNothing);
-      expect(find.byType(NestedScrollView), findsOneWidget);
+      expect(find.byType(TabBarView), findsOneWidget);
     });
 
     testWidgets('沒有內容時照舊顯示整頁錯誤，不顯示 banner', (tester) async {
@@ -436,7 +440,7 @@ void main() {
   });
 
   // 連續翻閱一整串時，每換一檔就回到頂部等於每檔都要重捲一次
-  group('上一檔／下一檔', () {
+  group('頁首捲動與上一檔／下一檔', () {
     /// 規則摘要有 [lines] 行（展開時頁首高度跟著變）；null 是摘要還沒算好
     StockDetailState stateWith(String symbol, {required int? lines}) =>
         StockDetailState(
@@ -523,10 +527,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    ScrollPosition outer(WidgetTester tester) => tester
-        .state<NestedScrollViewState>(find.byType(NestedScrollView))
-        .outerController
-        .position;
+    /// 整頁（頁首）的捲動位置；分頁內容各有自己的
+    ScrollPosition outer(WidgetTester tester) =>
+        Scrollable.of(tester.element(find.byType(SliverAppBar))).position;
 
     testWidgets('🚨 捲到一半換股：停在原位置', (tester) async {
       await openFirst(tester);
@@ -543,27 +546,243 @@ void main() {
     double tabBarTop(WidgetTester tester) =>
         tester.getTopLeft(find.byType(TabBar)).dy;
 
-    // 分頁列貼到頂端之後，頁首還能再捲 104（App Bar 56＋分頁列 48）
-    for (final left in [104.0, 60.0, 1.0, 0.0]) {
-      testWidgets('🚨 分頁列貼在頂端、頁首還能捲 $left 時換股：仍貼在頂端', (tester) async {
-        await openFirst(tester, summaryExpanded: true);
-        final short = outer(tester).maxScrollExtent;
-        outer(tester).jumpTo(short - left);
+    /// 分頁內容上緣到分頁列下緣的距離：0 是剛好接著，負的是被分頁列蓋住
+    double bodyGap(WidgetTester tester) =>
+        tester.getTopLeft(find.byType(TabBarView)).dy -
+        tester.getBottomLeft(find.byType(TabBar)).dy;
+
+    testWidgets('🚨 頁首捲到底：分頁列貼在 App Bar 下面，分頁內容接在分頁列下面', (tester) async {
+      await openFirst(tester);
+      expect(bodyGap(tester), 0, reason: '前提：還沒捲的時候接著');
+
+      await scrollHeader(tester, 900);
+
+      expect(outer(tester).extentAfter, 0, reason: '前提：捲到底');
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
+
+    testWidgets('🚨 用滾輪捲到底：一樣停在分頁列貼到頂端的地方', (tester) async {
+      await openFirst(tester);
+      final mouse = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(
+        mouse.hover(tester.getCenter(find.byType(StockDetailHeader))),
+      );
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 900)));
+      await tester.pumpAndSettle();
+
+      expect(outer(tester).extentAfter, 0, reason: '前提：捲到底');
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
+
+    testWidgets('🚨 用觸控板捲到底：一樣停在分頁列貼到頂端的地方', (tester) async {
+      await openFirst(tester);
+      await tester.drag(
+        find.byType(StockDetailHeader),
+        const Offset(0, -900),
+        kind: PointerDeviceKind.trackpad,
+      );
+      await tester.pumpAndSettle();
+
+      expect(outer(tester).extentAfter, 0, reason: '前提：捲到底');
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
+
+    testWidgets('🚨 頂端有安全區域時捲到底：分頁內容一樣接在分頁列下面', (tester) async {
+      const safeAreaTop = 59.0;
+      await openFirst(tester, safeAreaTop: safeAreaTop);
+
+      await scrollHeader(tester, 900);
+
+      expect(outer(tester).extentAfter, 0, reason: '前提：捲到底');
+      expect(tabBarTop(tester), safeAreaTop + kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
+
+    testWidgets('頁首往上捲多少，頁首與分頁列就上移多少', (tester) async {
+      await openFirst(tester);
+      double headerTop() =>
+          tester.getTopLeft(find.byType(StockDetailHeader)).dy;
+      final tabBarAtRest = tabBarTop(tester);
+      expect(headerTop(), kToolbarHeight, reason: '前提：接在 App Bar 下面');
+
+      // 30 還在 App Bar 的高度以內，80 超過
+      for (final offset in [30.0, 80.0]) {
+        outer(tester).jumpTo(offset);
+        await tester.pump();
+
+        expect(headerTop(), kToolbarHeight - offset);
+        expect(tabBarTop(tester), tabBarAtRest - offset);
+        expect(bodyGap(tester), 0);
+      }
+    });
+
+    testWidgets('視窗矮到放不下 App Bar 與分頁列時不出錯', (tester) async {
+      await openFirst(tester);
+      tester.view.physicalSize = const Size(1200, 150);
+      await tester.pump();
+
+      final viewport = tester.getSize(
+        find.byWidget(
+          Scrollable.of(tester.element(find.byType(SliverAppBar))).widget,
+        ),
+      );
+      expect(viewport.height, lessThan(kToolbarHeight + 48), reason: '前提');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('鍵盤 Tab：先到頁首按鈕、後到分頁標籤，按鈕捲到整顆看得見', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      tester.view.physicalSize = const Size(1200, 420);
+      await tester.pumpAndSettle();
+      await goNext(tester, '2317');
+      final chip = find.widgetWithText(
+        ActionChip,
+        'summary.actionCompare',
+        skipOffstage: false,
+      );
+      final viewportBottom = tester.getTopLeft(find.byType(StockNavBar)).dy;
+      expect(
+        tester.getRect(chip).top,
+        greaterThan(viewportBottom),
+        reason: '前提：按鈕在畫面下方',
+      );
+
+      bool focused() => Focus.of(
+        tester.element(find.text('summary.actionCompare', skipOffstage: false)),
+      ).hasFocus;
+      var tabLabelCameFirst = false;
+      for (var presses = 0; presses < 20 && !focused(); presses++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
-        expect(tabBarTop(tester), kToolbarHeight, reason: '前提：貼在 App Bar 下面');
+        tabLabelCameFirst |=
+            FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<TabBar>() !=
+            null;
+      }
 
-        await goNext(tester, '2317');
-        final tall = outer(tester).maxScrollExtent;
-        expect(tall, greaterThan(short), reason: '前提：這一檔的頁首比較高');
-        expect(tabBarTop(tester), kToolbarHeight);
-        expect(outer(tester).pixels, tall - left, reason: '分頁內容的位置也不變');
+      expect(focused(), isTrue, reason: '前提：焦點到了按鈕');
+      expect(tabLabelCameFirst, isFalse);
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(kToolbarHeight));
+      expect(tester.getRect(chip).bottom, lessThanOrEqualTo(viewportBottom));
+    });
 
-        await goNext(tester, '2454');
-        expect(outer(tester).maxScrollExtent, short, reason: '前提：變回比較矮');
-        expect(tabBarTop(tester), kToolbarHeight);
-        expect(outer(tester).pixels, short - left);
-      });
-    }
+    testWidgets('把畫面下方的頁首按鈕捲到看得見（螢幕報讀用的動作）：整顆在畫面內', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      tester.view.physicalSize = const Size(1200, 420);
+      await tester.pumpAndSettle();
+      await goNext(tester, '2317');
+      final chip = find.widgetWithText(
+        ActionChip,
+        'summary.actionCompare',
+        skipOffstage: false,
+      );
+      final viewportBottom = tester.getTopLeft(find.byType(StockNavBar)).dy;
+      expect(
+        tester.getRect(chip).top,
+        greaterThan(viewportBottom),
+        reason: '前提：按鈕在畫面下方',
+      );
+
+      tester.renderObject(chip).showOnScreen();
+      await tester.pumpAndSettle();
+
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(kToolbarHeight));
+      expect(tester.getRect(chip).bottom, lessThanOrEqualTo(viewportBottom));
+    });
+
+    testWidgets(
+      '捲到頭再拉不回彈（Mac 與 iPhone 預設會）',
+      (tester) async {
+        await openFirst(tester);
+        final onHeader = tester.getCenter(find.byType(StockDetailHeader));
+
+        final pullDown = await tester.startGesture(onHeader);
+        await pullDown.moveBy(const Offset(0, 40));
+        await pullDown.moveBy(const Offset(0, 200));
+        await tester.pump();
+        expect(outer(tester).pixels, 0);
+        await pullDown.up();
+        await tester.pumpAndSettle();
+
+        outer(tester).jumpTo(outer(tester).maxScrollExtent);
+        await tester.pump();
+        final pushUp = await tester.startGesture(
+          tester.getCenter(find.byType(TabBar)),
+        );
+        await pushUp.moveBy(const Offset(0, -40));
+        await pushUp.moveBy(const Offset(0, -200));
+        await tester.pump();
+        expect(outer(tester).pixels, outer(tester).maxScrollExtent);
+        await pushUp.up();
+        await tester.pumpAndSettle();
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+      }),
+    );
+
+    testWidgets(
+      'Mac 上整頁不顯示捲軸（捲的只有頁首）',
+      (tester) async {
+        await openFirst(tester);
+
+        expect(
+          find.ancestor(
+            of: find.byType(SliverAppBar),
+            matching: find.byType(Scrollbar),
+          ),
+          findsNothing,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets('頁首的捲動不接整頁共用的 PrimaryScrollController', (tester) async {
+      await openFirst(tester);
+
+      expect(
+        PrimaryScrollController.of(
+          tester.element(find.byType(SliverAppBar)),
+        ).hasClients,
+        isFalse,
+      );
+    });
+
+    testWidgets('捲到底之後 App Bar 的按鈕與分頁照樣點得到', (tester) async {
+      await openFirst(tester);
+      await scrollHeader(tester, 900);
+
+      await tester.tap(find.text('stockDetail.tabChip'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+
+      await tester.tap(find.byIcon(Icons.star_border));
+      await tester.pump();
+      expect(lastStockNotifier!.toggleWatchlistCalls, 1);
+    });
+
+    testWidgets('🚨 分頁列貼在頂端時換股：頁首變高變矮都仍貼在頂端', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      final short = outer(tester).maxScrollExtent;
+      outer(tester).jumpTo(short);
+      await tester.pumpAndSettle();
+      expect(tabBarTop(tester), kToolbarHeight, reason: '前提：貼在 App Bar 下面');
+
+      await goNext(tester, '2317');
+      final tall = outer(tester).maxScrollExtent;
+      expect(tall, greaterThan(short), reason: '前提：這一檔的頁首比較高');
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+
+      await goNext(tester, '2454');
+      expect(outer(tester).maxScrollExtent, short, reason: '前提：變回比較矮');
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
 
     testWidgets('🚨 頁首的資料晚一點才到：連續換股時分頁列每一格都貼在頂端', (tester) async {
       final symbols = [for (var i = 0; i < 6; i++) '${3001 + i}'];
@@ -574,7 +793,7 @@ void main() {
         ruleAccuracy: () =>
             Future.delayed(const Duration(milliseconds: 500), () => '命中率'),
       );
-      outer(tester).jumpTo(outer(tester).maxScrollExtent - 60);
+      outer(tester).jumpTo(outer(tester).maxScrollExtent);
       await tester.pumpAndSettle();
 
       for (final symbol in symbols) {
@@ -588,24 +807,11 @@ void main() {
             kToolbarHeight,
             reason: '$symbol 第 $frame 格',
           );
-          expect(outer(tester).extentAfter, 60, reason: '$symbol 第 $frame 格');
+          expect(bodyGap(tester), 0, reason: '$symbol 第 $frame 格');
         }
         expect(heights.length, greaterThan(1), reason: '前提：$symbol 的頁首高度有變');
       }
       expect(find.text('測試${symbols.last}'), findsWidgets, reason: '前提：都換到了');
-    });
-
-    testWidgets('🚨 頂端有安全區域時：App Bar 比較高，分頁列一貼到頂端就算', (tester) async {
-      const safeAreaTop = 59.0;
-      const left = safeAreaTop + kToolbarHeight + 48;
-      await openFirst(tester, summaryExpanded: true, safeAreaTop: safeAreaTop);
-      outer(tester).jumpTo(outer(tester).maxScrollExtent - left);
-      await tester.pumpAndSettle();
-      expect(tabBarTop(tester), safeAreaTop + kToolbarHeight, reason: '前提：貼著');
-
-      await goNext(tester, '2317');
-      expect(tabBarTop(tester), safeAreaTop + kToolbarHeight);
-      expect(outer(tester).extentAfter, left);
     });
 
     testWidgets('分頁列還沒貼到頂端、頁首一下子矮很多：馬上停在新的最底，不會捲過頭', (tester) async {
@@ -630,7 +836,7 @@ void main() {
     testWidgets('捲動與頁首變高在同一格發生：照捲完的位置算', (tester) async {
       await openFirst(tester);
       final short = outer(tester).maxScrollExtent;
-      outer(tester).jumpTo(short - 60);
+      outer(tester).jumpTo(short);
       // 錯誤橫幅沒有動畫，下一格就把頁首撐高
       lastStockNotifier!.state = lastStockNotifier!.state.copyWith(
         error: '讀取失敗',
@@ -643,7 +849,7 @@ void main() {
         reason: '前提：頁首變高',
       );
       expect(tabBarTop(tester), kToolbarHeight);
-      expect(outer(tester).extentAfter, 60);
+      expect(bodyGap(tester), 0);
     });
 
     testWidgets('從頁首捲過頭：上下都停在邊界', (tester) async {
@@ -662,9 +868,26 @@ void main() {
       expect(outer(tester).pixels, 0);
     });
 
+    testWidgets('位置比最底少一個浮點誤差時換股：仍貼在頂端', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      final short = outer(tester).maxScrollExtent;
+      outer(tester).jumpTo(short - 1e-12);
+      await tester.pumpAndSettle();
+      expect(outer(tester).pixels, lessThan(short), reason: '前提：比最底少一點點');
+
+      await goNext(tester, '2317');
+      expect(
+        outer(tester).maxScrollExtent,
+        greaterThan(short),
+        reason: '前提：這一檔的頁首比較高',
+      );
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(bodyGap(tester), 0);
+    });
+
     testWidgets('分頁列差一點才貼到頂端時換股：停在原位置', (tester) async {
       await openFirst(tester, summaryExpanded: true);
-      final before = outer(tester).maxScrollExtent - 105;
+      final before = outer(tester).maxScrollExtent - 1;
       outer(tester).jumpTo(before);
       await tester.pumpAndSettle();
       expect(tabBarTop(tester), kToolbarHeight + 1, reason: '前提');

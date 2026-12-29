@@ -1,5 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -44,19 +48,6 @@ class StockDetailScreen extends ConsumerStatefulWidget {
 class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-
-  /// 頁首自己的控制器：不給的話 [NestedScrollView] 會接上整頁共用的
-  /// [PrimaryScrollController]
-  final _scrollController = ScrollController();
-
-  /// App Bar（含頂端安全區域）加分頁列的高度，每次 build 更新
-  double _pinnedHeaderExtent = 0;
-
-  /// 用函式讀高度：換一個新的 physics 給 [NestedScrollView]，已經建立的捲動
-  /// 位置仍拿著舊的那一個
-  late final _keepTabBarPinned = _KeepTabBarPinnedPhysics(
-    () => _pinnedHeaderExtent,
-  );
 
   /// 顯示中的 symbol。巡檢換股走 [_swapTo] **原地換**（不重建 route）：
   /// 外框（AppBar/分頁列/導航列）不 remount，只有內容區換資料——避免
@@ -115,7 +106,6 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
   @override
   void dispose() {
     _tabController.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
@@ -130,11 +120,6 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
     final isInWatchlist = ref.watch(provider.select((s) => s.isInWatchlist));
     final priceChangeRaw = ref.watch(provider.select((s) => s.priceChange));
     final theme = Theme.of(context);
-    // SliverAppBar 的高度含頂端安全區域
-    _pinnedHeaderExtent =
-        MediaQuery.paddingOf(context).top +
-        kToolbarHeight +
-        _TabBarDelegate.height;
     // 只取正負號:build 刻意只 watch 少數欄位,watch 整個合併結果會讓
     // 整頁每輪報價(15 秒)都重建
     final liveSign = ref.watch(
@@ -236,10 +221,18 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
                           ),
                   ),
                 )
-              : NestedScrollView(
-                  controller: _scrollController,
-                  physics: _keepTabBarPinned,
-                  headerSliverBuilder: (context, innerBoxScrolled) => [
+              : CustomScrollView(
+                  // 不接整頁共用的 [PrimaryScrollController]
+                  primary: false,
+                  // 捲到頭就停，不回彈
+                  physics: const _KeepTabBarPinnedPhysics(
+                    parent: ClampingScrollPhysics(),
+                  ),
+                  // 捲的只有頁首，不顯示捲軸
+                  scrollBehavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
+                  slivers: [
                     // App Bar（毛玻璃：blur 下方內容，半透質感又不會疊影穿透）
                     SliverAppBar(
                       pinned: true,
@@ -433,35 +426,41 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
                         theme: theme,
                       ),
                     ),
+
+                    _SliverFillBelowPinnedBars(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          // key 綁 symbol：Chip/Insider/Fundamentals 是 initState
+                          // 載入型，原地換股需 remount 才會載新股資料
+                          TechnicalTab(
+                            key: ValueKey('tech-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                          ChipTab(
+                            key: ValueKey('chip-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                          InsiderTab(
+                            key: ValueKey('insider-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                          FundamentalsTab(
+                            key: ValueKey('fund-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                          StockNewsTab(
+                            key: ValueKey('news-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                          AlertsTab(
+                            key: ValueKey('alerts-$_symbol'),
+                            symbol: _symbol,
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
-                  body: TabBarView(
-                    controller: _tabController,
-                    children: [
-                      // key 綁 symbol：Chip/Insider/Fundamentals 是 initState
-                      // 載入型，原地換股需 remount 才會載新股資料
-                      TechnicalTab(
-                        key: ValueKey('tech-$_symbol'),
-                        symbol: _symbol,
-                      ),
-                      ChipTab(key: ValueKey('chip-$_symbol'), symbol: _symbol),
-                      InsiderTab(
-                        key: ValueKey('insider-$_symbol'),
-                        symbol: _symbol,
-                      ),
-                      FundamentalsTab(
-                        key: ValueKey('fund-$_symbol'),
-                        symbol: _symbol,
-                      ),
-                      StockNewsTab(
-                        key: ValueKey('news-$_symbol'),
-                        symbol: _symbol,
-                      ),
-                      AlertsTab(
-                        key: ValueKey('alerts-$_symbol'),
-                        symbol: _symbol,
-                      ),
-                    ],
-                  ),
                 ),
         ),
       ),
@@ -469,23 +468,53 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
   }
 }
 
-/// 分頁列貼在頂端時，上面的頁首變高變矮都不推動下面的內容。
+/// 分頁內容：填滿分頁列以下到畫面底部的空間。
+///
+/// 跟 [SliverFillRemaining] 只差在算進可捲動距離的高度：扣掉前面釘在頂端的列
+/// （App Bar、分頁列）。照整個畫面的高度算的話，分頁列貼到 App Bar 下面之後
+/// 頁首還能再捲那兩列的高度，把分頁內容推到它們底下、蓋住最上面一段。
+class _SliverFillBelowPinnedBars extends SingleChildRenderObjectWidget {
+  const _SliverFillBelowPinnedBars({required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSliverFillBelowPinnedBars();
+}
+
+class _RenderSliverFillBelowPinnedBars
+    extends RenderSliverFillRemainingWithScrollable {
+  @override
+  void performLayout() {
+    super.performLayout();
+    final viewport = parent! as RenderViewportBase;
+    var pinnedBars = 0.0;
+    for (
+      var sliver = viewport.childBefore(this);
+      sliver != null;
+      sliver = viewport.childBefore(sliver)
+    ) {
+      pinnedBars += sliver.geometry!.maxScrollObstructionExtent;
+    }
+    geometry = geometry!.copyWith(
+      scrollExtent: math.max(
+        0,
+        constraints.viewportMainAxisExtent - pinnedBars,
+      ),
+    );
+  }
+}
+
+/// 分頁列貼在頂端（頁首捲到底）時，上面的頁首變高變矮都留在最底。
 ///
 /// 不處理的話，頁首一變高，分頁列就會被推下來。每檔的頁首高度不同，有些
 /// 資料（規則準確度、缺少資料的提示）換股之後才到，所以不能只在換股當下
 /// 補一次。
 class _KeepTabBarPinnedPhysics extends ScrollPhysics {
-  const _KeepTabBarPinnedPhysics(this.pinnedHeaderExtent, {super.parent});
-
-  /// 分頁列貼到頂端之後，頁首還能再捲多少：App Bar 加分頁列的高度
-  final double Function() pinnedHeaderExtent;
+  const _KeepTabBarPinnedPhysics({super.parent});
 
   @override
   _KeepTabBarPinnedPhysics applyTo(ScrollPhysics? ancestor) =>
-      _KeepTabBarPinnedPhysics(
-        pinnedHeaderExtent,
-        parent: buildParent(ancestor),
-      );
+      _KeepTabBarPinnedPhysics(parent: buildParent(ancestor));
 
   @override
   double adjustPositionForNewDimensions({
@@ -494,9 +523,10 @@ class _KeepTabBarPinnedPhysics extends ScrollPhysics {
     required bool isScrolling,
     required double velocity,
   }) {
-    final remaining = oldPosition.maxScrollExtent - newPosition.pixels;
-    if (remaining <= pinnedHeaderExtent()) {
-      return newPosition.maxScrollExtent - remaining;
+    // 捲過頭被夾回最底時，算出來的位置可能因浮點誤差比最底小一點點
+    if (newPosition.pixels >=
+        oldPosition.maxScrollExtent - precisionErrorTolerance) {
+      return newPosition.maxScrollExtent;
     }
     return super.adjustPositionForNewDimensions(
       oldPosition: oldPosition,
