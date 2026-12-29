@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
+import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
@@ -10,8 +13,11 @@ import 'package:daredevil/presentation/screens/watchlist/watchlist_stock_item.da
 import 'package:daredevil/presentation/widgets/price_flash.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
+import 'package:daredevil/presentation/screens/watchlist/watchlist_group_header.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_screen.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
@@ -45,6 +51,11 @@ class FakeWatchlistNotifier extends WatchlistNotifier {
 
   @override
   void setGroup(WatchlistGroup group) {}
+
+  final toggledGroups = <String>[];
+
+  @override
+  void toggleGroupCollapsed(String key) => toggledGroups.add(key);
 
   @override
   Future<bool> addStock(String symbol) async => true;
@@ -201,6 +212,7 @@ void main() {
     _LiveCenter? liveCenter,
     DateTime? now,
     AppClock? clock,
+    bool withStockDetailRoute = false,
   }) {
     final watchlist = watchlistState ?? WatchlistState();
     final portfolio = portfolioState ?? const PortfolioState();
@@ -208,6 +220,21 @@ void main() {
     const screen = WatchlistScreen();
     return buildProviderTestApp(
       wrap?.call(screen) ?? screen,
+      router: !withStockDetailRoute
+          ? null
+          : GoRouter(
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (_, _) => const Scaffold(body: screen),
+                ),
+                GoRoute(
+                  path: AppRoutes.stockDetailTemplate,
+                  builder: (_, state) =>
+                      Text('detail ${state.pathParameters['symbol']}'),
+                ),
+              ],
+            ),
       overrides: [
         watchlistProvider.overrideWith(() {
           final n = FakeWatchlistNotifier();
@@ -415,6 +442,227 @@ void main() {
       // Search icon changes to close
       expect(find.byIcon(Icons.close), findsOneWidget);
     });
+  });
+
+  group('分組檢視：收合', () {
+    WatchlistItemData item(
+      String symbol, {
+      String? trend,
+      int? groupId,
+      bool hasSignal = false,
+      double priceChange = 1.5,
+    }) => WatchlistItemData(
+      symbol: symbol,
+      stockName: 'Stock $symbol',
+      market: 'TWSE',
+      latestClose: 100,
+      priceChange: priceChange,
+      score: 80,
+      trendState: trend,
+      groupId: groupId,
+      hasSignal: hasSignal,
+      addedAt: DateTime(2026),
+    );
+
+    /// 上升 2330、2454；下降 2317；盤整 1101
+    final byTrend = [
+      item('2330', trend: 'UP'),
+      item('2317', trend: 'DOWN'),
+      item('2454', trend: 'UP'),
+      item('1101'),
+    ];
+
+    List<String> shownSymbols(WidgetTester tester) => [
+      for (final w in tester.widgetList<WatchlistStockItem>(
+        find.byType(WatchlistStockItem),
+      ))
+        w.item.symbol,
+    ];
+
+    Future<void> pumpScreen(
+      WidgetTester tester,
+      WatchlistState state, {
+      bool withStockDetailRoute = false,
+    }) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestWidget(
+          watchlistState: state,
+          withStockDetailRoute: withStockDetailRoute,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('點分組標題 → 收合那一組：趨勢、狀態', (tester) async {
+      await pumpScreen(
+        tester,
+        WatchlistState(items: byTrend, group: WatchlistGroup.trend),
+      );
+      await tester.tap(find.text('watchlist.trendDown'));
+      expect(lastWatchlistNotifier!.toggledGroups, ['trend:down']);
+
+      await tester.pumpWidget(const SizedBox());
+      await pumpScreen(
+        tester,
+        WatchlistState(items: byTrend, group: WatchlistGroup.status),
+      );
+      await tester.tap(find.text('watchlist.statusQuiet'));
+      expect(lastWatchlistNotifier!.toggledGroups, ['status:quiet']);
+    });
+
+    testWidgets('點分組標題 → 收合那一組：自訂分組用 id、未分組另一個 key', (tester) async {
+      await pumpScreen(
+        tester,
+        WatchlistState(
+          items: [item('2330', groupId: 7), item('1101')],
+          groups: [
+            WatchlistGroupEntry(
+              id: 7,
+              name: '半導體',
+              sortOrder: 0,
+              isDefault: false,
+              createdAt: DateTime(2026),
+            ),
+          ],
+          group: WatchlistGroup.category,
+        ),
+      );
+
+      await tester.tap(find.text('半導體'));
+      await tester.tap(find.text('watchlist.ungrouped'));
+
+      expect(lastWatchlistNotifier!.toggledGroups, [
+        'category:7',
+        'category:ungrouped',
+      ]);
+    });
+
+    testWidgets('收合的組：成員不顯示，標題與檔數還在，其他組照常', (tester) async {
+      await pumpScreen(
+        tester,
+        WatchlistState(
+          items: byTrend,
+          group: WatchlistGroup.trend,
+          collapsedGroups: const {'trend:up'},
+        ),
+      );
+
+      expect(shownSymbols(tester), ['2317', '1101']);
+      final upHeader = tester.widget<WatchlistGroupHeader>(
+        find.widgetWithText(WatchlistGroupHeader, 'watchlist.trendUp'),
+      );
+      expect(upHeader.count, 2);
+      expect(upHeader.collapsed, isTrue);
+      expect(
+        tester
+            .widget<WatchlistGroupHeader>(
+              find.widgetWithText(WatchlistGroupHeader, 'watchlist.trendDown'),
+            )
+            .collapsed,
+        isFalse,
+      );
+    });
+
+    testWidgets('自訂分組檢視：收合的那一組成員不顯示', (tester) async {
+      await pumpScreen(
+        tester,
+        WatchlistState(
+          items: [item('2330', groupId: 7), item('1101')],
+          groups: [
+            WatchlistGroupEntry(
+              id: 7,
+              name: '半導體',
+              sortOrder: 0,
+              isDefault: false,
+              createdAt: DateTime(2026),
+            ),
+          ],
+          group: WatchlistGroup.category,
+          collapsedGroups: const {'category:7'},
+        ),
+      );
+
+      expect(shownSymbols(tester), ['1101']);
+    });
+
+    testWidgets('搜尋中：收合不套用、標題不能點', (tester) async {
+      await pumpScreen(
+        tester,
+        WatchlistState(
+          items: byTrend,
+          group: WatchlistGroup.trend,
+          collapsedGroups: const {'trend:up'},
+          searchQuery: '23',
+        ),
+      );
+
+      expect(shownSymbols(tester), ['2330', '2317']);
+      await tester.tap(find.text('watchlist.trendUp'));
+      expect(lastWatchlistNotifier!.toggledGroups, isEmpty);
+    });
+
+    /// 每種分組方式各一份：第二組收合著，點最後一檔
+    final collapsedSecondGroup = {
+      '依趨勢': WatchlistState(
+        items: byTrend,
+        group: WatchlistGroup.trend,
+        collapsedGroups: const {'trend:down'},
+      ),
+      // 有訊號 2330、2454；波動中 2317；平靜 1101
+      '依狀態': WatchlistState(
+        items: [
+          item('2330', hasSignal: true),
+          item('2317', priceChange: 5),
+          item('2454', hasSignal: true),
+          item('1101'),
+        ],
+        group: WatchlistGroup.status,
+        collapsedGroups: const {'status:volatile'},
+      ),
+      // 半導體 2330、2454；金融 2317；未分組 1101
+      '依自訂分組': WatchlistState(
+        items: [
+          item('2330', groupId: 7),
+          item('2317', groupId: 8),
+          item('2454', groupId: 7),
+          item('1101'),
+        ],
+        groups: [
+          for (final (id, name) in [(7, '半導體'), (8, '金融')])
+            WatchlistGroupEntry(
+              id: id,
+              name: name,
+              sortOrder: id,
+              isDefault: false,
+              createdAt: DateTime(2026),
+            ),
+        ],
+        group: WatchlistGroup.category,
+        collapsedGroups: const {'category:8'},
+      ),
+    };
+
+    for (final MapEntry(key: name, value: state)
+        in collapsedSecondGroup.entries) {
+      testWidgets('$name：點進個股，上一檔／下一檔的順序＝畫面上看得到的，收合的組不算', (tester) async {
+        await pumpScreen(tester, state, withStockDetailRoute: true);
+        expect(shownSymbols(tester), ['2330', '2454', '1101']);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(WatchlistScreen)),
+        );
+
+        await tester.tap(find.byType(WatchlistStockItem).last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('detail 1101'), findsOneWidget);
+        expect(container.read(stockBrowsingContextProvider), [
+          '2330',
+          '2454',
+          '1101',
+        ]);
+      });
+    }
   });
 
   group('錯誤／空狀態在手機上（含底部導覽列）', () {

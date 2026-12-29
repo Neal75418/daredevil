@@ -298,21 +298,28 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     );
   }
 
-  /// 標頭文字：覆蓋透明度漏斗（可交易 → 有訊號 → 已載入），一行收窄。
+  /// 標頭文字：覆蓋透明度漏斗（可交易 → 有訊號 → 篩出 → 已載入），一行收窄。
   ///
   /// 有可交易池資料時顯示漏斗，讓使用者知道清單是訊號子集、非全市場掃描；
   /// 尚未算出（[ScanState.tradeableUniverseCount] = 0）時退回原本的數量/分頁顯示。
   String _coverageLabel(ScanState state) {
     if (state.tradeableUniverseCount > 0) {
+      // 有篩選時多一段「篩出幾檔」，清單有東西才加：切換中與載入失敗時
+      // stocks 是空的、totalCount 還是上一個篩選的。一檔都沒篩到時由
+      // 空狀態說明
+      final filtered = state.hasActiveFilter && state.stocks.isNotEmpty;
       final args = {
         'universe': state.tradeableUniverseCount.toString(),
         'signals': state.totalAnalyzedCount.toString(),
+        if (filtered) 'filtered': state.totalCount.toString(),
+        if (state.hasMore) 'loaded': state.stocks.length.toString(),
       };
-      return state.hasMore
-          ? 'scan.coverageFunnelLoaded'.tr(
-              namedArgs: {...args, 'loaded': state.stocks.length.toString()},
-            )
-          : 'scan.coverageFunnel'.tr(namedArgs: args);
+      return switch ((filtered, state.hasMore)) {
+        (false, false) => 'scan.coverageFunnel'.tr(namedArgs: args),
+        (false, true) => 'scan.coverageFunnelLoaded'.tr(namedArgs: args),
+        (true, false) => 'scan.coverageFunnelFiltered'.tr(namedArgs: args),
+        (true, true) => 'scan.coverageFunnelFilteredLoaded'.tr(namedArgs: args),
+      };
     }
     return state.hasMore
         ? 'scan.stockCountLoaded'.tr(
@@ -468,7 +475,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   ///
   /// 觀察區 = 分數落在 [observation, signal) 的「快觸發但未成立」股，給早期預警；
   /// 與主清單（成立訊號）清楚分層、不混淆。展開時依 [isGrid] 排成格狀（桌面）
-  /// 或直列（手機）。
+  /// 或直列（手機）。最後接主清單自己的標題：少了它，底下的卡片看起來像
+  /// 接在「訊號未成立」那句話下面。
   Widget _buildObservationSection(
     BuildContext context,
     ScanState state,
@@ -555,7 +563,26 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               ),
           const Divider(height: 1), // 觀察股結束、以下為訊號清單
         ],
-        const SizedBox(height: 8),
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.responsiveHorizontalPadding,
+            vertical: 8,
+          ),
+          // container：單欄時整個觀察區是清單的同一列，不自成一個節點的話
+          // 報讀會把它跟上面可點的那一列併在一起
+          child: Semantics(
+            container: true,
+            header: true,
+            child: Text(
+              'scan.signalList'.tr(
+                namedArgs: {'count': state.totalCount.toString()},
+              ),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

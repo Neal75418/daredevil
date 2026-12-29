@@ -707,6 +707,315 @@ void main() {
       });
     });
 
+    group('切換篩選或排序時，先前還沒回來的載入不可以寫進清單', () {
+      const emptyScanData = (
+        stocks: <String, StockMasterEntry>{},
+        latestPrices: <String, DailyPriceEntry>{},
+        reasons: <String, List<DailyReasonEntry>>{},
+        priceHistories: <String, List<DailyPriceEntry>>{},
+      );
+
+      ScanState state() => container.read(scanProvider);
+      List<String> symbols() => [for (final s in state().stocks) s.symbol];
+
+      /// 60 檔（一頁 50 檔）載入完成，回傳第一頁的代號
+      Future<Set<String>> loadSixty() async {
+        setupLoadDataDefaults(
+          analyses: [
+            for (var i = 0; i < 60; i++)
+              createAnalysis(symbol: '${1000 + i}', score: 90 - i * 0.5),
+          ],
+        );
+        await container.read(scanProvider.notifier).loadData();
+        expect(state().stocks, hasLength(50));
+        expect(state().hasMore, isTrue);
+        return symbols().toSet();
+      }
+
+      /// 之後符合 [hold] 的清單資料讀取都停住，直到回傳的 completer 完成
+      Completer<void> holdListLoads(bool Function(List<String> symbols) hold) {
+        final gate = Completer<void>();
+        when(
+          () => mockCachedDb.loadScanData(
+            symbols: any(named: 'symbols'),
+            analysisDate: any(named: 'analysisDate'),
+            historyStart: any(named: 'historyStart'),
+          ),
+        ).thenAnswer((inv) async {
+          if (hold(inv.namedArguments[#symbols] as List<String>)) {
+            await gate.future;
+          }
+          return emptyScanData;
+        });
+        return gate;
+      }
+
+      test('載入更多回來時清單已經換成另一個產業 → 不把那一頁接在後面', () async {
+        final firstPage = await loadSixty();
+        final keep = firstPage.first;
+        when(
+          () => mockDb.getSymbolsByIndustry('半導體業'),
+        ).thenAnswer((_) async => {keep});
+        final secondPage = holdListLoads(
+          (symbols) => symbols.any((s) => !firstPage.contains(s)),
+        );
+        final notifier = container.read(scanProvider.notifier);
+
+        final more = notifier.loadMore();
+        await notifier.setIndustryFilter('半導體業');
+        await pumpEventQueue();
+        expect(symbols(), [keep]);
+
+        secondPage.complete();
+        await more;
+
+        expect(symbols(), [keep]);
+        expect(state().hasMore, isFalse);
+        expect(state().isLoadingMore, isFalse);
+      });
+
+      test('整頁重新載入還沒回來時捲到底 → 不讀下一頁，回來後是重新載入的第一頁', () async {
+        final before = await loadSixty();
+        // 重新載入讀到的是另一批（代號 2000 起）
+        when(
+          () => mockAnalysisRepo.findLatestAnalyses(horizon: Horizon.long),
+        ).thenAnswer(
+          (_) async => (
+            targetDate: testDate,
+            analyses: [
+              for (var i = 0; i < 60; i++)
+                createAnalysis(symbol: '${2000 + i}', score: 90 - i * 0.5),
+            ],
+          ),
+        );
+        final notifier = container.read(scanProvider.notifier);
+        final listLoads = holdListLoads((_) => true);
+
+        final reload = notifier.loadData();
+        await pumpEventQueue();
+        unawaited(notifier.loadMore());
+        await pumpEventQueue();
+        expect(state().isLoadingMore, isFalse);
+
+        listLoads.complete();
+        await reload;
+        await pumpEventQueue();
+
+        expect(state().stocks, hasLength(50));
+        expect(symbols().toSet().intersection(before), isEmpty);
+        expect(state().hasMore, isTrue);
+      });
+
+      /// 第二頁的讀取停住，放行後失敗
+      Completer<void> holdSecondPageThenFail(Set<String> firstPage) {
+        final gate = Completer<void>();
+        when(
+          () => mockCachedDb.loadScanData(
+            symbols: any(named: 'symbols'),
+            analysisDate: any(named: 'analysisDate'),
+            historyStart: any(named: 'historyStart'),
+          ),
+        ).thenAnswer((inv) async {
+          final symbols = inv.namedArguments[#symbols] as List<String>;
+          if (symbols.any((s) => !firstPage.contains(s))) {
+            await gate.future;
+            throw Exception('db locked');
+          }
+          return emptyScanData;
+        });
+        return gate;
+      }
+
+      test('載入更多失敗、清單沒換 → 顯示錯誤，清單不動', () async {
+        final firstPage = await loadSixty();
+        final secondPage = holdSecondPageThenFail(firstPage);
+
+        final more = container.read(scanProvider.notifier).loadMore();
+        secondPage.complete();
+        await more;
+
+        expect(state().error, isNotNull);
+        expect(state().isLoadingMore, isFalse);
+        expect(symbols().toSet(), firstPage);
+      });
+
+      test('載入更多失敗、但清單已經換成另一個產業 → 不顯示那一次的錯誤', () async {
+        final firstPage = await loadSixty();
+        final keep = firstPage.first;
+        when(
+          () => mockDb.getSymbolsByIndustry('半導體業'),
+        ).thenAnswer((_) async => {keep});
+        final secondPage = holdSecondPageThenFail(firstPage);
+        final notifier = container.read(scanProvider.notifier);
+
+        final more = notifier.loadMore();
+        await notifier.setIndustryFilter('半導體業');
+        await pumpEventQueue();
+        secondPage.complete();
+        await more;
+
+        expect(state().error, isNull);
+        expect(state().isLoadingMore, isFalse);
+        expect(symbols(), [keep]);
+      });
+
+      group('選產業時前置的查詢失敗 → 不停在切換中：顯示錯誤、可以重試', () {
+        void expectErrorShown() {
+          expect(state().stocks, isEmpty);
+          expect(state().error, isNotNull);
+          expect(state().isFiltering, isFalse);
+          expect(state().isLoading, isFalse);
+        }
+
+        test('查產業名單失敗；重試（整頁重新載入）時查得到 → 清單是選的那個產業、錯誤清掉', () async {
+          final firstPage = await loadSixty();
+          final keep = firstPage.first;
+          var fails = true;
+          when(() => mockDb.getSymbolsByIndustry('半導體業')).thenAnswer(
+            (_) async => fails ? throw Exception('db locked') : {keep},
+          );
+          final notifier = container.read(scanProvider.notifier);
+
+          await notifier.setIndustryFilter('半導體業');
+          await pumpEventQueue();
+
+          expectErrorShown();
+
+          fails = false;
+          await notifier.loadData();
+
+          expect(state().industryFilter, '半導體業');
+          expect(symbols(), [keep]);
+          expect(state().error, isNull);
+        });
+
+        test('查產業名單失敗後改選別的產業 → 一選就不再顯示那次的錯誤，查到後是後選的清單', () async {
+          final firstPage = await loadSixty();
+          final keep = firstPage.first;
+          when(
+            () => mockDb.getSymbolsByIndustry('半導體業'),
+          ).thenAnswer((_) async => throw Exception('db locked'));
+          final second = Completer<Set<String>>();
+          when(
+            () => mockDb.getSymbolsByIndustry('金融業'),
+          ).thenAnswer((_) => second.future);
+          final notifier = container.read(scanProvider.notifier);
+          await notifier.setIndustryFilter('半導體業');
+          await pumpEventQueue();
+          expect(state().error, isNotNull);
+
+          final switching = notifier.setIndustryFilter('金融業');
+
+          expect(state().error, isNull);
+          expect(state().isFiltering, isTrue);
+
+          second.complete({keep});
+          await switching;
+          await pumpEventQueue();
+
+          expect(symbols(), [keep]);
+          expect(state().error, isNull);
+        });
+
+        test('先選的產業查詢失敗、但之後已經選了別的 → 由後選的收尾，不顯示錯誤', () async {
+          final firstPage = await loadSixty();
+          final keep = firstPage.first;
+          final slow = Completer<Set<String>>();
+          when(
+            () => mockDb.getSymbolsByIndustry('半導體業'),
+          ).thenAnswer((_) => slow.future);
+          when(
+            () => mockDb.getSymbolsByIndustry('金融業'),
+          ).thenAnswer((_) async => {keep});
+          final notifier = container.read(scanProvider.notifier);
+
+          final first = notifier.setIndustryFilter('半導體業');
+          await notifier.setIndustryFilter('金融業');
+          await pumpEventQueue();
+          slow.completeError(Exception('db locked'));
+          await first;
+          await pumpEventQueue();
+
+          expect(state().industryFilter, '金融業');
+          expect(symbols(), [keep]);
+          expect(state().error, isNull);
+        });
+
+        test('查產業名單失敗時整頁重新載入還沒回來 → 也不停在載入中', () async {
+          await loadSixty();
+          when(
+            () => mockDb.getSymbolsByIndustry('半導體業'),
+          ).thenAnswer((_) async => throw Exception('db locked'));
+          final notifier = container.read(scanProvider.notifier);
+          final listLoads = holdListLoads((_) => true);
+
+          final reload = notifier.loadData();
+          await pumpEventQueue();
+          await notifier.setIndustryFilter('半導體業');
+          listLoads.complete();
+          await reload;
+          await pumpEventQueue();
+
+          expectErrorShown();
+        });
+
+        test('讀訊號原因失敗（已套用訊號篩選時選產業）', () async {
+          final firstPage = await loadSixty();
+          when(
+            () => mockCachedDb.getReasonsBatch(any(), any()),
+          ).thenAnswer((_) async => {});
+          final notifier = container.read(scanProvider.notifier);
+          await notifier.setFilter(ScanFilter.institutionalBuyStreak);
+          await pumpEventQueue();
+          when(
+            () => mockDb.getSymbolsByIndustry('半導體業'),
+          ).thenAnswer((_) async => {firstPage.first});
+          when(
+            () => mockCachedDb.getReasonsBatch(any(), any()),
+          ).thenAnswer((_) async => throw Exception('db locked'));
+
+          await notifier.setIndustryFilter('半導體業');
+          await pumpEventQueue();
+
+          expectErrorShown();
+        });
+      });
+
+      for (final (what, startEarlier) in [
+        ('載入更多', (ScanNotifier n) => unawaited(n.loadMore())),
+        ('先前切換排序的結果', (ScanNotifier n) => n.setSort(ScanSort.scoreAsc)),
+      ]) {
+        test('選了產業、名單還沒查回來時$what回來 → 清單維持空的、仍在切換中', () async {
+          final firstPage = await loadSixty();
+          final keep = firstPage.first;
+          final industry = Completer<Set<String>>();
+          when(
+            () => mockDb.getSymbolsByIndustry('半導體業'),
+          ).thenAnswer((_) => industry.future);
+          final notifier = container.read(scanProvider.notifier);
+          final listLoads = holdListLoads((_) => true);
+
+          startEarlier(notifier);
+          await pumpEventQueue();
+          unawaited(notifier.setIndustryFilter('半導體業'));
+          await pumpEventQueue();
+          listLoads.complete();
+          await pumpEventQueue();
+
+          expect(state().stocks, isEmpty);
+          expect(state().isFiltering, isTrue);
+          expect(state().isLoadingMore, isFalse);
+
+          industry.complete({keep});
+          await pumpEventQueue();
+
+          expect(symbols(), [keep]);
+          expect(state().totalCount, 1);
+          expect(state().isFiltering, isFalse);
+        });
+      }
+    });
+
     test('setIndustryFilter race condition: latest call wins', () async {
       setupLoadDataDefaults(
         analyses: [createAnalysis(symbol: '2330', score: 85)],

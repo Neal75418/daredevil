@@ -15,11 +15,15 @@ class UpcomingEventsSection extends StatelessWidget {
   const UpcomingEventsSection({
     super.key,
     required this.events,
+    required this.stockNames,
     this.onEventTap,
     this.direction = Axis.horizontal,
   });
 
   final List<StockEventEntry> events;
+
+  /// 代號 → 股名，標題要補股名時用（見 [eventDisplayTitle]）
+  final Map<String, String> stockNames;
   final void Function(StockEventEntry event)? onEventTap;
   final Axis direction;
 
@@ -70,6 +74,7 @@ class UpcomingEventsSection extends StatelessWidget {
                         itemBuilder: (context, index) {
                           return _UpcomingEventCard(
                             event: events[index],
+                            title: eventDisplayTitle(events[index], stockNames),
                             onTap: () => onEventTap?.call(events[index]),
                           );
                         },
@@ -86,6 +91,7 @@ class UpcomingEventsSection extends StatelessWidget {
                         for (final event in events)
                           _UpcomingEventCard(
                             event: event,
+                            title: eventDisplayTitle(event, stockNames),
                             onTap: () => onEventTap?.call(event),
                             fullWidth: true,
                           ),
@@ -102,11 +108,15 @@ class UpcomingEventsSection extends StatelessWidget {
 class _UpcomingEventCard extends StatelessWidget {
   const _UpcomingEventCard({
     required this.event,
+    required this.title,
     this.onTap,
     this.fullWidth = false,
   });
 
   final StockEventEntry event;
+
+  /// 顯示用的標題（補過股名的）
+  final String title;
   final VoidCallback? onTap;
 
   /// true＝直列模式：卡片吃滿欄寬、高度自適應（標題不用 Expanded）
@@ -124,7 +134,7 @@ class _UpcomingEventCard extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: event.title,
+      label: title,
       onTap: onTap,
       child: GestureDetector(
         onTap: onTap,
@@ -166,7 +176,7 @@ class _UpcomingEventCard extends StatelessWidget {
               const SizedBox(height: DesignTokens.spacing6),
               if (fullWidth) ...[
                 Text(
-                  event.title,
+                  title,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w500,
                   ),
@@ -188,7 +198,7 @@ class _UpcomingEventCard extends StatelessWidget {
               ] else
                 Expanded(
                   child: Text(
-                    event.title,
+                    title,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: FontWeight.w500,
                     ),

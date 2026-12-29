@@ -38,6 +38,16 @@ enum WatchlistGroup {
       'watchlist.group${name[0].toUpperCase()}${name.substring(1)}'.tr();
 }
 
+/// 分組檢視裡「這一組收合著」存檔用的 key，重開 App 後要認得同一組
+abstract final class WatchlistGroupKey {
+  static String status(WatchlistStatus status) => 'status:${status.name}';
+
+  static String trend(WatchlistTrend trend) => 'trend:${trend.name}';
+
+  /// 自訂分組用 id：改名後還是同一組。[groupId] 為 null＝「未分組」
+  static String category(int? groupId) => 'category:${groupId ?? 'ungrouped'}';
+}
+
 /// 狀態分類（用於分組）
 enum WatchlistStatus {
   signal('🔥'),

@@ -14,6 +14,7 @@ import 'package:daredevil/core/utils/quarterly_filing_calendar.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/dao/quarterly_report_dao.dart';
 import 'package:daredevil/presentation/providers/quarterly_report_overview_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
@@ -241,7 +242,17 @@ class _QuarterlyReportOverviewScreenState
     final isWatched = watchlistSymbols.contains(row.symbol);
 
     return InkWell(
-      onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
+      onTap: () {
+        // 瀏覽脈絡＝篩選、排序後畫面上的順序
+        ref.read(stockBrowsingContextProvider.notifier).set([
+          for (final r
+              in ref
+                  .read(quarterlyReportOverviewProvider)
+                  .visibleRows(watchlistSymbols))
+            r.symbol,
+        ]);
+        context.push(AppRoutes.stockDetail(row.symbol));
+      },
       child: StockTableRow(
         name: StockNameTags(
           symbol: row.symbol,

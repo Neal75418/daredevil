@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:daredevil/core/constants/pagination.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
@@ -43,6 +44,7 @@ class WatchlistState {
     this.error,
     this.sort = WatchlistSort.addedDesc,
     this.group = WatchlistGroup.none,
+    this.collapsedGroups = const {},
     this.searchQuery = '',
     this.isLoadingMore = false,
     this.hasMore = true,
@@ -61,6 +63,7 @@ class WatchlistState {
     required this.error,
     required this.sort,
     required this.group,
+    required this.collapsedGroups,
     required this.searchQuery,
     required this.isLoadingMore,
     required this.hasMore,
@@ -91,10 +94,27 @@ class WatchlistState {
   final String? error;
   final WatchlistSort sort;
   final WatchlistGroup group;
+
+  /// 分組檢視裡收合著的組（key 見 [WatchlistGroupKey]）
+  final Set<String> collapsedGroups;
   final String searchQuery;
 
   /// 有沒有輸入搜尋的字；只打空白不算，跟篩選同一個標準
   bool get hasSearchQuery => SearchText.normalize(searchQuery).isNotEmpty;
+
+  /// 這一組現在是不是收合著。搜尋中一律展開：收合的組裡有符合的股票時，
+  /// 看起來會像沒找到
+  bool isGroupCollapsed(String key) =>
+      !hasSearchQuery && collapsedGroups.contains(key);
+
+  /// 自訂分組檢視裡名稱是 [bucketName] 的那一組的收合 key；不在 [groups]
+  /// 裡的是「未分組」
+  String categoryGroupKey(String bucketName) {
+    for (final g in groups) {
+      if (g.name == bucketName) return WatchlistGroupKey.category(g.id);
+    }
+    return WatchlistGroupKey.category(null);
+  }
 
   /// 是否正在載入更多（無限滾動）
   final bool isLoadingMore;
@@ -228,6 +248,7 @@ class WatchlistState {
     Object? error = sentinel,
     WatchlistSort? sort,
     WatchlistGroup? group,
+    Set<String>? collapsedGroups,
     String? searchQuery,
     bool? isLoadingMore,
     bool? hasMore,
@@ -252,6 +273,7 @@ class WatchlistState {
       error: newError,
       sort: sort ?? this.sort,
       group: group ?? this.group,
+      collapsedGroups: collapsedGroups ?? this.collapsedGroups,
       searchQuery: newSearchQuery,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       hasMore: hasMore ?? this.hasMore,
@@ -270,8 +292,22 @@ class WatchlistState {
 // 自選股 Notifier
 // ==================================================
 
+// 檢視偏好的 SharedPreferences key
+const _keySort = 'watchlist_sort';
+const _keyGroup = 'watchlist_group';
+const _keyCollapsedGroups = 'watchlist_collapsed_groups';
+
 class WatchlistNotifier extends Notifier<WatchlistState> {
   var _active = true;
+
+  /// 還原上次的排序、分組方式與收合的分組；只做一次，之後以 state 為準。
+  /// 排在第一次 [loadData] 的最前面，頁面還不能操作時就做完，所以不處理
+  /// 「還原到一半使用者先選了」
+  Future<void>? _viewPrefsRestore;
+
+  /// 存檔一筆接一筆寫：各自去拿 SharedPreferences 的話，第一次拿的那一筆
+  /// 會比後面的晚拿到，連按兩次時舊的值反而最後寫進去
+  Future<void> _viewPrefsWrites = Future.value();
 
   /// load generation guard(2026-07-30 審查):dataUpdateEpoch listener 與
   /// pull-to-refresh 可並發觸發 loadData,先發慢完成者會以舊資料覆蓋新
@@ -283,6 +319,7 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
     _active = true;
     ref.onDispose(() => _active = false);
     _pendingAdds = {};
+    _viewPrefsRestore = null;
 
     // M6 fix：runUpdate 完成後 bump dataUpdateEpoch；自選畫面開著時自動
     // reload 拿到新分析 / 警示 / 法人，否則使用者切離再回來才會看到。
@@ -311,6 +348,10 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
+      // 排在讀資料庫之前：清單第一次出現時就是上次的排序與分組
+      await (_viewPrefsRestore ??= _restoreViewPrefs());
+      if (!_active) return;
+
       final dateCtx = DateContext.now();
       final analysisRepo = ref.read(analysisRepositoryProvider);
 
@@ -527,11 +568,43 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
     return null;
   }
 
+  /// 讀回上次的排序、分組方式與收合的分組。讀不到或值不認得的用目前的值
+  Future<void> _restoreViewPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_active) return;
+      final collapsed = prefs.getStringList(_keyCollapsedGroups);
+      // 清單這時還沒讀進來，不用重排：讀進來時照 state.sort 排
+      state = state.copyWith(
+        sort: WatchlistSort.values.asNameMap()[prefs.getString(_keySort)],
+        group: WatchlistGroup.values.asNameMap()[prefs.getString(_keyGroup)],
+        collapsedGroups: collapsed == null ? null : Set.unmodifiable(collapsed),
+      );
+    } catch (e) {
+      AppLogger.warning('WatchlistNotifier', '讀取自選頁的排序與分組失敗', e);
+    }
+  }
+
+  /// 把一項檢視偏好寫進存檔；寫不進去（拋出或回報沒寫成）只記錄，畫面上的
+  /// 選擇照樣生效
+  void _saveViewPref(Future<bool> Function(SharedPreferences prefs) write) {
+    _viewPrefsWrites = _viewPrefsWrites.then((_) async {
+      try {
+        if (!await write(await SharedPreferences.getInstance())) {
+          AppLogger.warning('WatchlistNotifier', '儲存自選頁的排序與分組失敗');
+        }
+      } catch (e) {
+        AppLogger.warning('WatchlistNotifier', '儲存自選頁的排序與分組失敗', e);
+      }
+    });
+  }
+
   /// 設定排序選項
   void setSort(WatchlistSort sort) {
     if (state.sort == sort) return;
     final sortedItems = _sortItems(state.items, sort);
     state = state.copyWith(sort: sort, items: sortedItems);
+    _saveViewPref((prefs) => prefs.setString(_keySort, sort.name));
   }
 
   /// 依目前的即時報價重新排序(只在依漲跌幅排序時有作用)。畫面在變為可見
@@ -547,6 +620,17 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
   /// 設定分組選項
   void setGroup(WatchlistGroup group) {
     state = state.copyWith(group: group);
+    _saveViewPref((prefs) => prefs.setString(_keyGroup, group.name));
+  }
+
+  /// 收合或展開分組檢視裡的一組（[key] 見 [WatchlistGroupKey]）
+  void toggleGroupCollapsed(String key) {
+    final collapsed = {...state.collapsedGroups};
+    if (!collapsed.remove(key)) collapsed.add(key);
+    state = state.copyWith(collapsedGroups: Set.unmodifiable(collapsed));
+    _saveViewPref(
+      (prefs) => prefs.setStringList(_keyCollapsedGroups, collapsed.toList()),
+    );
   }
 
   // ==================================================

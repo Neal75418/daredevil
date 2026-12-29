@@ -11,11 +11,15 @@ class EventListTile extends StatelessWidget {
   const EventListTile({
     super.key,
     required this.event,
+    required this.stockNames,
     this.onTap,
     this.onDelete,
   });
 
   final StockEventEntry event;
+
+  /// 代號 → 股名，標題要補股名時用（見 [eventDisplayTitle]）
+  final Map<String, String> stockNames;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
 
@@ -25,6 +29,7 @@ class EventListTile extends StatelessWidget {
     final type = EventType.fromValue(event.eventType);
     // 左框（solid）走主題調和色；icon 底 tint 維持 .color@0.15（守門組合）
     final color = type.colorFor(theme.brightness);
+    final title = eventDisplayTitle(event, stockNames);
 
     return Dismissible(
       key: ValueKey(event.id),
@@ -43,7 +48,7 @@ class EventListTile extends StatelessWidget {
       ),
       child: Semantics(
         button: true,
-        label: event.title,
+        label: title,
         onTap: onTap,
         child: GestureDetector(
           onTap: onTap,
@@ -111,7 +116,7 @@ class EventListTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        event.title,
+                        title,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w500,
                         ),

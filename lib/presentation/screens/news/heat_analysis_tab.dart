@@ -14,6 +14,7 @@ import 'package:daredevil/domain/services/news/heat_calculator.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
 import 'package:daredevil/presentation/providers/news_heat_provider.dart';
 import 'package:daredevil/presentation/providers/news_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/warning_badge.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
@@ -73,6 +74,7 @@ class _HeatAnalysisTabState extends ConsumerState<HeatAnalysisTab> {
               return a.symbol.compareTo(b.symbol);
             });
         }
+        final focusSymbols = [for (final s in stocks) s.symbol];
         return RefreshIndicator(
           onRefresh: () => ref.refresh(newsHeatProvider.future),
           child: ListView(
@@ -139,6 +141,7 @@ class _HeatAnalysisTabState extends ConsumerState<HeatAnalysisTab> {
                   priceChange: data.priceChangeBySymbol[s.symbol],
                   warning: data.warningBySymbol[s.symbol],
                   surgeReliable: data.surgeReliable,
+                  listSymbols: focusSymbols,
                 ),
             ],
           ),
@@ -243,7 +246,11 @@ class _FocusStockTile extends StatelessWidget {
     this.priceChange,
     this.warning,
     this.surgeReliable = false,
+    required this.listSymbols,
   });
+
+  /// 焦點股清單目前由上到下的代號，點進個股頁時當作上一檔／下一檔的順序
+  final List<String> listSymbols;
 
   final StockHeat heat;
   final String? name;
@@ -326,7 +333,8 @@ class _FocusStockTile extends StatelessWidget {
             const Icon(Icons.chevron_right),
           ],
         ),
-        onTap: () => _openStockDetail(context, heat.symbol),
+        onTap: () =>
+            _openStockDetail(context, heat.symbol, listSymbols: listSymbols),
       ),
     );
   }
@@ -443,10 +451,18 @@ class _ModeBadge extends StatelessWidget {
   }
 }
 
-Future<void> _openStockDetail(BuildContext context, String symbol) async {
+/// [listSymbols]＝點的那一列所在清單由上到下的代號；題材小標籤不是清單，不給
+Future<void> _openStockDetail(
+  BuildContext context,
+  String symbol, {
+  List<String>? listSymbols,
+}) async {
   // 照 news_screen.dart 既有慣例（AppRoutes.stockDetail + context.push）。
   // 返回後重讀自選∪持股：個股頁可能加入或移除了自選，新聞頁「自選」篩選要跟上
   final container = ProviderScope.containerOf(context, listen: false);
+  if (listSymbols != null) {
+    container.read(stockBrowsingContextProvider.notifier).set(listSymbols);
+  }
   await context.push(AppRoutes.stockDetail(symbol));
   await container.read(newsProvider.notifier).reloadMySymbols();
 }

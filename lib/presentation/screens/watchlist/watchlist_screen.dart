@@ -216,19 +216,26 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
   ///
   /// 分組檢視（狀態/趨勢/自訂）按「enum 宣告序逐桶攤平」，與
   /// [_buildGroupedList] 的渲染順序一致（審查發現：直接用
-  /// filteredItems 會讓分組模式下的鄰居對不上畫面）。
+  /// filteredItems 會讓分組模式下的鄰居對不上畫面）；收合著的組畫面上
+  /// 看不到成員，不算在內。
   void _openStockDetail(String symbol) {
     final state = ref.read(watchlistProvider);
     final ordered = switch (state.group) {
       WatchlistGroup.none => state.filteredItems,
       WatchlistGroup.status => [
-        for (final g in WatchlistStatus.values) ...?state.groupedByStatus[g],
+        for (final g in WatchlistStatus.values)
+          if (!state.isGroupCollapsed(WatchlistGroupKey.status(g)))
+            ...?state.groupedByStatus[g],
       ],
       WatchlistGroup.trend => [
-        for (final g in WatchlistTrend.values) ...?state.groupedByTrend[g],
+        for (final g in WatchlistTrend.values)
+          if (!state.isGroupCollapsed(WatchlistGroupKey.trend(g)))
+            ...?state.groupedByTrend[g],
       ],
       WatchlistGroup.category => [
-        for (final bucket in state.groupedByCategory.values) ...bucket,
+        for (final MapEntry(key: name, value: bucket)
+            in state.groupedByCategory.entries)
+          if (!state.isGroupCollapsed(state.categoryGroupKey(name))) ...bucket,
       ],
     };
     ref.read(stockBrowsingContextProvider.notifier).set([
@@ -621,25 +628,26 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
         list = _buildFlatList(state, showLimitMarkers);
       case WatchlistGroup.status:
         list = _buildGroupedList(
+          state: state,
           groupValues: WatchlistStatus.values,
           grouped: state.groupedByStatus,
           getIcon: (s) => s.icon,
           getLabel: (s) => s.label,
+          getKey: WatchlistGroupKey.status,
           showLimitMarkers: showLimitMarkers,
         );
       case WatchlistGroup.trend:
         list = _buildGroupedList(
+          state: state,
           groupValues: WatchlistTrend.values,
           grouped: state.groupedByTrend,
           getIcon: (t) => t.icon,
           getLabel: (t) => t.label,
+          getKey: WatchlistGroupKey.trend,
           showLimitMarkers: showLimitMarkers,
         );
       case WatchlistGroup.category:
-        list = _buildCategoryGroupedList(
-          state.groupedByCategory,
-          showLimitMarkers,
-        );
+        list = _buildCategoryGroupedList(state, showLimitMarkers);
     }
 
     return AnimatedSwitcher(
@@ -747,44 +755,75 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
   }
 
   Widget _buildGroupedList<T extends Enum>({
+    required WatchlistState state,
     required List<T> groupValues,
     required Map<T, List<WatchlistItemData>> grouped,
     required String Function(T) getIcon,
     required String Function(T) getLabel,
+    required String Function(T) getKey,
     required bool showLimitMarkers,
   }) {
     return CustomScrollView(
       slivers: [
         for (final group in groupValues)
-          if (grouped[group]!.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: WatchlistGroupHeader(
-                icon: getIcon(group),
-                title: getLabel(group),
-                count: grouped[group]!.length,
-              ),
+          if (grouped[group]!.isNotEmpty)
+            ..._buildGroupSlivers(
+              state: state,
+              collapseKey: getKey(group),
+              icon: getIcon(group),
+              title: getLabel(group),
+              items: grouped[group]!,
+              showLimitMarkers: showLimitMarkers,
             ),
-            SliverList.builder(
-              itemCount: grouped[group]!.length,
-              itemBuilder: (_, i) {
-                final item = grouped[group]![i];
-                return _withLive(
-                  item,
-                  (live) => WatchlistStockItem(
-                    item: item,
-                    index: i,
-                    showLimitMarkers: showLimitMarkers,
-                    live: live,
-                    onView: () => _openStockDetail(item.symbol),
-                    onRemove: () => _removeFromWatchlist(item.symbol),
-                    onLongPress: () => _showStockPreview(item),
-                  ),
-                );
-              },
-            ),
-          ],
       ],
     );
+  }
+
+  /// 一組＝可點的標題＋成員；收合著時只有標題
+  List<Widget> _buildGroupSlivers({
+    required WatchlistState state,
+    required String collapseKey,
+    required String icon,
+    required String title,
+    required List<WatchlistItemData> items,
+    required bool showLimitMarkers,
+  }) {
+    final collapsed = state.isGroupCollapsed(collapseKey);
+    return [
+      SliverToBoxAdapter(
+        child: WatchlistGroupHeader(
+          icon: icon,
+          title: title,
+          count: items.length,
+          collapsed: collapsed,
+          // 搜尋中一律展開（見 isGroupCollapsed），點了也不會有變化
+          onToggle: state.hasSearchQuery
+              ? null
+              : () => ref
+                    .read(watchlistProvider.notifier)
+                    .toggleGroupCollapsed(collapseKey),
+        ),
+      ),
+      if (!collapsed)
+        SliverList.builder(
+          itemCount: items.length,
+          itemBuilder: (_, i) {
+            final item = items[i];
+            return _withLive(
+              item,
+              (live) => WatchlistStockItem(
+                item: item,
+                index: i,
+                showLimitMarkers: showLimitMarkers,
+                live: live,
+                onView: () => _openStockDetail(item.symbol),
+                onRemove: () => _removeFromWatchlist(item.symbol),
+                onLongPress: () => _showStockPreview(item),
+              ),
+            );
+          },
+        ),
+    ];
   }
 
   /// 自訂分組清單（key 為分組名稱，含末端「未分組」桶）
@@ -793,39 +832,21 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
   /// 不是 enum。沿用相同的 header（folder emoji）結構，只渲染
   /// 有成員的桶。Map 已由 provider 依 sortOrder 保序，未分組在最後。
   Widget _buildCategoryGroupedList(
-    Map<String, List<WatchlistItemData>> grouped,
+    WatchlistState state,
     bool showLimitMarkers,
   ) {
     return CustomScrollView(
       slivers: [
-        for (final entry in grouped.entries)
-          if (entry.value.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: WatchlistGroupHeader(
-                icon: '📁',
-                title: entry.key,
-                count: entry.value.length,
-              ),
+        for (final entry in state.groupedByCategory.entries)
+          if (entry.value.isNotEmpty)
+            ..._buildGroupSlivers(
+              state: state,
+              collapseKey: state.categoryGroupKey(entry.key),
+              icon: '📁',
+              title: entry.key,
+              items: entry.value,
+              showLimitMarkers: showLimitMarkers,
             ),
-            SliverList.builder(
-              itemCount: entry.value.length,
-              itemBuilder: (_, i) {
-                final item = entry.value[i];
-                return _withLive(
-                  item,
-                  (live) => WatchlistStockItem(
-                    item: item,
-                    index: i,
-                    showLimitMarkers: showLimitMarkers,
-                    live: live,
-                    onView: () => _openStockDetail(item.symbol),
-                    onRemove: () => _removeFromWatchlist(item.symbol),
-                    onLongPress: () => _showStockPreview(item),
-                  ),
-                );
-              },
-            ),
-          ],
       ],
     );
   }

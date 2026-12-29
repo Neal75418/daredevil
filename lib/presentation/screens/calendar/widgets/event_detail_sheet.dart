@@ -19,21 +19,34 @@ import 'package:daredevil/presentation/widgets/app_bottom_sheet.dart';
 void showEventDetailSheet(
   BuildContext context,
   StockEventEntry event, {
+  required Map<String, String> stockNames,
   VoidCallback? onDelete,
 }) {
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => EventDetailSheet(event: event, onDelete: onDelete),
+    builder: (context) => EventDetailSheet(
+      event: event,
+      stockNames: stockNames,
+      onDelete: onDelete,
+    ),
   );
 }
 
 /// 事件詳情
 class EventDetailSheet extends ConsumerStatefulWidget {
-  const EventDetailSheet({super.key, required this.event, this.onDelete});
+  const EventDetailSheet({
+    super.key,
+    required this.event,
+    required this.stockNames,
+    this.onDelete,
+  });
 
   final StockEventEntry event;
+
+  /// 代號 → 股名，標題要補股名時用（見 [eventDisplayTitle]）
+  final Map<String, String> stockNames;
   final VoidCallback? onDelete;
 
   @override
@@ -158,7 +171,7 @@ class _EventDetailSheetState extends ConsumerState<EventDetailSheet> {
 
           // 標題
           Text(
-            event.title,
+            eventDisplayTitle(event, widget.stockNames),
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.bold,
             ),

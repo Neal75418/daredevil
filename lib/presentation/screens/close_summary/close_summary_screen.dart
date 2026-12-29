@@ -13,6 +13,7 @@ import 'package:daredevil/domain/services/close_summary/close_summary_builder.da
 import 'package:daredevil/domain/services/close_summary/throttle.dart';
 import 'package:daredevil/presentation/providers/close_summary_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/screens/close_summary/close_summary_row_tile.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
@@ -37,6 +38,15 @@ class _CloseSummaryScreenState extends ConsumerState<CloseSummaryScreen> {
         if (mounted) ref.invalidate(closeSummaryProvider);
       });
     }
+  }
+
+  /// 設定瀏覽脈絡（各段的列由上到下）後開個股頁，個股頁才有上一檔／下一檔
+  void _openStockDetail(CloseSummary summary, String symbol) {
+    ref.read(stockBrowsingContextProvider.notifier).set([
+      for (final section in summary.sections)
+        for (final row in section.rows) row.symbol,
+    ]);
+    context.push(AppRoutes.stockDetail(symbol));
   }
 
   @override
@@ -81,7 +91,11 @@ class _CloseSummaryScreenState extends ConsumerState<CloseSummaryScreen> {
                 for (final section in summary.sections) ...[
                   const Divider(height: 1),
                   _SectionTitle(section: section),
-                  for (final row in section.rows) CloseSummaryRowTile(row: row),
+                  for (final row in section.rows)
+                    CloseSummaryRowTile(
+                      row: row,
+                      onTap: () => _openStockDetail(summary, row.symbol),
+                    ),
                 ],
                 const SizedBox(height: DesignTokens.spacing24),
               ],

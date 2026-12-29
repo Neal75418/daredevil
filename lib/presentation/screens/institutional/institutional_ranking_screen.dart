@@ -11,6 +11,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/database/dao/institutional_dao.dart';
 import 'package:daredevil/presentation/providers/institutional_ranking_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
@@ -205,7 +206,14 @@ class _InstitutionalRankingScreenState
         : PriceColors.downFor(theme.brightness);
 
     return InkWell(
-      onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
+      onTap: () {
+        // 瀏覽脈絡＝目前這個檢視的排行順序
+        ref.read(stockBrowsingContextProvider.notifier).set([
+          for (final r in ref.read(institutionalRankingProvider).visibleRows)
+            r.symbol,
+        ]);
+        context.push(AppRoutes.stockDetail(row.symbol));
+      },
       child: StockTableRow(
         leading: SizedBox(
           width: 28,

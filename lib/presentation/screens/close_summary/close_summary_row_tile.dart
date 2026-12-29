@@ -1,8 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
-import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/constants/close_summary_params.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
@@ -12,11 +10,16 @@ import 'package:daredevil/domain/services/close_summary/chip_checks.dart';
 import 'package:daredevil/domain/services/close_summary/holding_checks.dart';
 import 'package:daredevil/domain/services/close_summary/price_checks.dart';
 
-/// 收盤摘要的一列（一檔股票），點了進個股詳情
+/// 收盤摘要的一列（一檔股票），點了由 [onTap] 進個股詳情
 class CloseSummaryRowTile extends StatelessWidget {
-  const CloseSummaryRowTile({super.key, required this.row});
+  const CloseSummaryRowTile({
+    super.key,
+    required this.row,
+    required this.onTap,
+  });
 
   final CloseSummaryRow row;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +36,7 @@ class CloseSummaryRowTile extends StatelessWidget {
           ];
 
     return InkWell(
-      onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
+      onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: DesignTokens.spacing16,

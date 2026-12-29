@@ -185,7 +185,7 @@ void main() {
       final notifier = container.read(eventCalendarProvider.notifier);
       await notifier.init();
 
-      // upcoming 視窗＝fakeClock 今天（2026-02-15）起算
+      // upcoming 視窗＝fakeClock 今天（2026-02-15）的隔天起算
       final captured = verify(
         () => mockEventRepo.getEventsInRange(
           captureAny(),
@@ -196,7 +196,7 @@ void main() {
       var found = false;
       for (var i = 0; i < captured.length; i += 2) {
         final start = captured[i] as DateTime;
-        if (start == DateTime(2026, 2, 15)) {
+        if (start == DateTime(2026, 2, 16)) {
           expect(captured[i + 1], [
             '2330',
           ], reason: '未來14天清單必須套用相同的自選過濾（畫面一致性）');
@@ -229,7 +229,7 @@ void main() {
       var upcomingCalls = 0;
       Object? lastSymbols = 'sentinel';
       for (var i = 0; i < captured.length; i += 2) {
-        if (captured[i] == DateTime(2026, 2, 15)) {
+        if (captured[i] == DateTime(2026, 2, 16)) {
           upcomingCalls++;
           lastSymbols = captured[i + 1];
         }
@@ -650,7 +650,7 @@ void main() {
       container.read(dataUpdateEpochProvider.notifier).bump();
       await pumpEventQueue();
 
-      expect(loadedFrom, [DateTime(2026, 2), DateTime(2026, 2, 15)]);
+      expect(loadedFrom, [DateTime(2026, 2), DateTime(2026, 2, 16)]);
     });
 
     test('正在換到別的月份：重讀新的月份，不把畫面換回舊的', () async {
@@ -676,7 +676,8 @@ void main() {
   });
 
   group('換篩選與寫入之後的重讀', () {
-    final today = DateTime(2026, 2, 15);
+    // 「未來 14 天」那次查詢的起點：fakeClock 今天的隔天
+    final upcomingFrom = DateTime(2026, 2, 16);
     final date = DateTime(2026, 3, 5);
     Future<void> add(EventCalendarNotifier n) =>
         n.addEvent(eventDate: date, title: 'x');
@@ -738,7 +739,9 @@ void main() {
 
     for (final MapEntry(key: name, value: act) in writes.entries) {
       test('$name：「未來 14 天」跟著重讀', () async {
-        monthLoads((start) async => start == today ? [createEvent()] : []);
+        monthLoads(
+          (start) async => start == upcomingFrom ? [createEvent()] : [],
+        );
 
         await act(notifier);
 
@@ -748,8 +751,9 @@ void main() {
 
       test('$name：月份重讀失敗要拋，畫面才不會說成功；「未來 14 天」照樣重讀', () async {
         monthLoads(
-          (start) async =>
-              start == today ? [createEvent()] : throw Exception('DB error'),
+          (start) async => start == upcomingFrom
+              ? [createEvent()]
+              : throw Exception('DB error'),
         );
 
         await expectLater(act(notifier), throwsStateError);
@@ -761,8 +765,9 @@ void main() {
 
     test('只有「未來 14 天」重讀失敗：寫入算成功、不拋，畫面顯示錯誤', () async {
       monthLoads(
-        (start) async =>
-            start == today ? throw Exception('DB error') : <StockEventEntry>[],
+        (start) async => start == upcomingFrom
+            ? throw Exception('DB error')
+            : <StockEventEntry>[],
       );
 
       await add(notifier);
@@ -834,9 +839,9 @@ void main() {
       ).thenAnswer((inv) {
         final start = inv.positionalArguments[0] as DateTime;
         // 只有「2 月的月載入」（起始 2/1）走 completer；upcoming 範圍
-        // （起始＝今天 2/15，setFilter 會刷新）回空，避免互相卡死
+        // （起始＝明天 2/16，setFilter 會刷新）回空，避免互相卡死
         if (start == DateTime(2026, 2, 1)) return febCompleter.future;
-        if (start == DateTime(2026, 2, 15)) {
+        if (start == DateTime(2026, 2, 16)) {
           return Future.value(<StockEventEntry>[]);
         }
         return Future.value(marEvents); // 3 月：立即完成

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,6 +14,7 @@ import 'package:daredevil/domain/services/close_summary/price_checks.dart';
 import 'package:daredevil/domain/services/close_summary/throttle.dart';
 import 'package:daredevil/presentation/providers/close_summary_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/screens/close_summary/close_summary_screen.dart';
 import 'package:daredevil/presentation/screens/today/widgets/close_summary_entry_card.dart';
 
@@ -416,6 +418,48 @@ void main() {
     await tester.tap(find.textContaining('名2330'));
     await tester.pumpAndSettle();
     expect(router.state.matchedLocation, AppRoutes.stockDetail('2330'));
+  });
+
+  testWidgets('點一列 → 個股頁的上一檔／下一檔照各段由上到下的順序', (tester) async {
+    viewport(tester);
+    await pump(
+      tester,
+      _summary(
+        sections: [
+          CloseSummarySection(
+            isHoldings: true,
+            groupId: null,
+            groupName: null,
+            rows: [
+              _row('2454', holding: _holdingOf()),
+              _row('2603', holding: _holdingOf()),
+            ],
+          ),
+          CloseSummarySection(
+            isHoldings: false,
+            groupId: 1,
+            groupName: '半導體',
+            rows: [_row('2330', groupId: 1, groupName: '半導體')],
+          ),
+          _ungrouped([_row('1101'), _row('2317')]),
+        ],
+      ),
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CloseSummaryScreen)),
+    );
+
+    await tester.tap(find.textContaining('名1101'));
+    await tester.pumpAndSettle();
+
+    expect(router.state.matchedLocation, AppRoutes.stockDetail('1101'));
+    expect(container.read(stockBrowsingContextProvider), [
+      '2454',
+      '2603',
+      '2330',
+      '1101',
+      '2317',
+    ]);
   });
 
   testWidgets('沒有價格資料 → 空狀態', (tester) async {

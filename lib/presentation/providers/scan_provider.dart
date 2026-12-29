@@ -77,6 +77,10 @@ class ScanState {
   /// 是否還有更多項目可載入
   final bool hasMore;
 
+  /// 有沒有套用訊號或產業篩選
+  bool get hasActiveFilter =>
+      filter != ScanFilter.all || industryFilter != null;
+
   /// 符合目前篩選條件的項目總數
   final int totalCount;
 
@@ -402,8 +406,11 @@ class ScanNotifier extends Notifier<ScanState> {
 
   /// 載入更多項目（無限捲動）
   Future<void> loadMore() async {
+    // 整頁重新載入中不讀下一頁：畫面上還是舊清單，讀回來時已經換成新的
+    if (state.isLoading) return;
     if (state.isLoadingMore || !state.hasMore || _dateCtx == null) return;
 
+    final seq = _reloadSeq;
     state = state.copyWith(isLoadingMore: true);
 
     try {
@@ -420,6 +427,12 @@ class ScanNotifier extends Notifier<ScanState> {
 
       final newItems = await _loadItemsForAnalyses(nextPageAnalyses);
 
+      // 讀這一頁的期間開始了新的一輪（切換篩選、排序、產業，或重新載入）：不接上去
+      if (seq != _reloadSeq) {
+        state = state.copyWith(isLoadingMore: false);
+        return;
+      }
+
       state = state.copyWith(
         stocks: [...state.stocks, ...newItems],
         isLoadingMore: false,
@@ -427,10 +440,10 @@ class ScanNotifier extends Notifier<ScanState> {
       );
     } catch (e) {
       AppLogger.warning('ScanNotifier', '載入更多失敗', e);
-      state = state.copyWith(
-        isLoadingMore: false,
-        error: ErrorDisplay.message(e),
-      );
+      // 清單已經換掉的話，這一頁的失敗跟畫面上的清單無關，不顯示
+      state = seq == _reloadSeq
+          ? state.copyWith(isLoadingMore: false, error: ErrorDisplay.message(e))
+          : state.copyWith(isLoadingMore: false);
     }
   }
 
@@ -456,27 +469,45 @@ class ScanNotifier extends Notifier<ScanState> {
     if (industry == state.industryFilter) return;
 
     final seq = ++_industryFilterSeq;
+    // 清單從這裡就清空了：還沒回來的載入這一刻起作廢，不等下面查完產業名單
+    _reloadSeq++;
 
-    // 先更新 UI 狀態，避免連點時重複觸發
+    // 先更新 UI 狀態，避免連點時重複觸發。上一次留下的錯誤一起清掉：
+    // 錯誤排在切換中的前面顯示，不清的話切換時看到的還是那個錯誤
     state = state.copyWith(
       industryFilter: industry,
       clearIndustryFilter: industry == null,
       isFiltering: true,
       stocks: [],
+      error: null,
     );
 
-    if (industry != null) {
-      final symbols = await _db.getSymbolsByIndustry(industry);
-      // 防護 race condition：async 完成後確認序號未變
-      if (seq != _industryFilterSeq) return;
-      _industrySymbols = symbols;
-    } else {
-      _industrySymbols = null;
-    }
+    try {
+      if (industry != null) {
+        final symbols = await _db.getSymbolsByIndustry(industry);
+        // 防護 race condition：async 完成後確認序號未變
+        if (seq != _industryFilterSeq) return;
+        _industrySymbols = symbols;
+      } else {
+        _industrySymbols = null;
+      }
 
-    // 重新套用目前的 filter（含產業），按需載入 reasons
-    if (state.filter != ScanFilter.all) {
-      await _ensureReasonsLoaded();
+      // 重新套用目前的 filter（含產業），按需載入 reasons
+      if (state.filter != ScanFilter.all) {
+        await _ensureReasonsLoaded();
+      }
+    } catch (e) {
+      // 之後又選了別的產業：由那一次收尾
+      if (seq != _industryFilterSeq) return;
+      // 前面已經讓還沒回來的載入作廢，這裡要自己收尾，否則畫面停在載入中。
+      // 錯誤畫面的重試會整頁重新載入，產業名單在那裡重查
+      AppLogger.warning('ScanNotifier', '套用產業篩選失敗', e);
+      state = state.copyWith(
+        isLoading: false,
+        isFiltering: false,
+        error: ErrorDisplay.message(e),
+      );
+      return;
     }
     _applyFilterAndSort(state.filter);
     _reloadFirstPage(++_reloadSeq);

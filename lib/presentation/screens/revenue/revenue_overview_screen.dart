@@ -14,6 +14,7 @@ import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/dao/revenue_dao.dart';
 import 'package:daredevil/presentation/providers/revenue_overview_provider.dart';
+import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
@@ -270,7 +271,17 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
     // 低基期(單月年增極端、累計平庸=一次性認列):淡化+標記,列不裁
     // ——完整性定稿(2026-08-05)只允許動視覺與排序,不允許動成員資格
     final child = InkWell(
-      onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
+      onTap: () {
+        // 瀏覽脈絡＝篩選、排序後畫面上的順序
+        ref.read(stockBrowsingContextProvider.notifier).set([
+          for (final r
+              in ref
+                  .read(revenueOverviewProvider)
+                  .visibleRows(watchlistSymbols))
+            r.symbol,
+        ]);
+        context.push(AppRoutes.stockDetail(row.symbol));
+      },
       child: StockTableRow(
         name: StockNameTags(
           symbol: row.symbol,
