@@ -15,7 +15,6 @@ void main() {
 
   PortfolioPerformance createPerformance({
     double totalReturn = 12.5,
-    double maxDrawdown = 3.2,
     PeriodReturns? periodReturns,
   }) {
     return PortfolioPerformance(
@@ -32,7 +31,6 @@ void main() {
             monthly: 8.3,
             yearly: 15.0,
           ),
-      maxDrawdown: maxDrawdown,
       industryAllocation: const {},
     );
   }
@@ -102,7 +100,7 @@ void main() {
       expect(find.text('-3.50%'), findsOneWidget);
     });
 
-    testWidgets('displays total return', (tester) async {
+    testWidgets('獲利的總報酬率用上漲色', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
         buildTestApp(
@@ -110,7 +108,8 @@ void main() {
         ),
       );
 
-      expect(find.text('+12.50%'), findsOneWidget);
+      final total = tester.widget<Text>(find.text('+12.50%'));
+      expect(total.style?.color, AppTheme.upColor);
     });
 
     testWidgets('平盤期間報酬（0%）中性、無 + 號', (tester) async {
@@ -205,18 +204,16 @@ void main() {
       expect(find.byTooltip('portfolio.yearlyHint'.tr()), findsOneWidget);
     });
 
-    testWidgets('🚨 當前回撤是虧損：用下跌色，與總報酬率同一套紅漲綠跌', (tester) async {
+    testWidgets('虧損的總報酬率用下跌色', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(
         buildTestApp(
-          PerformanceCard(
-            performance: createPerformance(totalReturn: 5, maxDrawdown: 3.2),
-          ),
+          PerformanceCard(performance: createPerformance(totalReturn: -3.2)),
         ),
       );
 
-      final drawdown = tester.widget<Text>(find.text('-3.20%'));
-      expect(drawdown.style?.color, AppTheme.downColor);
+      final total = tester.widget<Text>(find.text('-3.20%'));
+      expect(total.style?.color, AppTheme.downColor);
     });
 
     testWidgets('renders with empty performance', (tester) async {

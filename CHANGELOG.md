@@ -180,7 +180,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   收盤（沒有就用均價）計值，不讓整排變「—」。
   年化改成每筆錢只算它放在股票裡的時間（XIRR，空手的日子不算），分批加碼、領股利、換股都照實際的日期計；投入的資金平均放滿
   一年才顯示，不到時、或剛投入比原本多很多的錢時顯示「—」（原本持有 1 天、−0.33% 會外推成 −100%），說明圖示提示換算條件。
-  當前回撤改用紅漲綠跌（虧損是綠色，與總報酬率一致；原本是紅色）。英文的年化標籤由 YTD 改為 Annualized
+  英文的年化標籤由 YTD 改為 Annualized
 - 投資組合交易紀錄：編輯交易時不能再換股票或類型（原本換股票會讓原股票的持股算錯、之後無法新增交易，換類型則不會存）；
   零股加總的微小誤差不再擋下剛好賣光的賣出。表單填錯或存檔失敗的訊息改顯示在表單裡（原本被表單蓋住）；在明細頁按「+」新增
   後交易紀錄馬上更新；離開明細頁後按「復原」有效，刪除後的提示 3 秒後消失、不再擋住之後的訊息；送出後馬上關表單不會連
@@ -372,6 +372,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   「API 快取時間」（只管 FinMind）兩項跟著拿掉；以前存在鑰匙圈與偏好設定檔的 token 會在新版第一次啟動時清掉。macOS
   排程的每日更新不再載入 `~/.zshrc`（原本只為了讀 `FINMIND_TOKEN`，其他環境變數也一起進了更新程式），要重跑一次
   `ops/launchd/install.sh`（不帶參數）才會換新；`~/.zshrc` 裡的 `FINMIND_TOKEN` 可以刪掉
+- 投資組合績效卡的「當前回撤」：它拿成本當高點，沒賠錢時永遠是 0%，賠錢時等於未實現損益的百分比，不是從最高點回落多少
 - `tool/backfill_tpex_day_trading.dart`（用 FinMind 逐檔補上櫃當沖）：櫃買中心的當沖資料實測可以查到 2017 年 1 月，改用
   `tool/refetch_market_days.dart --dataset dayTrading --market TPEx` 補
 - `tool/backfill.dart` 的 `--finmind-token`、`--prices-via-finmind` 與環境變數 `BACKFILL_PRICES_VIA_FINMIND`

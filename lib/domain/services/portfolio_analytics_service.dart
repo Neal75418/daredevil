@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:math' as math;
 
 import 'package:daredevil/core/constants/portfolio_params.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
@@ -16,7 +15,6 @@ import 'package:daredevil/domain/services/portfolio_annualized_return.dart';
 /// 提供各種績效指標計算：
 /// - Total Return（總報酬率）
 /// - Period Return（期間報酬）
-/// - Max Drawdown（最大回撤）
 /// - Industry Allocation（產業配置）
 class PortfolioAnalyticsService {
   const PortfolioAnalyticsService();
@@ -98,13 +96,6 @@ class PortfolioAnalyticsService {
             },
           ).calculate(marketValue: totalMarketValue);
 
-    // 當前回撤（從成本基準計算，非歷史最大回撤）
-    final maxDrawdown = _calculateCurrentDrawdown(
-      transactions: transactions,
-      positions: positions,
-      currentPrices: currentPrices,
-    );
-
     // 產業配置
     final industryAllocation = _calculateIndustryAllocation(
       positions: positions,
@@ -119,45 +110,8 @@ class PortfolioAnalyticsService {
       totalDividends: totalDividends,
       totalRealizedPnl: totalRealizedPnl,
       periodReturns: periodReturns,
-      maxDrawdown: maxDrawdown,
       industryAllocation: industryAllocation,
     );
-  }
-
-  /// 計算當前回撤（從成本基準 vs 當前市值）
-  ///
-  /// 注意：此方法計算的是「當前回撤」而非真正的「最大歷史回撤」。
-  /// 峰值取 max(成本, 市值)，不追蹤歷史淨值曲線。
-  /// 欄位名稱保留 maxDrawdown 以維持 API 相容性。
-  double _calculateCurrentDrawdown({
-    required List<PortfolioTransactionEntry> transactions,
-    required List<PortfolioPositionEntry> positions,
-    required Map<String, double> currentPrices,
-  }) {
-    if (transactions.isEmpty) return 0;
-
-    // 簡化計算：基於持倉的成本與市值差距
-    double peak = 0;
-    double maxDrawdown = 0;
-
-    // 計算當前總市值
-    double currentValue = 0;
-    double totalCost = 0;
-
-    for (final pos in positions) {
-      final price = currentPrices[pos.symbol] ?? pos.avgCost;
-      currentValue += price * pos.quantity;
-      totalCost += pos.avgCost * pos.quantity;
-    }
-
-    // 簡化：以 max(成本, 市值) 當峰值，等於未實現虧損佔成本的比例
-    peak = math.max(totalCost, currentValue);
-
-    if (peak > 0 && currentValue < peak) {
-      maxDrawdown = ((peak - currentValue) / peak) * 100;
-    }
-
-    return maxDrawdown;
   }
 
   /// 計算產業配置
@@ -511,7 +465,6 @@ class PortfolioPerformance {
     required this.totalDividends,
     required this.totalRealizedPnl,
     required this.periodReturns,
-    required this.maxDrawdown,
     required this.industryAllocation,
   });
 
@@ -533,12 +486,6 @@ class PortfolioPerformance {
   /// 期間報酬
   final PeriodReturns periodReturns;
 
-  /// 回撤（%）
-  ///
-  /// 注意：實際計算為「當前回撤」（成本 vs 市值），並非追蹤歷史淨值曲線的最大回撤。
-  /// 欄位名稱保留 maxDrawdown 以維持序列化與 UI 相容性。
-  final double maxDrawdown;
-
   /// 產業配置
   final Map<String, IndustryAllocation> industryAllocation;
 
@@ -553,7 +500,6 @@ class PortfolioPerformance {
     totalDividends: 0,
     totalRealizedPnl: 0,
     periodReturns: PeriodReturns.empty,
-    maxDrawdown: 0,
     industryAllocation: {},
   );
 }

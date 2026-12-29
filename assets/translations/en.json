@@ -1505,7 +1505,6 @@
     "yearly": "Annualized",
     "yearlyHint": "Annualized once your money has been invested for a year on average; hidden for a while after a much larger investment",
     "totalReturn": "Total Return",
-    "maxDrawdown": "Current Drawdown",
     "industryAllocation": "Industry Allocation",
     "dividendAnalysis": "Dividend Analysis",
     "expectedDividend": "Expected Dividend",

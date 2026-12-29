@@ -225,7 +225,6 @@ void main() {
           monthly: 3.0,
           yearly: 15.5,
         ),
-        maxDrawdown: -5.2,
         industryAllocation: {
           '半導體業': IndustryAllocation(
             industry: '半導體業',

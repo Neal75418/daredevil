@@ -8,7 +8,7 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 
 /// 投資組合績效卡片
 ///
-/// 顯示期間報酬、最大回撤等績效指標
+/// 顯示期間報酬與總報酬率
 class PerformanceCard extends StatelessWidget {
   const PerformanceCard({super.key, required this.performance});
 
@@ -83,26 +83,10 @@ class PerformanceCard extends StatelessWidget {
           ),
           const SizedBox(height: DesignTokens.spacing16),
 
-          // 總報酬與回撤
-          Row(
-            children: [
-              Expanded(
-                child: _MetricItem(
-                  label: 'portfolio.totalReturn'.tr(),
-                  value: performance.totalReturn,
-                  isPercentage: true,
-                  theme: theme,
-                ),
-              ),
-              Expanded(
-                child: _MetricItem(
-                  label: 'portfolio.maxDrawdown'.tr(),
-                  value: -performance.maxDrawdown,
-                  isPercentage: true,
-                  theme: theme,
-                ),
-              ),
-            ],
+          _MetricItem(
+            label: 'portfolio.totalReturn'.tr(),
+            value: performance.totalReturn,
+            theme: theme,
           ),
         ],
       ),
@@ -194,56 +178,38 @@ class _MetricItem extends StatelessWidget {
     required this.label,
     required this.value,
     required this.theme,
-    this.isPercentage = false,
   });
 
   final String label;
   final double value;
   final ThemeData theme;
-  final bool isPercentage;
 
   @override
   Widget build(BuildContext context) {
-    // 紅漲綠跌（回撤傳負值，虧損是下跌色），依顯示精度捨入後判方向：平盤→
-    // 中性色。文字一律 round-then-sign（signedPercent/signedInteger）：平盤
-    // 不帶 +、微負值不出現 -0.00
-    final rounded = AppNumberFormat.roundForDisplay(
-      value,
-      isPercentage ? 2 : 0,
-    );
+    // 紅漲綠跌，依顯示精度捨入後判方向：平盤→中性色、不帶 +，微負值不出現 -0.00
+    final rounded = AppNumberFormat.roundForDisplay(value, 2);
     final color = rounded == 0
         ? theme.colorScheme.onSurface
         : (rounded > 0 ? AppTheme.upColor : AppTheme.downColor);
 
-    final String formatted = isPercentage
-        ? AppNumberFormat.signedPercent(value, decimals: 2)
-        : AppNumberFormat.signedInteger(value);
-
-    return Container(
-      padding: const EdgeInsets.all(DesignTokens.spacing12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
           ),
-          const SizedBox(height: DesignTokens.spacing4),
-          Text(
-            formatted,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: color,
-              fontWeight: FontWeight.bold,
-            ),
+        ),
+        const SizedBox(height: DesignTokens.spacing4),
+        Text(
+          AppNumberFormat.signedPercent(value, decimals: 2),
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.bold,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
