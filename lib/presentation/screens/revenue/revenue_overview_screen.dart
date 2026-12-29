@@ -19,6 +19,7 @@ import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
 import 'package:daredevil/presentation/widgets/revenue_yoy_histogram.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
+import 'package:daredevil/presentation/widgets/stock_table_row.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
 
 /// 月營收總覽——資料中最新月份的**完整**已申報清單。
@@ -270,51 +271,23 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
     // ——完整性定稿(2026-08-05)只允許動視覺與排序,不允許動成員資格
     final child = InkWell(
       onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: DesignTokens.spacing16,
-          vertical: DesignTokens.spacing8,
+      child: StockTableRow(
+        name: StockNameTags(
+          symbol: row.symbol,
+          name: row.name,
+          isWatched: isWatched,
+          badges: [
+            if (row.isNewHigh) _newHighBadge(theme),
+            if (row.isLowBase) _lowBaseBadge(theme),
+          ],
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      '${row.symbol} ${row.name}',
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: isWatched
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (isWatched) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    Icon(
-                      Icons.star_rounded,
-                      size: 14,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ],
-                  // 徽章包 Flexible(2026-08-13):手機寬(390)下名稱欄僅剩
-                  // 十幾 px,固定寬徽章會把整列擠爆——空間夠時原樣,
-                  // 不夠時徽章自己縮(內文 clip),列不炸
-                  if (row.isNewHigh) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    Flexible(child: _newHighBadge(theme)),
-                  ],
-                  if (row.isLowBase) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    Flexible(child: _lowBaseBadge(theme)),
-                  ],
-                ],
-              ),
-            ),
-            SizedBox(
-              width: _revenueCellWidth,
+        cells: [
+          SizedBox(
+            width: _revenueCellWidth,
+            // 大字級放不下時縮字、不折行（同 GrowthBarCell）
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
               child: Text(
                 revenueLabel,
                 textAlign: TextAlign.end,
@@ -324,14 +297,11 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: DesignTokens.spacing12),
-            _barCell(row.momGrowth, maxAbs.mom),
-            const SizedBox(width: DesignTokens.spacing12),
-            _barCell(row.yoyGrowth, maxAbs.yoy),
-            const SizedBox(width: DesignTokens.spacing12),
-            _barCell(row.ytdYoyGrowth, maxAbs.ytd),
-          ],
-        ),
+          ),
+          _barCell(row.momGrowth, maxAbs.mom),
+          _barCell(row.yoyGrowth, maxAbs.yoy),
+          _barCell(row.ytdYoyGrowth, maxAbs.ytd),
+        ],
       ),
     );
     return row.isLowBase
@@ -392,41 +362,33 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
         ),
       ),
     );
-    return Padding(
+    return StockTableRow(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         DesignTokens.spacing8,
         DesignTokens.spacing16,
         DesignTokens.spacing4,
       ),
-      child: Row(
-        children: [
-          const Spacer(),
-          SizedBox(
-            width: _revenueCellWidth,
-            child: Text(
-              'revenueOverview.revenueCol'.tr(),
-              textAlign: TextAlign.end,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: DesignTokens.fontSizeXs,
-              ),
+      cells: [
+        SizedBox(
+          width: _revenueCellWidth,
+          child: Text(
+            'revenueOverview.revenueCol'.tr(),
+            textAlign: TextAlign.end,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: DesignTokens.fontSizeXs,
             ),
           ),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('revenueOverview.momShort'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('revenueOverview.yoyShort'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('revenueOverview.ytdShort'),
-        ],
-      ),
+        ),
+        h('revenueOverview.momShort'),
+        h('revenueOverview.yoyShort'),
+        h('revenueOverview.ytdShort'),
+      ],
     );
   }
 
-  // 62/88(2026-08-13 審查 Critical 2):加第四欄後固定欄合計不得超過
-  // 375pt 手機寬——76×3 時 384pt 直接溢出 9px、名稱欄歸零。62 實測
-  // 375 可容(名稱欄 ~33px)、390 起正常。加第五欄前先重算這筆帳。
+  // 寬版的欄寬；手機寬時各欄等分（見 [StockTableRow]）
   static const double _growthCellWidth = 62;
   static const double _revenueCellWidth = 88;
 

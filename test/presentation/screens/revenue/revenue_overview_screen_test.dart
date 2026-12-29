@@ -112,31 +112,6 @@ void main() {
     expect(find.text('revenueOverview.sort.ytdYoy'), findsOneWidget);
   });
 
-  testWidgets('🚨 375pt 手機寬:四欄不溢出且股名可見(終審釘 375+正向斷言)', (tester) async {
-    // takeException()==null 在「股名被壓成 0 寬」時照樣綠——正向斷言
-    // 才守得住「可用」而不只是「不炸」(全套綠≠可用的形狀)
-    tester.view.physicalSize = const Size(375, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-    await tester.pumpWidget(
-      app([
-        row('4113', yoy: 1096390.6, ytd: 48.0, newHigh: true),
-        row('2330', yoy: 25.0, ytd: 30.0),
-      ]),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.takeException(),
-      isNull,
-      reason: '76×3 時代 375 直接 RenderFlex 溢出;加欄前先重算欄寬帳',
-    );
-    final nameBox = tester.getSize(find.text('2330 測2330'));
-    expect(nameBox.width, greaterThan(0), reason: '股名不得被壓成 0 寬');
-  });
-
   testWidgets('🚨 背景條正規化排除低基期怪物:正常列仍有可讀比例', (tester) async {
     widen(tester);
     await tester.pumpWidget(

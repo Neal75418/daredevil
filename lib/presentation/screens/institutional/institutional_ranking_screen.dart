@@ -14,6 +14,7 @@ import 'package:daredevil/presentation/providers/institutional_ranking_provider.
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
+import 'package:daredevil/presentation/widgets/stock_table_row.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 
@@ -171,27 +172,22 @@ class _InstitutionalRankingScreenState
         ),
       ),
     );
-    return Padding(
+    return StockTableRow(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         DesignTokens.spacing8,
         DesignTokens.spacing16,
         DesignTokens.spacing4,
       ),
-      child: Row(
-        children: [
-          const Spacer(),
-          h('instRanking.colShares'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('instRanking.colAmount'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h(
-            state.isBuyView
-                ? 'instRanking.colStreakBuy'
-                : 'instRanking.colStreakSell',
-          ),
-        ],
-      ),
+      cells: [
+        h('instRanking.colShares'),
+        h('instRanking.colAmount'),
+        h(
+          state.isBuyView
+              ? 'instRanking.colStreakBuy'
+              : 'instRanking.colStreakSell',
+        ),
+      ],
     );
   }
 
@@ -210,76 +206,42 @@ class _InstitutionalRankingScreenState
 
     return InkWell(
       onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: DesignTokens.spacing16,
-          vertical: DesignTokens.spacing8,
+      child: StockTableRow(
+        leading: SizedBox(
+          width: 28,
+          child: Text(
+            '$rank',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 28,
-              child: Text(
-                '$rank',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      '${row.symbol} ${row.name}',
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: isWatched
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (isWatched) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    Icon(
-                      Icons.star_rounded,
-                      size: 14,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ],
-                  if (row.isDualSide) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    _dualBadge(theme, state.isBuyView),
-                  ],
-                ],
-              ),
-            ),
-            _numCell(
-              theme,
-              _formatShares(row.netShares),
-              color: theme.colorScheme.onSurface,
-            ),
-            const SizedBox(width: DesignTokens.spacing12),
-            _numCell(
-              theme,
-              formatRankingAmount(
-                row.netAmount,
-                Localizations.localeOf(context),
-              ),
-              color: directionColor,
-            ),
-            const SizedBox(width: DesignTokens.spacing12),
-            _numCell(
-              theme,
-              row.streakDays > 1 ? '${row.streakDays}' : '—',
-              color: row.streakDays >= 3
-                  ? directionColor
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
+        name: StockNameTags(
+          symbol: row.symbol,
+          name: row.name,
+          isWatched: isWatched,
+          badges: [if (row.isDualSide) _dualBadge(theme, state.isBuyView)],
         ),
+        cells: [
+          _numCell(
+            theme,
+            _formatShares(row.netShares),
+            color: theme.colorScheme.onSurface,
+          ),
+          _numCell(
+            theme,
+            formatRankingAmount(row.netAmount, Localizations.localeOf(context)),
+            color: directionColor,
+          ),
+          _numCell(
+            theme,
+            row.streakDays > 1 ? '${row.streakDays}' : '—',
+            color: row.streakDays >= 3
+                ? directionColor
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+        ],
       ),
     );
   }

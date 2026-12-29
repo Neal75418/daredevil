@@ -18,6 +18,7 @@ import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
+import 'package:daredevil/presentation/widgets/stock_table_row.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
 
 /// 季報總覽——資料中最新一季的**完整**已申報清單。
@@ -241,85 +242,52 @@ class _QuarterlyReportOverviewScreenState
 
     return InkWell(
       onTap: () => context.push(AppRoutes.stockDetail(row.symbol)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: DesignTokens.spacing16,
-          vertical: DesignTokens.spacing8,
+      child: StockTableRow(
+        name: StockNameTags(
+          symbol: row.symbol,
+          name: row.name,
+          isWatched: isWatched,
+          badges: [if (row.isTurnaround) _turnaroundBadge(theme)],
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      '${row.symbol} ${row.name}',
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: isWatched
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
+        cells: [
+          _numCell(
+            theme,
+            row.eps?.toStringAsFixed(2) ?? '--',
+            color: theme.colorScheme.onSurface,
+            bold: true,
+          ),
+          // EPS 年增差值(元):排序鍵直接顯示(帶號,紅=優於去年、
+          // 綠=遜於去年,同股價語意);背景條=相對可見清單的 p95
+          // (見 GrowthBarCell.barScale)
+          GrowthBarCell(
+            width: _cellWidth,
+            text: row.epsYoyDelta == null
+                ? '--'
+                : '${row.epsYoyDelta! > 0 ? '+' : ''}'
+                      '${row.epsYoyDelta!.toStringAsFixed(2)}',
+            value: row.epsYoyDelta,
+            maxAbs: maxAbsDelta,
+          ),
+          _numCell(
+            theme,
+            // 負值（虧損）照實顯示
+            row.netIncome == null
+                ? '--'
+                : LocalizedNumberFormat.compactFromThousands(
+                    row.netIncome!,
+                    Localizations.localeOf(context),
                   ),
-                  if (isWatched) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    Icon(
-                      Icons.star_rounded,
-                      size: 14,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ],
-                  if (row.isTurnaround) ...[
-                    const SizedBox(width: DesignTokens.spacing4),
-                    // Flexible:同月營收頁——窄幅下固定寬徽章會擠爆列
-                    Flexible(child: _turnaroundBadge(theme)),
-                  ],
-                ],
-              ),
-            ),
-            _numCell(
-              theme,
-              row.eps?.toStringAsFixed(2) ?? '--',
-              color: theme.colorScheme.onSurface,
-              bold: true,
-            ),
-            const SizedBox(width: DesignTokens.spacing12),
-            // EPS 年增差值(元):排序鍵直接顯示(帶號,紅=優於去年、
-            // 綠=遜於去年,同股價語意);背景條=相對可見清單的 p95
-            // (見 GrowthBarCell.barScale)
-            GrowthBarCell(
-              width: _cellWidth,
-              text: row.epsYoyDelta == null
-                  ? '--'
-                  : '${row.epsYoyDelta! > 0 ? '+' : ''}'
-                        '${row.epsYoyDelta!.toStringAsFixed(2)}',
-              value: row.epsYoyDelta,
-              maxAbs: maxAbsDelta,
-            ),
-            const SizedBox(width: DesignTokens.spacing12),
-            _numCell(
-              theme,
-              // 負值（虧損）照實顯示
-              row.netIncome == null
-                  ? '--'
-                  : LocalizedNumberFormat.compactFromThousands(
-                      row.netIncome!,
-                      Localizations.localeOf(context),
-                    ),
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: DesignTokens.spacing12),
-            _numCell(
-              theme,
-              // 淨利率:EPS 榜的品質維度(同 EPS 年增,含金量看利潤率)
-              row.netMarginPct == null
-                  ? '--'
-                  : '${row.netMarginPct!.toStringAsFixed(1)}%',
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
-        ),
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          _numCell(
+            theme,
+            // 淨利率:EPS 榜的品質維度(同 EPS 年增,含金量看利潤率)
+            row.netMarginPct == null
+                ? '--'
+                : '${row.netMarginPct!.toStringAsFixed(1)}%',
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ],
       ),
     );
   }
@@ -356,33 +324,23 @@ class _QuarterlyReportOverviewScreenState
         ),
       ),
     );
-    return Padding(
+    return StockTableRow(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         DesignTokens.spacing8,
         DesignTokens.spacing16,
         DesignTokens.spacing4,
       ),
-      child: Row(
-        children: [
-          const Spacer(),
-          h('quarterlyOverview.epsCol'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('quarterlyOverview.yoyCol'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('quarterlyOverview.netIncomeCol'),
-          const SizedBox(width: DesignTokens.spacing12),
-          h('quarterlyOverview.marginCol'),
-        ],
-      ),
+      cells: [
+        h('quarterlyOverview.epsCol'),
+        h('quarterlyOverview.yoyCol'),
+        h('quarterlyOverview.netIncomeCol'),
+        h('quarterlyOverview.marginCol'),
+      ],
     );
   }
 
-  // 62(2026-08-13 終審 Critical 1):每列 4 格 + 3 個 12pt 間距 + 左右 padding
-  // 32。加淨利率欄後若用 76,固定寬 76×4+36+32=372,375pt 手機寬下股名只剩
-  // 約 3px;62 時為 62×4+36+32=316,股名約 59px。月營收頁是另一筆帳
-  // (88+62×3+36+32=342)。加欄前先重算;本頁沒有 375 寬度的守門測試
-  // (月營收頁有)。
+  // 寬版的欄寬；手機寬時各欄等分（見 [StockTableRow]）
   static const double _cellWidth = 62;
 
   Widget _numCell(
