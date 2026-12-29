@@ -35,7 +35,8 @@ mixin StockDaoMixin on $AppDatabase {
 
   /// 依代碼或名稱搜尋股票（Database 層級過濾）
   ///
-  /// 主檔的代碼與名稱都是半形，只要正規化搜尋的字。
+  /// 主檔的代碼與名稱都是半形，只要正規化搜尋的字。結果照 [_compareMatch]
+  /// 排：畫面只顯示前幾筆，要找的那一檔得在最前面。
   Future<List<StockMasterEntry>> searchStocks(String query) async {
     final keyword = SearchText.normalize(query);
     if (keyword.isEmpty) return [];
@@ -45,10 +46,39 @@ mixin StockDaoMixin on $AppDatabase {
           column.lower(),
           Variable(keyword),
         ]).isBiggerThanValue(0);
-    return (select(stockMaster)
-          ..where((t) => t.isActive.equals(true))
-          ..where((t) => containsKeyword(t.symbol) | containsKeyword(t.name)))
-        .get();
+    final matches =
+        await (select(stockMaster)
+              ..where((t) => t.isActive.equals(true))
+              ..where(
+                (t) => containsKeyword(t.symbol) | containsKeyword(t.name),
+              ))
+            .get();
+    return matches..sort((a, b) => _compareMatch(a, b, keyword));
+  }
+
+  /// 越像打的字排越前面：代號開頭符合、名稱開頭符合、其他。
+  ///
+  /// 名稱開頭符合的，短的在前：打「富邦」要的多半是富邦金，不是富邦開頭的
+  /// ETF。其餘照代號。完全相同的自然是同一級的第一筆。
+  static int _compareMatch(
+    StockMasterEntry a,
+    StockMasterEntry b,
+    String keyword,
+  ) {
+    int rankOf(StockMasterEntry stock) {
+      if (stock.symbol.toLowerCase().startsWith(keyword)) return 0;
+      if (stock.name.toLowerCase().startsWith(keyword)) return 1;
+      return 2;
+    }
+
+    final rank = rankOf(a);
+    final byRank = rank.compareTo(rankOf(b));
+    if (byRank != 0) return byRank;
+    if (rank == 1) {
+      final byLength = a.name.length.compareTo(b.name.length);
+      if (byLength != 0) return byLength;
+    }
+    return a.symbol.compareTo(b.symbol);
   }
 
   /// 依市場取得股票（Database 層級過濾）

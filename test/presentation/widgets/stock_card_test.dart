@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/presentation/widgets/score_tier_badge.dart';
@@ -201,6 +202,41 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+
+    // 6 碼的 ETF 代號比徽章寬：平分寬度時代號只拿到一半、變成「00…」
+    for (final (name, card) in [
+      ('單一分數', StockCard(symbol: '00981A', score: 62, onPinToggle: () {})),
+      (
+        '雙分數',
+        StockCard(
+          symbol: '00981A',
+          dualScore: const (62, 45),
+          onPinToggle: () {},
+        ),
+      ),
+    ]) {
+      testWidgets('🚨 代號放得下就完整顯示，縮的是徽章（$name）', (tester) async {
+        await tester.pumpWidget(
+          buildTestApp(Center(child: SizedBox(width: 280, child: card))),
+        );
+
+        final symbol = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text('00981A'),
+            matching: find.byType(RichText),
+          ),
+        );
+        final badge = tester.getSize(find.byType(FittedBox)).width;
+        final needed = symbol.getMaxIntrinsicWidth(double.infinity);
+        expect(
+          symbol.size.width + badge,
+          lessThan(needed * 2),
+          reason: '前提：這個寬度平分時放不下代號',
+        );
+        expect(symbol.size.width, moreOrLessEquals(needed));
+        expect(badge, greaterThan(0), reason: '徽章還在');
+      });
+    }
 
     testWidgets('正常寬度下釘選鈕貼齊 header 右緣', (tester) async {
       // 迴歸鎖：pin 若被包進 loose Flexible，用不完的 flex 配額會變成

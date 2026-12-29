@@ -44,7 +44,19 @@ class StockDetailScreen extends ConsumerStatefulWidget {
 class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+
+  /// 頁首自己的控制器：不給的話 [NestedScrollView] 會接上整頁共用的
+  /// [PrimaryScrollController]
   final _scrollController = ScrollController();
+
+  /// App Bar（含頂端安全區域）加分頁列的高度，每次 build 更新
+  double _pinnedHeaderExtent = 0;
+
+  /// 用函式讀高度：換一個新的 physics 給 [NestedScrollView]，已經建立的捲動
+  /// 位置仍拿著舊的那一個
+  late final _keepTabBarPinned = _KeepTabBarPinnedPhysics(
+    () => _pinnedHeaderExtent,
+  );
 
   /// 顯示中的 symbol。巡檢換股走 [_swapTo] **原地換**（不重建 route）：
   /// 外框（AppBar/分頁列/導航列）不 remount，只有內容區換資料——避免
@@ -85,6 +97,9 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
 
   /// 巡檢換股：先載新股資料（舊內容保留在畫面上），載完一次性切換。
   /// 連點時最後的目標勝出（guard 比對 [_pendingSymbol]）。
+  ///
+  /// 頁首的捲動位置留在原地，連續翻閱時不用每一檔都重捲一次；每檔的頁首
+  /// 高度不同，由 [_KeepTabBarPinnedPhysics] 讓分頁列貼在頂端。
   Future<void> _swapTo(String target) async {
     if (target == _symbol || target == _pendingSymbol) return;
     setState(() => _pendingSymbol = target);
@@ -95,7 +110,6 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
       _symbol = target;
       _pendingSymbol = null;
     });
-    if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   @override
@@ -116,6 +130,11 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
     final isInWatchlist = ref.watch(provider.select((s) => s.isInWatchlist));
     final priceChangeRaw = ref.watch(provider.select((s) => s.priceChange));
     final theme = Theme.of(context);
+    // SliverAppBar 的高度含頂端安全區域
+    _pinnedHeaderExtent =
+        MediaQuery.paddingOf(context).top +
+        kToolbarHeight +
+        _TabBarDelegate.height;
     // 只取正負號:build 刻意只 watch 少數欄位,watch 整個合併結果會讓
     // 整頁每輪報價(15 秒)都重建
     final liveSign = ref.watch(
@@ -219,6 +238,7 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
                 )
               : NestedScrollView(
                   controller: _scrollController,
+                  physics: _keepTabBarPinned,
                   headerSliverBuilder: (context, innerBoxScrolled) => [
                     // App Bar（毛玻璃：blur 下方內容，半透質感又不會疊影穿透）
                     SliverAppBar(
@@ -449,18 +469,58 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
   }
 }
 
+/// 分頁列貼在頂端時，上面的頁首變高變矮都不推動下面的內容。
+///
+/// 不處理的話，頁首一變高，分頁列就會被推下來。每檔的頁首高度不同，有些
+/// 資料（規則準確度、缺少資料的提示）換股之後才到，所以不能只在換股當下
+/// 補一次。
+class _KeepTabBarPinnedPhysics extends ScrollPhysics {
+  const _KeepTabBarPinnedPhysics(this.pinnedHeaderExtent, {super.parent});
+
+  /// 分頁列貼到頂端之後，頁首還能再捲多少：App Bar 加分頁列的高度
+  final double Function() pinnedHeaderExtent;
+
+  @override
+  _KeepTabBarPinnedPhysics applyTo(ScrollPhysics? ancestor) =>
+      _KeepTabBarPinnedPhysics(
+        pinnedHeaderExtent,
+        parent: buildParent(ancestor),
+      );
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    final remaining = oldPosition.maxScrollExtent - newPosition.pixels;
+    if (remaining <= pinnedHeaderExtent()) {
+      return newPosition.maxScrollExtent - remaining;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
+    );
+  }
+}
+
 /// 固定式 Tab bar 的 SliverPersistentHeaderDelegate
 class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   const _TabBarDelegate({required this.tabController, required this.theme});
+
+  static const double height = 48;
 
   final TabController tabController;
   final ThemeData theme;
 
   @override
-  double get minExtent => 48;
+  double get minExtent => height;
 
   @override
-  double get maxExtent => 48;
+  double get maxExtent => height;
 
   @override
   Widget build(

@@ -105,7 +105,13 @@ abstract final class DesignTokens {
   static const double stockCardHeight = 154.0;
 
   /// 股票卡片最小寬度（用於計算 Grid 欄數）
-  static const double stockCardMinWidth = 340.0;
+  ///
+  /// 330：Mac 預設視窗（800 寬）扣掉導覽列後兩欄各 333。再窄的話代號旁的
+  /// 評分徽章會縮到看不清（6 碼代號在 320 寬時只剩約 0.6 倍）。
+  static const double stockCardMinWidth = 330.0;
+
+  /// 產業總覽每格最小寬度（用於計算 Grid 欄數）
+  static const double industryTileMinWidth = 340.0;
 
   /// 股票卡片水平外邊距
   static const double stockCardMarginH = 16.0;

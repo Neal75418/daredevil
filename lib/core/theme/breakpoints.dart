@@ -15,6 +15,15 @@ abstract final class Breakpoints {
   /// 導航欄收合斷點（低於此寬度使用 BottomNav）
   static const double navigationRailBreakpoint = 600;
 
+  /// 側邊導覽列收窄時的寬度（平板）：只有選中的那一項帶文字
+  static const double navigationRailWidth = 72;
+
+  /// 側邊導覽列展開時的寬度（桌面）：每一項都帶文字
+  static const double navigationRailExtendedWidth = 200;
+
+  /// 側邊導覽列與內容之間分隔線的寬度
+  static const double navigationRailDividerWidth = 1;
+
   /// 全頁內容欄最大寬度（桌面）。
   ///
   /// 手機優先的頁面（行事曆等）直接鋪滿桌面視窗時，格線被拉到極寬、

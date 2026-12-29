@@ -391,7 +391,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
 
     // 響應式佈局：平板/桌面使用 GridView
-    final columns = context.responsiveGridColumns;
+    final columns = context.stockGridColumns;
     final useGrid = columns > 1;
 
     final listWidget = useGrid

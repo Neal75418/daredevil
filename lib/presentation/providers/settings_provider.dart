@@ -16,6 +16,7 @@ const _keyDisposalUrgentAlerts = 'settings_disposal_urgent_alerts';
 const _keyLimitAlerts = 'settings_limit_alerts';
 const _keyShowROCYear = 'settings_show_roc_year';
 const _keyPriceFlash = 'settings_price_flash';
+const _keySummaryExpanded = 'settings_summary_expanded';
 const _keyAutoUpdateEnabled = 'settings_auto_update_enabled';
 
 // ==================================================
@@ -55,6 +56,7 @@ class SettingsState {
     this.limitAlerts = true,
     this.showROCYear = true,
     this.priceFlash = true,
+    this.summaryExpanded = false,
     this.autoUpdateEnabled = false,
   });
 
@@ -79,6 +81,11 @@ class SettingsState {
   /// 盤中即時報價變動時,現價底色閃一下
   final bool priceFlash;
 
+  /// 個股頁的規則摘要是否展開（在卡片上切換，不在設定頁）
+  ///
+  /// 預設收合：展開時佔滿第一個畫面，看不到 K 線。
+  final bool summaryExpanded;
+
   /// 是否啟用每日自動背景更新
   final bool autoUpdateEnabled;
 
@@ -91,6 +98,7 @@ class SettingsState {
     bool? limitAlerts,
     bool? showROCYear,
     bool? priceFlash,
+    bool? summaryExpanded,
     bool? autoUpdateEnabled,
   }) {
     return SettingsState(
@@ -102,6 +110,7 @@ class SettingsState {
       limitAlerts: limitAlerts ?? this.limitAlerts,
       showROCYear: showROCYear ?? this.showROCYear,
       priceFlash: priceFlash ?? this.priceFlash,
+      summaryExpanded: summaryExpanded ?? this.summaryExpanded,
       autoUpdateEnabled: autoUpdateEnabled ?? this.autoUpdateEnabled,
     );
   }
@@ -147,6 +156,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       final limitAlerts = prefs.getBool(_keyLimitAlerts) ?? true;
       final showROCYear = prefs.getBool(_keyShowROCYear) ?? true;
       final priceFlash = prefs.getBool(_keyPriceFlash) ?? true;
+      final summaryExpanded = prefs.getBool(_keySummaryExpanded) ?? false;
       final autoUpdateEnabled = prefs.getBool(_keyAutoUpdateEnabled) ?? false;
 
       state = SettingsState(
@@ -158,6 +168,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         limitAlerts: limitAlerts,
         showROCYear: showROCYear,
         priceFlash: priceFlash,
+        summaryExpanded: summaryExpanded,
         autoUpdateEnabled: autoUpdateEnabled,
       );
 
@@ -217,6 +228,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       await prefs.setBool(_keyLimitAlerts, snapshot.limitAlerts);
       await prefs.setBool(_keyShowROCYear, snapshot.showROCYear);
       await prefs.setBool(_keyPriceFlash, snapshot.priceFlash);
+      await prefs.setBool(_keySummaryExpanded, snapshot.summaryExpanded);
       await prefs.setBool(_keyAutoUpdateEnabled, snapshot.autoUpdateEnabled);
     } catch (e) {
       AppLogger.warning('SettingsNotifier', '儲存設定失敗', e);
@@ -277,6 +289,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(priceFlash: value);
     _saveSettings();
     AppLogger.debug('SettingsNotifier', '價格閃色: $value');
+  }
+
+  /// 記住規則摘要展開或收合
+  void setSummaryExpanded(bool value) {
+    state = state.copyWith(summaryExpanded: value);
+    _saveSettings();
+    AppLogger.debug('SettingsNotifier', '規則摘要展開: $value');
   }
 
   /// 設定是否啟用自動更新

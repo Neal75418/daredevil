@@ -73,6 +73,28 @@ class StockSearchDelegate extends SearchDelegate<String?> {
     );
   }
 
+  /// 按 Enter：直接打開第一筆。找不到或查詢失敗時留在搜尋頁，由清單說明
+  @override
+  void showResults(BuildContext context) {
+    super.showResults(context);
+    unawaited(_openFirstMatch(context));
+  }
+
+  Future<void> _openFirstMatch(BuildContext context) async {
+    final submitted = query;
+    final List<StockMasterEntry> matches;
+    try {
+      matches = await ref.read(stockRepositoryProvider).searchStocks(submitted);
+    } catch (_) {
+      return;
+    }
+    if (matches.isEmpty || query != submitted || !context.mounted) return;
+    // 查到之前可能已經按了返回或點了清單；退場動畫中 context 還在，這時再
+    // close 會把底下的頁面一起退掉
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    close(context, matches.first.symbol);
+  }
+
   @override
   Widget buildSuggestions(BuildContext context) => _buildResultsList(context);
 

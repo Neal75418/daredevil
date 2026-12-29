@@ -254,6 +254,27 @@ void main() {
   }
 
   group('WatchlistScreen', () {
+    testWidgets('🚨 760 寬只排一欄：扣掉左側導覽列後放不下兩欄', (tester) async {
+      tester.view.physicalSize = const Size(760, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildTestWidget(
+          watchlistState: WatchlistState(
+            items: [
+              for (final symbol in ['2330', '2317']) createItem(symbol: symbol),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        tester.getTopLeft(find.text('2317')).dy,
+        greaterThan(tester.getTopLeft(find.text('2330')).dy),
+      );
+    });
+
     testWidgets('shows AppBar with title', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(buildTestWidget());

@@ -64,19 +64,34 @@ extension ResponsiveHelper on BuildContext {
     return responsive(mobile: 8.0, tablet: 12.0, desktop: 16.0);
   }
 
-  /// 響應式 GridView 列數
-  ///
-  /// 基於最小卡片寬度計算，確保卡片不會過窄。
-  /// 計算公式：(可用寬度 + 間距) / (最小卡片寬度 + 間距)
-  int get responsiveGridColumns {
-    final padding = responsiveHorizontalPadding;
-    final spacing = responsiveCardSpacing;
-    final availableWidth = screenWidth - (padding * 2);
-    const minCardWidth = DesignTokens.stockCardMinWidth;
+  /// 左側導覽列（含分隔線）佔掉的寬度；沒有導覽列時是 0
+  double get _navigationRailSpace {
+    if (!shouldShowNavigationRail) return 0;
+    return Breakpoints.navigationRailDividerWidth +
+        (isDesktop
+            ? Breakpoints.navigationRailExtendedWidth
+            : Breakpoints.navigationRailWidth);
+  }
 
-    // 計算可容納的欄數
-    // 公式：(可用寬度 + 間距) / (最小卡片寬度 + 間距)
-    final maxColumns = ((availableWidth + spacing) / (minCardWidth + spacing))
+  /// 股票卡片 Grid 的欄數：給有導覽列的主要分頁（今日、掃描、自選）用
+  int get stockGridColumns => _gridColumns(
+    pageWidth: screenWidth - _navigationRailSpace,
+    minItemWidth: DesignTokens.stockCardMinWidth,
+  );
+
+  /// 產業總覽 Grid 的欄數：全螢幕頁面，旁邊沒有導覽列
+  int get industryGridColumns => _gridColumns(
+    pageWidth: screenWidth,
+    minItemWidth: DesignTokens.industryTileMinWidth,
+  );
+
+  /// 每格不小於 [minItemWidth] 時，[pageWidth] 排得下幾欄（1～4）
+  int _gridColumns({required double pageWidth, required double minItemWidth}) {
+    final spacing = responsiveCardSpacing;
+    final availableWidth = pageWidth - (responsiveHorizontalPadding * 2);
+
+    // 公式：(可用寬度 + 間距) / (最小寬度 + 間距)
+    final maxColumns = ((availableWidth + spacing) / (minItemWidth + spacing))
         .floor();
 
     // 限制在 1-4 欄之間

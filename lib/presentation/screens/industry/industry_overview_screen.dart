@@ -111,7 +111,7 @@ class _IndustryOverviewScreenState
   }
 
   Widget _buildIndustryList(ThemeData theme) {
-    final columns = context.responsiveGridColumns;
+    final columns = context.industryGridColumns;
     final useGrid = columns > 1;
     final padding = context.responsiveHorizontalPadding;
     final spacing = context.responsiveCardSpacing;

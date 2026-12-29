@@ -319,7 +319,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     bool dimmed = false,
     List<ModeRecommendation>? browsingContext,
   }) {
-    final columns = context.responsiveGridColumns;
+    final columns = context.stockGridColumns;
     final useGrid = columns > 1;
     final padding = context.responsiveHorizontalPadding;
     final spacing = context.responsiveCardSpacing;
@@ -437,7 +437,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     final rec = recommendations[index];
     final navContext = browsingContext ?? recommendations;
     final isInWatchlist = watchlistSymbols.contains(rec.symbol);
-    final columns = context.responsiveGridColumns;
+    final columns = context.stockGridColumns;
 
     final card = RepaintBoundary(
       key: ValueKey('${rec.symbol}_$isInWatchlist'),

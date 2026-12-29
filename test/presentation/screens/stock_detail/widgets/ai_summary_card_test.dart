@@ -34,8 +34,17 @@ class FakeStockDetailNotifier extends StockDetailNotifier {
 }
 
 class _FakeSettings extends SettingsNotifier {
+  _FakeSettings({required this.summaryExpanded});
+
+  final bool summaryExpanded;
+
   @override
-  SettingsState build() => const SettingsState(showROCYear: false);
+  SettingsState build() =>
+      SettingsState(showROCYear: false, summaryExpanded: summaryExpanded);
+
+  @override
+  void setSummaryExpanded(bool value) =>
+      state = state.copyWith(summaryExpanded: value);
 }
 
 // ==========================================
@@ -55,14 +64,17 @@ void main() {
   late StockDetailState testState;
 
   /// [basis]：頁頭價格的日期（卡片的資料日期跟它不同才標）
+  /// [expanded]：預設展開，內容才看得到（使用者的預設是收合）
   Widget buildTestWidget(
     StockDetailState state, {
     Brightness brightness = Brightness.light,
     DateTime? basis,
+    bool expanded = true,
   }) {
     testState = state;
     return buildProviderTestApp(
-      const AiSummaryCard(symbol: '2330'),
+      // 個股頁放在捲動區裡，高度由內容決定
+      const SingleChildScrollView(child: AiSummaryCard(symbol: '2330')),
       overrides: [
         stockDetailProvider.overrideWith2((symbol) {
           final n = FakeStockDetailNotifier(symbol);
@@ -72,7 +84,9 @@ void main() {
         primaryRuleAccuracySummaryProvider.overrideWith(
           (ref, symbol) async => null,
         ),
-        settingsProvider.overrideWith(_FakeSettings.new),
+        settingsProvider.overrideWith(
+          () => _FakeSettings(summaryExpanded: expanded),
+        ),
         stockDetailAsOfBasisProvider.overrideWith((ref, symbol) => basis),
       ],
       brightness: brightness,
@@ -297,6 +311,51 @@ void main() {
 
       // Arrow should change to down
       expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
+      expect(find.text('Strong bullish trend detected'), findsNothing);
+    });
+
+    testWidgets('🚨 收合時：標題、總評徽章還在，點一下展開', (tester) async {
+      widenViewport(tester);
+      final state = const StockDetailState().copyWith(
+        aiSummary: bullishSummary,
+      );
+      await tester.pumpWidget(buildTestWidget(state, expanded: false));
+      await tester.pump();
+
+      expect(find.text('summary.title'), findsOneWidget);
+      expect(find.text('summary.sentimentBullish'), findsOneWidget);
+      expect(find.text('Strong bullish trend detected'), findsNothing);
+      expect(
+        cardSemanticsLabel(tester),
+        contains('Strong bullish trend detected'),
+        reason: '報讀仍念得到總評',
+      );
+
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+      await tester.pumpAndSettle();
+      expect(find.text('Strong bullish trend detected'), findsOneWidget);
+    });
+
+    testWidgets('🚨 收合時：載入中的佔位跟載完一樣高，畫面不跳', (tester) async {
+      widenViewport(tester);
+      double cardHeight() => tester.getSize(find.byType(Card)).height;
+
+      await tester.pumpWidget(
+        buildTestWidget(const StockDetailState(), expanded: false),
+      );
+      await tester.pump();
+      final loading = cardHeight();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        buildTestWidget(
+          const StockDetailState().copyWith(aiSummary: bullishSummary),
+          expanded: false,
+        ),
+      );
+      await tester.pump();
+
+      expect(loading, closeTo(cardHeight(), 1));
     });
 
     testWidgets('renders in dark mode', (tester) async {

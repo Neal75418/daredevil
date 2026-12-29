@@ -355,6 +355,29 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
 
+    testWidgets('🚨 760 寬只排一欄：扣掉左側導覽列後放不下兩欄', (tester) async {
+      tester.view.physicalSize = const Size(760, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildTestWidget(
+          scanState: ScanState(
+            stocks: [
+              for (final symbol in ['2330', '2317'])
+                ScanStockItem(symbol: symbol, score: 85, market: 'TWSE'),
+            ],
+            hasMore: false,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        tester.getTopLeft(find.text('2317')).dy,
+        greaterThan(tester.getTopLeft(find.text('2330')).dy),
+      );
+    });
+
     testWidgets('shows stock count text', (tester) async {
       widenViewport(tester);
       final stocks = [

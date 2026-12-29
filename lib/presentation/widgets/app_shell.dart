@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:daredevil/core/theme/breakpoints.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/presentation/providers/connectivity_provider.dart';
@@ -87,8 +88,8 @@ class _AppShellState extends ConsumerState<AppShell> {
             selectedIndex: widget.navigationShell.currentIndex,
             onDestinationSelected: _onDestinationSelected,
             extended: isExtended,
-            minWidth: 72,
-            minExtendedWidth: 200,
+            minWidth: Breakpoints.navigationRailWidth,
+            minExtendedWidth: Breakpoints.navigationRailExtendedWidth,
             backgroundColor: theme.colorScheme.surface,
             indicatorColor: theme.colorScheme.primaryContainer,
             labelType: isExtended
@@ -111,7 +112,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
           VerticalDivider(
             thickness: 1,
-            width: 1,
+            width: Breakpoints.navigationRailDividerWidth,
             color: theme.colorScheme.outlineVariant,
           ),
           Expanded(child: shell),

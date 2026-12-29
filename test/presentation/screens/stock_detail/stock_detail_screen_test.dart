@@ -8,6 +8,7 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
+import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/news/stock_name_matcher.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -19,6 +20,7 @@ import 'package:daredevil/presentation/providers/stock_browsing_context_provider
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/providers/stock_news_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/stock_detail_screen.dart';
+import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_header.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/presentation/widgets/stock_nav_bar.dart';
@@ -113,6 +115,10 @@ class FakeSettingsNotifier extends SettingsNotifier {
 
   @override
   void setAutoUpdateEnabled(bool value) {}
+
+  @override
+  void setSummaryExpanded(bool value) =>
+      state = state.copyWith(summaryExpanded: value);
 }
 
 // ==========================================
@@ -133,6 +139,7 @@ void main() {
 
   Widget buildTestWidget({
     StockDetailState? stockState,
+    StockDetailState Function(String symbol)? stockStateOf,
     PriceAlertState? alertState,
     SettingsState? settingsState,
     Brightness brightness = Brightness.light,
@@ -140,6 +147,7 @@ void main() {
     _LiveCenter? liveCenter,
     DateTime? now,
     AppClock? clock,
+    Future<String?> Function()? ruleAccuracy,
     List<Override> extraOverrides = const [],
   }) {
     final stock = stockState ?? const StockDetailState();
@@ -150,7 +158,7 @@ void main() {
       overrides: [
         stockDetailProvider.overrideWith2((symbol) {
           final n = FakeStockDetailNotifier(symbol);
-          n.initialState = stock;
+          n.initialState = stockStateOf?.call(symbol) ?? stock;
           return lastStockNotifier = n;
         }),
         priceAlertProvider.overrideWith(() {
@@ -164,7 +172,7 @@ void main() {
           return n;
         }),
         primaryRuleAccuracySummaryProvider.overrideWith(
-          (ref, symbol) async => null,
+          (ref, symbol) => ruleAccuracy?.call() ?? Future.value(null),
         ),
         stockBrowsingContextProvider.overrideWith(
           () => _FixedBrowsingContext(browsingContext),
@@ -425,6 +433,257 @@ void main() {
         });
       }
     }
+  });
+
+  // 連續翻閱一整串時，每換一檔就回到頂部等於每檔都要重捲一次
+  group('上一檔／下一檔', () {
+    /// 規則摘要有 [lines] 行（展開時頁首高度跟著變）；null 是摘要還沒算好
+    StockDetailState stateWith(String symbol, {required int? lines}) =>
+        StockDetailState(
+          price: StockPriceState(
+            stock: StockMasterEntry(
+              symbol: symbol,
+              name: '測試$symbol',
+              market: 'TWSE',
+              isActive: true,
+              updatedAt: DateTime(2026, 10, 5),
+            ),
+            latestPrice: DailyPriceEntry(
+              symbol: symbol,
+              date: DateTime(2026, 10, 5),
+              close: 100,
+              priceChange: -1,
+            ),
+            priceHistory: [
+              for (var day = 1; day <= 5; day++)
+                DailyPriceEntry(
+                  symbol: symbol,
+                  date: DateTime(2026, 10, day),
+                  open: 100,
+                  high: 101,
+                  low: 99,
+                  close: 100,
+                  volume: 1000,
+                ),
+            ],
+          ),
+          dataDate: DateTime(2026, 10, 5),
+          aiSummary: lines == null
+              ? null
+              : StockSummary(
+                  overallLines: [for (var i = 0; i < lines; i++) '總評 $i'],
+                  sentiment: SummarySentiment.neutral,
+                  confidence: AnalysisConfidence.low,
+                ),
+        );
+
+    Future<void> openFirst(
+      WidgetTester tester, {
+      bool summaryExpanded = false,
+      List<String> symbols = const ['2330', '2317', '2454'],
+      Future<String?> Function()? ruleAccuracy,
+      double safeAreaTop = 0,
+    }) async {
+      tester.view.physicalSize = const Size(1200, 700);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(top: safeAreaTop);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildTestWidget(
+          stockStateOf: (symbol) =>
+              stateWith(symbol, lines: symbol == '2317' ? 12 : 2),
+          settingsState: SettingsState(summaryExpanded: summaryExpanded),
+          browsingContext: symbols,
+          ruleAccuracy: ruleAccuracy,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> goNext(WidgetTester tester, String symbol) async {
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(SliverAppBar),
+          matching: find.text('測試$symbol'),
+        ),
+        findsOneWidget,
+        reason: '前提：已換股',
+      );
+    }
+
+    /// 從頁首往上捲（在分頁內容上捲不會帶動頁首）
+    Future<void> scrollHeader(WidgetTester tester, double distance) async {
+      await tester.drag(
+        find.byType(StockDetailHeader),
+        Offset(0, -distance),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    ScrollPosition outer(WidgetTester tester) => tester
+        .state<NestedScrollViewState>(find.byType(NestedScrollView))
+        .outerController
+        .position;
+
+    testWidgets('🚨 捲到一半換股：停在原位置', (tester) async {
+      await openFirst(tester);
+      await scrollHeader(tester, 60);
+      final before = outer(tester).pixels;
+      expect(before, greaterThan(0), reason: '前提：有捲動');
+      expect(before, lessThan(outer(tester).maxScrollExtent), reason: '前提');
+
+      await goNext(tester, '2317');
+
+      expect(outer(tester).pixels, before);
+    });
+
+    double tabBarTop(WidgetTester tester) =>
+        tester.getTopLeft(find.byType(TabBar)).dy;
+
+    // 分頁列貼到頂端之後，頁首還能再捲 104（App Bar 56＋分頁列 48）
+    for (final left in [104.0, 60.0, 1.0, 0.0]) {
+      testWidgets('🚨 分頁列貼在頂端、頁首還能捲 $left 時換股：仍貼在頂端', (tester) async {
+        await openFirst(tester, summaryExpanded: true);
+        final short = outer(tester).maxScrollExtent;
+        outer(tester).jumpTo(short - left);
+        await tester.pumpAndSettle();
+        expect(tabBarTop(tester), kToolbarHeight, reason: '前提：貼在 App Bar 下面');
+
+        await goNext(tester, '2317');
+        final tall = outer(tester).maxScrollExtent;
+        expect(tall, greaterThan(short), reason: '前提：這一檔的頁首比較高');
+        expect(tabBarTop(tester), kToolbarHeight);
+        expect(outer(tester).pixels, tall - left, reason: '分頁內容的位置也不變');
+
+        await goNext(tester, '2454');
+        expect(outer(tester).maxScrollExtent, short, reason: '前提：變回比較矮');
+        expect(tabBarTop(tester), kToolbarHeight);
+        expect(outer(tester).pixels, short - left);
+      });
+    }
+
+    testWidgets('🚨 頁首的資料晚一點才到：連續換股時分頁列每一格都貼在頂端', (tester) async {
+      final symbols = [for (var i = 0; i < 6; i++) '${3001 + i}'];
+      await openFirst(
+        tester,
+        summaryExpanded: true,
+        symbols: ['2330', ...symbols],
+        ruleAccuracy: () =>
+            Future.delayed(const Duration(milliseconds: 500), () => '命中率'),
+      );
+      outer(tester).jumpTo(outer(tester).maxScrollExtent - 60);
+      await tester.pumpAndSettle();
+
+      for (final symbol in symbols) {
+        await tester.tap(find.byIcon(Icons.chevron_right));
+        final heights = <double>{};
+        for (var frame = 0; frame < 60; frame++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          heights.add(outer(tester).maxScrollExtent);
+          expect(
+            tabBarTop(tester),
+            kToolbarHeight,
+            reason: '$symbol 第 $frame 格',
+          );
+          expect(outer(tester).extentAfter, 60, reason: '$symbol 第 $frame 格');
+        }
+        expect(heights.length, greaterThan(1), reason: '前提：$symbol 的頁首高度有變');
+      }
+      expect(find.text('測試${symbols.last}'), findsWidgets, reason: '前提：都換到了');
+    });
+
+    testWidgets('🚨 頂端有安全區域時：App Bar 比較高，分頁列一貼到頂端就算', (tester) async {
+      const safeAreaTop = 59.0;
+      const left = safeAreaTop + kToolbarHeight + 48;
+      await openFirst(tester, summaryExpanded: true, safeAreaTop: safeAreaTop);
+      outer(tester).jumpTo(outer(tester).maxScrollExtent - left);
+      await tester.pumpAndSettle();
+      expect(tabBarTop(tester), safeAreaTop + kToolbarHeight, reason: '前提：貼著');
+
+      await goNext(tester, '2317');
+      expect(tabBarTop(tester), safeAreaTop + kToolbarHeight);
+      expect(outer(tester).extentAfter, left);
+    });
+
+    testWidgets('分頁列還沒貼到頂端、頁首一下子矮很多：馬上停在新的最底，不會捲過頭', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      await goNext(tester, '2317');
+      final tall = outer(tester).maxScrollExtent;
+      outer(tester).jumpTo(tall - 110);
+      await tester.pump();
+
+      // 摘要換成載入中的佔位（沒有動畫）
+      lastStockNotifier!.state = stateWith('2317', lines: null);
+      await tester.pump();
+
+      expect(
+        outer(tester).maxScrollExtent,
+        lessThan(tall - 110),
+        reason: '前提：矮到原本的位置超出範圍',
+      );
+      expect(outer(tester).pixels, outer(tester).maxScrollExtent);
+    });
+
+    testWidgets('捲動與頁首變高在同一格發生：照捲完的位置算', (tester) async {
+      await openFirst(tester);
+      final short = outer(tester).maxScrollExtent;
+      outer(tester).jumpTo(short - 60);
+      // 錯誤橫幅沒有動畫，下一格就把頁首撐高
+      lastStockNotifier!.state = lastStockNotifier!.state.copyWith(
+        error: '讀取失敗',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        outer(tester).maxScrollExtent,
+        greaterThan(short),
+        reason: '前提：頁首變高',
+      );
+      expect(tabBarTop(tester), kToolbarHeight);
+      expect(outer(tester).extentAfter, 60);
+    });
+
+    testWidgets('從頁首捲過頭：上下都停在邊界', (tester) async {
+      await openFirst(tester);
+      await scrollHeader(tester, 900);
+      expect(outer(tester).pixels, outer(tester).maxScrollExtent);
+
+      await tester.drag(
+        find.descendant(
+          of: find.byType(SliverAppBar),
+          matching: find.text('測試2330'),
+        ),
+        const Offset(0, 900),
+      );
+      await tester.pump();
+      expect(outer(tester).pixels, 0);
+    });
+
+    testWidgets('分頁列差一點才貼到頂端時換股：停在原位置', (tester) async {
+      await openFirst(tester, summaryExpanded: true);
+      final before = outer(tester).maxScrollExtent - 105;
+      outer(tester).jumpTo(before);
+      await tester.pumpAndSettle();
+      expect(tabBarTop(tester), kToolbarHeight + 1, reason: '前提');
+
+      await goNext(tester, '2317');
+      expect(outer(tester).pixels, before);
+    });
+
+    testWidgets('規則摘要維持上一檔的展開或收合', (tester) async {
+      await openFirst(tester);
+      expect(find.text('總評 0'), findsNothing, reason: '預設收合');
+
+      await tester.tap(find.text('summary.title'));
+      await tester.pumpAndSettle();
+      expect(find.text('總評 0'), findsOneWidget);
+
+      await goNext(tester, '2317');
+      expect(find.text('總評 11'), findsOneWidget);
+    });
   });
 
   group('盤中即時報價', () {

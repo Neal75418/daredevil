@@ -152,6 +152,85 @@ void main() {
           });
         }
       });
+
+      group('搜尋股票：越像打的字排越前面', () {
+        // 照這個順序寫進去：沒有排序時就是這個順序
+        setUp(
+          () => db.upsertStocks([
+            for (final (symbol, name) in [
+              ('00692', '富邦公司治理'),
+              ('006208', '富邦台50'),
+              ('0052', '富邦科技'),
+              ('2607', '榮運'),
+              ('1608', '華榮電纜'),
+              ('2618', '長榮航'),
+              ('2609', '新長榮'),
+              ('2603', '長榮'),
+              ('1234', '黑松'),
+              ('2344', '華邦電'),
+              ('2347', '聯強'),
+              ('23', '測試短碼'),
+              ('2881', '富邦金'),
+              ('8454', '富邦媒'),
+            ])
+              StockMasterCompanion.insert(
+                symbol: symbol,
+                name: name,
+                market: 'TWSE',
+              ),
+          ]),
+        );
+
+        for (final (typed, found, why) in [
+          ('23', ['23', '2344', '2347', '1234'], '代號相同 → 代號開頭 → 代號中間'),
+          ('長榮', ['2603', '2618', '2609'], '名稱相同 → 名稱開頭 → 名稱中間'),
+          (
+            '富邦',
+            ['2881', '8454', '0052', '006208', '00692'],
+            '名稱開頭：短的在前，一樣長照代號',
+          ),
+          ('榮', ['2607', '1608', '2603', '2609', '2618'], '名稱中間：照代號，不看名稱長短'),
+        ]) {
+          test('「$typed」：$why', () async {
+            final result = await db.searchStocks(typed);
+            expect(result.map((s) => s.symbol), found);
+          });
+        }
+
+        test('代號開頭排在名稱開頭前面', () async {
+          await db.upsertStocks([
+            StockMasterCompanion.insert(
+              symbol: '9999',
+              name: '88測試',
+              market: 'TWSE',
+            ),
+            StockMasterCompanion.insert(
+              symbol: '8899',
+              name: '某股份公司',
+              market: 'TWSE',
+            ),
+          ]);
+          final result = await db.searchStocks('88');
+          expect(result.map((s) => s.symbol), ['8899', '9999', '2881']);
+        });
+
+        test('英文不分大小寫：代號與名稱開頭都認得', () async {
+          await db.upsertStocks([
+            for (final (symbol, name) in [
+              ('1001', '測試TPK'),
+              ('1002', 'TPK-KY'),
+              ('TPK9', '測試代號'),
+            ])
+              StockMasterCompanion.insert(
+                symbol: symbol,
+                name: name,
+                market: 'TWSE',
+              ),
+          ]);
+          final result = await db.searchStocks('tpk');
+          expect(result.map((s) => s.symbol), ['TPK9', '1002', '1001']);
+        });
+      });
     });
 
     group('DailyPrice Operations', () {

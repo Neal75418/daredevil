@@ -7,6 +7,7 @@ import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
+import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/core/constants/animations.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
@@ -16,7 +17,8 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 
 /// AI 智慧分析摘要卡片
 ///
-/// 顯示在個股詳情頁 header 與 tab bar 之間，可收合。
+/// 顯示在個股詳情頁 header 與 tab bar 之間，可收合。展開或收合對每一檔都
+/// 一樣，重開 App 也記得（[SettingsState.summaryExpanded]）。
 class AiSummaryCard extends ConsumerStatefulWidget {
   const AiSummaryCard({super.key, required this.symbol});
 
@@ -29,10 +31,11 @@ class AiSummaryCard extends ConsumerStatefulWidget {
 class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
   static const double _titleIconSize = 18;
 
-  bool _isExpanded = true;
-
   @override
   Widget build(BuildContext context) {
+    final expanded = ref.watch(
+      settingsProvider.select((s) => s.summaryExpanded),
+    );
     final summary = ref.watch(
       stockDetailProvider(widget.symbol).select((s) => s.aiSummary),
     );
@@ -47,7 +50,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     );
     final theme = Theme.of(context);
 
-    if (summary == null) return _buildLoadingSkeleton(theme);
+    if (summary == null) return _buildLoadingSkeleton(theme, expanded);
 
     return Semantics(
       label: _buildSemanticLabel(summary, dataAsOf),
@@ -69,13 +72,13 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // 標題列
-              _buildHeader(summary, dataAsOf, theme),
+              _buildHeader(summary, dataAsOf, theme, expanded),
 
               // 內容（可收合）
               AnimatedSize(
                 duration: AnimDurations.normal,
                 curve: AnimCurves.breathe,
-                child: _isExpanded
+                child: expanded
                     ? _buildContent(summary, theme)
                     : const SizedBox.shrink(),
               ),
@@ -110,7 +113,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     return parts.join(', ');
   }
 
-  Widget _buildLoadingSkeleton(ThemeData theme) {
+  Widget _buildLoadingSkeleton(ThemeData theme, bool expanded) {
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: DesignTokens.spacing16,
@@ -125,7 +128,11 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(DesignTokens.spacing16),
+          // 跟標題列同一組內距
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spacing16,
+            vertical: DesignTokens.spacing12,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -151,30 +158,32 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
                   ),
                 ],
               ),
-              const SizedBox(height: DesignTokens.spacing12),
-              const ShimmerContainer(
-                width: double.infinity,
-                height: 14,
-                borderRadius: DesignTokens.radiusXs,
-              ),
-              const SizedBox(height: DesignTokens.spacing6),
-              const ShimmerContainer(
-                width: 240,
-                height: 14,
-                borderRadius: DesignTokens.radiusXs,
-              ),
-              const SizedBox(height: DesignTokens.spacing12),
-              const ShimmerContainer(
-                width: 200,
-                height: 12,
-                borderRadius: DesignTokens.radiusXs,
-              ),
-              const SizedBox(height: DesignTokens.spacing4),
-              const ShimmerContainer(
-                width: 180,
-                height: 12,
-                borderRadius: DesignTokens.radiusXs,
-              ),
+              if (expanded) ...[
+                const SizedBox(height: DesignTokens.spacing12),
+                const ShimmerContainer(
+                  width: double.infinity,
+                  height: 14,
+                  borderRadius: DesignTokens.radiusXs,
+                ),
+                const SizedBox(height: DesignTokens.spacing6),
+                const ShimmerContainer(
+                  width: 240,
+                  height: 14,
+                  borderRadius: DesignTokens.radiusXs,
+                ),
+                const SizedBox(height: DesignTokens.spacing12),
+                const ShimmerContainer(
+                  width: 200,
+                  height: 12,
+                  borderRadius: DesignTokens.radiusXs,
+                ),
+                const SizedBox(height: DesignTokens.spacing4),
+                const ShimmerContainer(
+                  width: 180,
+                  height: 12,
+                  borderRadius: DesignTokens.radiusXs,
+                ),
+              ],
             ],
           ),
         ),
@@ -186,6 +195,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     StockSummary summary,
     DataAsOf? dataAsOf,
     ThemeData theme,
+    bool expanded,
   ) {
     final sentimentColor = switch (summary.sentiment) {
       SummarySentiment.strongBullish => AppTheme.upColor,
@@ -203,7 +213,8 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     };
 
     return InkWell(
-      onTap: () => setState(() => _isExpanded = !_isExpanded),
+      onTap: () =>
+          ref.read(settingsProvider.notifier).setSummaryExpanded(!expanded),
       borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -245,7 +256,7 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
                 const Spacer(),
                 ExcludeSemantics(
                   child: Icon(
-                    _isExpanded
+                    expanded
                         ? Icons.keyboard_arrow_up
                         : Icons.keyboard_arrow_down,
                     size: 20,

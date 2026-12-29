@@ -649,7 +649,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
   }
 
   Widget _buildFlatList(WatchlistState state, bool showLimitMarkers) {
-    final columns = context.responsiveGridColumns;
+    final columns = context.stockGridColumns;
     final useGrid = columns > 1;
 
     if (useGrid) {

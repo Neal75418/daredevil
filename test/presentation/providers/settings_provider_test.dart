@@ -62,6 +62,7 @@ void main() {
       expect(state.limitAlerts, isTrue);
       expect(state.showROCYear, isTrue);
       expect(state.priceFlash, isTrue);
+      expect(state.summaryExpanded, isFalse);
       expect(state.autoUpdateEnabled, isFalse);
     });
 
@@ -120,6 +121,7 @@ void main() {
         'settings_locale': 'en',
         'settings_show_warning_badges': false,
         'settings_price_flash': false,
+        'settings_summary_expanded': true,
       });
 
       final container2 = ProviderContainer();
@@ -136,6 +138,7 @@ void main() {
       expect(state.locale, AppLocale.en);
       expect(state.showWarningBadges, isFalse);
       expect(state.priceFlash, isFalse);
+      expect(state.summaryExpanded, isTrue);
     });
 
     test('setThemeMode changes theme', () async {
@@ -202,6 +205,16 @@ void main() {
       }
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getBool('settings_price_flash'), isFalse);
+    });
+
+    test('🚨 setSummaryExpanded 寫入 SharedPreferences(重開 App 仍是展開)', () async {
+      container.read(settingsProvider.notifier).setSummaryExpanded(true);
+      expect(container.read(settingsProvider).summaryExpanded, isTrue);
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('settings_summary_expanded'), isTrue);
     });
 
     test('setAutoUpdateEnabled changes value', () {

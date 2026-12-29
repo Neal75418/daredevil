@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -16,6 +17,31 @@ class _MockStockRepository extends Mock implements StockRepository {}
 void main() {
   setUpAll(() async {
     await setupTestLocalization();
+  });
+
+  testWidgets('🚨 740 寬排兩欄：這一頁沒有導覽列，不扣它的寬度', (tester) async {
+    tester.view.physicalSize = const Size(740, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 測試字型每個字都是方塊，加上翻譯 key 比中文長，原本的字級一格放不下
+    tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final repo = _MockStockRepository();
+    when(
+      () => repo.getIndustryStockCounts(),
+    ).thenAnswer((_) async => {'半導體業': 3, '光電業': 2});
+    await tester.pumpWidget(
+      buildProviderTestApp(
+        const IndustryOverviewScreen(),
+        overrides: [stockRepositoryProvider.overrideWithValue(repo)],
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(
+      tester.getTopLeft(find.text('半導體業')).dy,
+      tester.getTopLeft(find.text('光電業')).dy,
+    );
   });
 
   group('錯誤頁在手機上（小螢幕、放大字級）', () {
