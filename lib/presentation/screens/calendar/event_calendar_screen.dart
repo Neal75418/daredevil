@@ -505,13 +505,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
       content: Text(state.error!),
       actions: [
         TextButton(
-          onPressed: () {
-            if (state.focusedMonth != null) {
-              ref
-                  .read(eventCalendarProvider.notifier)
-                  .loadMonthEvents(state.focusedMonth!);
-            }
-          },
+          onPressed: () => ref.read(eventCalendarProvider.notifier).reload(),
           child: Text('common.retry'.tr()),
         ),
         TextButton(
@@ -526,13 +520,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
   /// 載入失敗且無事件時的錯誤頁（未包捲動）；否則回 null
   Widget? _buildDayEventsError(EventCalendarState state) {
     if (state.error == null || state.events.isNotEmpty) return null;
-    void onRetry() {
-      if (state.focusedMonth != null) {
-        ref
-            .read(eventCalendarProvider.notifier)
-            .loadMonthEvents(state.focusedMonth!);
-      }
-    }
+    void onRetry() => ref.read(eventCalendarProvider.notifier).reload();
 
     return ErrorDisplay.isNetworkError(state.error!)
         ? EmptyStates.networkError(onRetry: onRetry)

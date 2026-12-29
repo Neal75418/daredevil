@@ -676,6 +676,7 @@ void main() {
   });
 
   group('換篩選與寫入之後的重讀', () {
+    final today = DateTime(2026, 2, 15);
     final date = DateTime(2026, 3, 5);
     Future<void> add(EventCalendarNotifier n) =>
         n.addEvent(eventDate: date, title: 'x');
@@ -736,20 +737,48 @@ void main() {
     }
 
     for (final MapEntry(key: name, value: act) in writes.entries) {
-      test('$name：重讀失敗要拋，畫面才不會說成功', () async {
-        monthLoads((_) async => throw Exception('DB error'));
+      test('$name：「未來 14 天」跟著重讀', () async {
+        monthLoads((start) async => start == today ? [createEvent()] : []);
+
+        await act(notifier);
+
+        final state = container.read(eventCalendarProvider);
+        expect(state.upcomingEvents, hasLength(1));
+      });
+
+      test('$name：月份重讀失敗要拋，畫面才不會說成功；「未來 14 天」照樣重讀', () async {
+        monthLoads(
+          (start) async =>
+              start == today ? [createEvent()] : throw Exception('DB error'),
+        );
 
         await expectLater(act(notifier), throwsStateError);
+
+        final state = container.read(eventCalendarProvider);
+        expect(state.upcomingEvents, hasLength(1));
       });
     }
 
-    test('重讀途中換了月份、新的月份載入失敗：寫入仍算成功，不拋', () async {
+    test('只有「未來 14 天」重讀失敗：寫入算成功、不拋，畫面顯示錯誤', () async {
+      monthLoads(
+        (start) async =>
+            start == today ? throw Exception('DB error') : <StockEventEntry>[],
+      );
+
+      await add(notifier);
+
+      expect(container.read(eventCalendarProvider).error, isNotNull);
+    });
+
+    test('重讀途中換了月份、新的月份載入失敗：寫入仍算成功、不拋，「未來 14 天」照樣重讀', () async {
       final slow = Completer<List<StockEventEntry>>();
       await notifier.setFilter(CalendarFilter.all);
       monthLoads(
-        (start) => start == DateTime(2026, 2)
-            ? slow.future
-            : Future.error(Exception('DB error')),
+        (start) => switch (start) {
+          DateTime(month: 2, day: 1) => slow.future,
+          DateTime(month: 2) => Future.value([createEvent()]),
+          _ => Future.error(Exception('DB error')),
+        },
       );
 
       final adding = add(notifier);
@@ -758,7 +787,9 @@ void main() {
       slow.complete([]);
 
       await adding;
-      expect(container.read(eventCalendarProvider).error, isNotNull);
+      final state = container.read(eventCalendarProvider);
+      expect(state.error, isNotNull, reason: '新的月份沒載到');
+      expect(state.upcomingEvents, hasLength(1));
     });
   });
 

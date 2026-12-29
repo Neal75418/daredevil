@@ -296,12 +296,12 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
     _loadGeneration = 0;
     _requestedMonth = null;
     // 每日更新也會寫入事件：頁面開著時跟著重讀
-    ref.listen(dataUpdateEpochProvider, (_, _) => unawaited(_reload()));
+    ref.listen(dataUpdateEpochProvider, (_, _) => unawaited(reload()));
     return EventCalendarState();
   }
 
   /// 重讀目前的月份與未來 14 天；還沒開過行事曆時不讀
-  Future<void> _reload() async {
+  Future<void> reload() async {
     final month = _requestedMonth;
     if (month == null) return;
     await loadMonthEvents(month);
@@ -421,7 +421,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 新增自訂事件
   ///
-  /// 寫入成功後重載當月事件；若重載失敗會拋出例外，
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外，
   /// 讓呼叫端知道資料可能未同步（寫入本身已完成）。
   Future<void> addEvent({
     String? symbol,
@@ -440,7 +440,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 更新自訂事件
   ///
-  /// 寫入成功後重載當月事件；若重載失敗會拋出例外。
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外。
   Future<void> updateEvent({
     required int id,
     String? symbol,
@@ -460,22 +460,24 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 刪除事件
   ///
-  /// 寫入成功後重載當月事件；若重載失敗會拋出例外。
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外。
   /// 若重載被更新的載入取代，寫入仍成功，不拋例外。
   Future<void> deleteEvent(int id) async {
     await _repo.deleteEvent(id);
     await _reloadAfterWrite();
   }
 
-  /// 寫入成功後重載目前的月份。
+  /// 寫入成功後重載目前的月份與未來 14 天。
   ///
-  /// [loadMonthEvents] 吞掉例外只寫 state.error，但呼叫端需要知道重載失敗才能給
+  /// [loadMonthEvents] 吞掉例外只寫 state.error，但呼叫端需要知道當月重載失敗才能給
   /// 正確回饋，所以在這裡拋。被更新的載入取代時不拋：寫入已成功，新載入會處理 UI。
   Future<void> _reloadAfterWrite() async {
     final month = _requestedMonth;
     if (month == null) return;
     final completed = await loadMonthEvents(month);
-    if (completed && state.error != null) throw StateError(state.error!);
+    final error = completed ? state.error : null;
+    await _loadUpcomingEvents();
+    if (error != null) throw StateError(error);
   }
 
   /// 立刻同步自動事件。每日更新也會同步這幾類，這裡給不想等的人。
@@ -538,7 +540,7 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
         AppLogger.warning('EventCalendar', '法說會同步失敗', e);
         failedSources.add('investorConference');
       }
-      await _reload();
+      await reload();
       return (
         exDividend: exDates.exDividend,
         exRights: exDates.exRights,

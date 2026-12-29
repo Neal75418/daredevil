@@ -25,6 +25,7 @@ class FakeEventCalendarNotifier extends EventCalendarNotifier {
   EventCalendarState initialState = EventCalendarState();
   final toggled = <EventType>[];
   final filters = <CalendarFilter>[];
+  int reloads = 0;
 
   @override
   EventCalendarState build() => initialState;
@@ -34,6 +35,9 @@ class FakeEventCalendarNotifier extends EventCalendarNotifier {
 
   @override
   Future<bool> loadMonthEvents(DateTime month) async => true;
+
+  @override
+  Future<void> reload() async => reloads++;
 
   @override
   void selectDate(DateTime date) {}
@@ -752,6 +756,34 @@ void main() {
         reason: '窄版 chips 列尾端需留 FAB 迴避空間',
       );
     });
+
+    for (final (where, events) in [
+      (
+        '橫幅',
+        {
+          DateTime(2026, 2, 20): [createEvent(symbol: '2330')],
+        },
+      ),
+      ('錯誤頁', <DateTime, List<StockEventEntry>>{}),
+    ]) {
+      testWidgets('$where的「重試」連「未來 14 天」一起重讀', (tester) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestWidget(
+            calendarState: EventCalendarState(
+              focusedMonth: DateTime(2026, 2),
+              events: events,
+              error: 'DB error',
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        await tester.tap(find.text('common.retry'));
+
+        expect(lastFakeNotifier!.reloads, 1);
+      });
+    }
 
     testWidgets('shows error state', (tester) async {
       widenViewport(tester);
