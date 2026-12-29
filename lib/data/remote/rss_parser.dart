@@ -7,6 +7,7 @@ import 'package:daredevil/core/constants/api_config.dart';
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/exceptions/error_kind.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/upstream_text.dart';
 import 'package:daredevil/domain/models/news_feed.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
@@ -138,7 +139,7 @@ class RssParser {
     return RssNewsItem(
       id: _generateId(guid ?? link, source: source.name),
       source: source.name,
-      title: title,
+      title: UpstreamText.clean(title),
       content: content,
       url: link,
       publishedAt: _parseDate(pubDate) ?? DeviceTime.now(),
@@ -166,7 +167,7 @@ class RssParser {
     return RssNewsItem(
       id: _generateId(id ?? link, source: source.name),
       source: source.name,
-      title: title,
+      title: UpstreamText.clean(title),
       content: content,
       url: link,
       publishedAt: _parseDate(published) ?? DeviceTime.now(),
@@ -189,14 +190,7 @@ class RssParser {
     var text = html.replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '');
     // 移除 HTML 標籤
     text = text.replaceAll(RegExp(r'<[^>]*>'), '');
-    // 解碼常見 HTML entities
-    text = text
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'");
+    text = UpstreamText.clean(text);
     // 移除多餘空白
     text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     // 限制長度（節省空間）

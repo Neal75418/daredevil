@@ -54,11 +54,25 @@ class InsiderTransferSyncer {
     }
   }
 
+  /// 舊列的姓名裡沒解開的字元參照先改好：姓名是主鍵的一部分，不改的話這一輪
+  /// 抓到的同一筆會寫成另一列。失敗只記 warning，不擋當日寫入。
+  Future<void> _cleanStoredNames() async {
+    try {
+      final cleaned = await _db.cleanInsiderTransferNames();
+      if (cleaned > 0) {
+        AppLogger.info('InsiderTransferSyncer', '解開 $cleaned 筆舊申報姓名裡的字元參照');
+      }
+    } catch (e) {
+      AppLogger.warning('InsiderTransferSyncer', '解開舊申報姓名裡的字元參照失敗', e);
+    }
+  }
+
   /// 同步內部人轉讓資料
   ///
   /// 回傳寫入的筆數。
   Future<int> sync() async {
     await _purgeLegacyMultiMethodRows();
+    await _cleanStoredNames();
     try {
       // 雙源 per-source 隔離:單側故障時另一側照寫,寫完才拋
       // (RateLimitException 一律直接 rethrow)

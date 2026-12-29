@@ -20,6 +20,8 @@ class NewsSyncer {
     final errors = <String>[];
     var itemsAdded = 0;
 
+    await _cleanStoredText();
+
     // RateLimit/Network 必須 rethrow(CLAUDE.md 慣例;2026-08-01 補)——
     // 修前這裡是十個 syncer 中唯一的裸 catch:RateLimitException 被降級
     // 成 errors 字串,UpdateService 的 rateLimitedAbort 熔斷對新聞路徑
@@ -56,6 +58,19 @@ class NewsSyncer {
     }
 
     return NewsSyncResult(itemsAdded: itemsAdded, errors: errors);
+  }
+
+  /// 新聞存了就不重寫：舊列的標題與內文裡沒解開的字元參照先改好。失敗只記
+  /// warning，不擋這一輪同步。
+  Future<void> _cleanStoredText() async {
+    try {
+      final cleaned = await _newsRepo.cleanStoredText();
+      if (cleaned > 0) {
+        AppLogger.info('NewsSyncer', '解開 $cleaned 則舊新聞裡的字元參照');
+      }
+    } catch (e) {
+      AppLogger.warning('NewsSyncer', '解開舊新聞裡的字元參照失敗', e);
+    }
   }
 
   /// 清理過期新聞

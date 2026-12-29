@@ -337,6 +337,23 @@ void main() {
       expect(maps.map((m) => m.symbol).toSet(), {'9901', '9902'});
     });
 
+    test('cleanStoredText：已存新聞裡的字元參照解開', () async {
+      await db.insertNewsWithMappings([
+        NewsItemCompanion.insert(
+          id: 'a',
+          source: '測試來源',
+          title: 'FSK L&amp;S',
+          url: 'https://news.example.tw/a',
+          category: 'OTHER',
+          publishedAt: DateTime.utc(2026, 12, 29),
+        ),
+      ], const []);
+
+      expect(await repo2.cleanStoredText(), 1);
+
+      expect((await db.select(db.newsItem).getSingle()).title, 'FSK L&S');
+    });
+
     test('沒有自選也沒有持股時不打 API、回 0', () async {
       expect(await repo2.syncMaterialInfo(), 0);
       verifyNever(() => client.getMaterialInformation());

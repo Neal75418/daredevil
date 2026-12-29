@@ -29,6 +29,11 @@ void main() {
       expect(t.transferMethod.trim(), '一般交易(每日得轉讓股數限制)');
     });
 
+    test('姓名裡寫成 &#…; 的字解開', () {
+      final row = realRow()..['姓名'] = '王&#29319;&#12070;';
+      expect(TpexInsiderTransfer.fromJson(row).name, '王犇子');
+    });
+
     test('防回歸：誤用舊版無前綴 key 會讀成 0（即原 bug 來源）', () {
       final t = TpexInsiderTransfer.fromJson(<String, dynamic>{
         'SecuritiesCompanyCode': '2061',
@@ -219,6 +224,11 @@ void main() {
         ..['預定轉讓總股數-自有持股'] = ''
         ..['目前持有股數-自有持股'] = '67037104';
       expect(TpexInsiderTransfer.tryFromTwseJson(row), isNull);
+    });
+
+    test('姓名裡寫成 &#…; 的字解開', () {
+      final row = twseRow()..['姓名'] = ' 王&#29319;&#12070; ';
+      expect(TpexInsiderTransfer.fromTwseJson(row).name, '王犇子');
     });
 
     test('無效代號/日期 → null 不炸', () {

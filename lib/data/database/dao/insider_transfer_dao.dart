@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/utils/upstream_text.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/market_data_tables.drift.dart';
 
@@ -35,6 +36,31 @@ mixin InsiderTransferDaoMixin on $AppDatabase {
               t.reportDate.isSmallerThanValue(before),
         ))
         .go();
+  }
+
+  /// 把姓名裡還沒解開的字元參照（`&#29319;` 這類）解開，回傳改了幾列。
+  ///
+  /// 姓名是主鍵的一部分：舊列不改，之後抓到同一筆（姓名已經是解開的）會變成
+  /// 另一列。解開後的那一列已經在的話留已有的。每次同步都跑，沒有要改的就不寫入。
+  Future<int> cleanInsiderTransferNames() async {
+    final rows = await (select(
+      insiderTransfer,
+    )..where((t) => t.name.like('%&%;%'))).get();
+    if (rows.isEmpty) return 0;
+
+    var changed = 0;
+    await transaction(() async {
+      for (final row in rows) {
+        final name = UpstreamText.clean(row.name);
+        if (name == row.name) continue;
+        await (delete(insiderTransfer)..whereSamePrimaryKey(row)).go();
+        await into(
+          insiderTransfer,
+        ).insert(row.copyWith(name: name), mode: InsertMode.insertOrIgnore);
+        changed++;
+      }
+    });
+    return changed;
   }
 
   /// 批次新增內部人轉讓記錄

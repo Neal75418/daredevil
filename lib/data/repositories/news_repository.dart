@@ -102,6 +102,9 @@ class NewsRepository implements INewsRepository {
     );
   }
 
+  /// 把已存新聞的標題與內文裡沒解開的字元參照解開，回傳改了幾則。
+  Future<int> cleanStoredText() => _db.cleanNewsText();
+
   /// 同步自選∪持倉股的重大訊息公告（TWSE t187ap04_L 當日檔）
   ///
   /// 公告是**一手訊號**（庫藏股/大單/法說會/財測），比媒體新聞快且官方；

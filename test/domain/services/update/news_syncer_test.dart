@@ -23,6 +23,37 @@ void main() {
   setUp(() {
     mockRepo = MockNewsRepository();
     syncer = NewsSyncer(newsRepository: mockRepo);
+    when(() => mockRepo.cleanStoredText()).thenAnswer((_) async => 0);
+  });
+
+  // 新聞存了就不重寫：舊列裡沒解開的字元參照，每次同步先改好
+  test('每次同步先整理已存新聞的文字', () async {
+    when(() => mockRepo.syncNews()).thenAnswer(
+      (_) async => const repo_if.NewsSyncResult(itemsAdded: 0, errors: []),
+    );
+    when(() => mockRepo.syncMaterialInfo()).thenAnswer((_) async => 0);
+
+    await syncer.syncNews();
+
+    verifyInOrder([
+      () => mockRepo.cleanStoredText(),
+      () => mockRepo.syncNews(),
+    ]);
+  });
+
+  test('整理已存新聞失敗不擋同步，也不算這一輪的錯誤', () async {
+    when(
+      () => mockRepo.cleanStoredText(),
+    ).thenAnswer((_) async => throw StateError('db locked'));
+    when(() => mockRepo.syncNews()).thenAnswer(
+      (_) async => const repo_if.NewsSyncResult(itemsAdded: 3, errors: []),
+    );
+    when(() => mockRepo.syncMaterialInfo()).thenAnswer((_) async => 2);
+
+    final result = await syncer.syncNews();
+
+    expect(result.itemsAdded, 5);
+    expect(result.errors, isEmpty);
   });
 
   test('🚨 重大訊息限流必須 rethrow(熔斷洞:RSS 成功後材料訊息 429)', () async {

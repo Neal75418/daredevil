@@ -62,6 +62,34 @@ void main() {
       expect(info.conferenceDate, DateTime(2026, 7, 24));
     });
 
+    test('主旨與說明裡寫成 &#…; 的字解開，部首字元換成一般的字', () {
+      final info = TwseMaterialInfo.fromJson({
+        '發言日期': '1150723',
+        '發言時間': '151812',
+        '公司代號': '1537',
+        '公司名稱': '廣隆',
+        '主旨 ': '公告本公司&#12070;公司取得設備',
+        '說明': '1.交易對&#12101;：A&amp;B公司\r\n2.事實發生&#12105;份：7&#12105;',
+      });
+
+      expect(info.subject, '公告本公司子公司取得設備');
+      expect(info.description, '1.交易對方：A&B公司\r\n2.事實發生月份：7月');
+    });
+
+    test('conferenceDate：「日期」的日被寫成部首的 &#…; 時也抽得到', () {
+      final info = TwseMaterialInfo.fromJson({
+        '發言日期': '1150723',
+        '發言時間': '151812',
+        '公司代號': '1537',
+        '公司名稱': '廣隆',
+        '主旨 ': '本公司受邀參加法&#12040;說明會',
+        '說明': '1.召開法&#12040;說明會之&#12103;期：115/07/24',
+      });
+
+      expect(info.isInvestorConference, isTrue);
+      expect(info.conferenceDate, DateTime(2026, 7, 24));
+    });
+
     test('非法說會公告 conferenceDate 為 null', () {
       final info = TwseMaterialInfo.fromJson({
         '發言日期': '1150723',

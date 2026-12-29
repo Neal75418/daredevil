@@ -1,3 +1,5 @@
+import 'package:daredevil/core/utils/upstream_text.dart';
+
 /// TWSE 上市公司每日重大訊息（openapi t187ap04_L）單筆資料
 ///
 /// 中文鍵，且「主旨 」鍵**尾帶空格**（MOPS 匯出陷阱，2026-07-24 對
@@ -14,7 +16,7 @@ class TwseMaterialInfo {
   });
 
   factory TwseMaterialInfo.fromJson(Map<String, dynamic> json) {
-    String clean(Object? v) =>
+    String singleLine(Object? v) =>
         (v?.toString() ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
     return TwseMaterialInfo(
       code: json['公司代號']?.toString() ?? '',
@@ -22,8 +24,8 @@ class TwseMaterialInfo {
       speakDate: json['發言日期']?.toString() ?? '',
       speakTime: json['發言時間']?.toString() ?? '',
       // 「主旨 」尾空格為主鍵名，防禦性地也接受無空格版本
-      subject: clean(json['主旨 '] ?? json['主旨']),
-      description: json['說明']?.toString() ?? '',
+      subject: UpstreamText.clean(singleLine(json['主旨 '] ?? json['主旨'])),
+      description: UpstreamText.clean(json['說明']?.toString() ?? ''),
     );
   }
 

@@ -1,5 +1,6 @@
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
+import 'package:daredevil/core/utils/upstream_text.dart';
 
 /// TPEX 股東會資料（來源：櫃買中心 ap41_O API）
 ///
@@ -38,7 +39,10 @@ class TpexShareholderMeeting {
       );
       if (meetingDate == null) return null;
 
-      final location = json['開會地點']?.toString().trim();
+      final rawLocation = json['開會地點']?.toString();
+      final location = rawLocation == null
+          ? null
+          : UpstreamText.clean(rawLocation).trim();
 
       return TpexShareholderMeeting(
         symbol: symbol,

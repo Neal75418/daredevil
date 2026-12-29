@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:daredevil/core/utils/upstream_text.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
 import 'package:daredevil/data/database/tables/news_tables.drift.dart';
 
@@ -77,6 +78,35 @@ mixin NewsDaoMixin on $AppDatabase {
               '${r.readTable(newsItem).content ?? ''}',
         ),
     ];
+  }
+
+  /// 把標題與內文裡還沒解開的字元參照（`&amp;`、`&#29319;` 這類）解開，回傳
+  /// 改了幾則。
+  ///
+  /// 新聞以 insertOrIgnore 寫入，存了就不會被之後抓到的同一則蓋掉。每次同步都跑，
+  /// 沒有要改的就不寫入。
+  Future<int> cleanNewsText() async {
+    final rows = await (select(
+      newsItem,
+    )..where((n) => n.title.like('%&%;%') | n.content.like('%&%;%'))).get();
+    if (rows.isEmpty) return 0;
+
+    var changed = 0;
+    await transaction(() async {
+      for (final row in rows) {
+        final title = UpstreamText.clean(row.title);
+        final rawContent = row.content;
+        final content = rawContent == null
+            ? null
+            : UpstreamText.clean(rawContent);
+        if (title == row.title && content == rawContent) continue;
+        await (update(newsItem)..where((n) => n.id.equals(row.id))).write(
+          NewsItemCompanion(title: Value(title), content: Value(content)),
+        );
+        changed++;
+      }
+    });
+    return changed;
   }
 
   /// 批次寫入新聞與股票關聯（單一交易、insertOrIgnore 去重）

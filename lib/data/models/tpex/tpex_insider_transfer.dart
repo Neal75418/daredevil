@@ -1,5 +1,6 @@
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/tw_parse_utils.dart';
+import 'package:daredevil/core/utils/upstream_text.dart';
 
 /// TPEX 內部人轉讓持股資料（來源：櫃買中心 ap12_O API）
 ///
@@ -60,7 +61,7 @@ class TpexInsiderTransfer {
       companyName: json['CompanyName']?.toString() ?? '',
       reportDate: reportDate,
       identity: json['申請人身分']?.toString() ?? '',
-      name: json['姓名']?.toString() ?? '',
+      name: UpstreamText.clean(json['姓名']?.toString() ?? ''),
       transferMethod: json['預定轉讓方式及股數-轉讓方式']?.toString() ?? '',
       transferShares: transferShares,
       currentHolding: currentHolding,
@@ -110,7 +111,7 @@ class TpexInsiderTransfer {
       companyName: field('公司名稱'),
       reportDate: reportDate,
       identity: field('申報人身分'),
-      name: field('姓名'),
+      name: UpstreamText.clean(field('姓名')),
       transferMethod: field('預定轉讓方式及股數-轉讓方式'),
       transferShares: transferShares,
       currentHolding: currentHolding,

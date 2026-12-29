@@ -74,6 +74,45 @@ void main() {
         before: any(named: 'before'),
       ),
     ).thenAnswer((_) async => 0);
+    when(() => db.cleanInsiderTransferNames()).thenAnswer((_) async => 0);
+  });
+
+  // 姓名是主鍵的一部分：舊列的姓名還帶著 &#…; 時，新抓到的同一筆會變成另一列。
+  // 寫入之前先把舊列改好，休市日 API 回空也要改
+  test('每次同步先把已存姓名裡的字元參照解開（API 回空也做）', () async {
+    when(() => twse.getInsiderTransfers()).thenAnswer((_) async => []);
+    when(() => tpex.getInsiderTransfers()).thenAnswer((_) async => []);
+
+    await syncer.sync();
+
+    verify(() => db.cleanInsiderTransferNames()).called(1);
+  });
+
+  test('先改舊列，再寫這一輪抓到的', () async {
+    when(
+      () => twse.getInsiderTransfers(),
+    ).thenAnswer((_) async => [_transfer('2330')]);
+    when(() => tpex.getInsiderTransfers()).thenAnswer((_) async => []);
+
+    await syncer.sync();
+
+    verifyInOrder([
+      () => db.cleanInsiderTransferNames(),
+      () => db.insertInsiderTransfers(any()),
+    ]);
+  });
+
+  test('改舊列失敗不擋這一輪寫入', () async {
+    when(
+      () => db.cleanInsiderTransferNames(),
+    ).thenAnswer((_) async => throw StateError('db locked'));
+    when(
+      () => twse.getInsiderTransfers(),
+    ).thenAnswer((_) async => [_transfer('2330')]);
+    when(() => tpex.getInsiderTransfers()).thenAnswer((_) async => []);
+
+    expect(await syncer.sync(), 1);
+    verify(() => db.insertInsiderTransfers(any())).called(1);
   });
 
   // 舊解析規則寫入的多方式列股數錯誤、官方不會重給：每次同步先清（冪等）。
