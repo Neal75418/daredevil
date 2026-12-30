@@ -14,7 +14,6 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/models/tpex/tpex_short_sell_ranking.dart';
 import 'package:daredevil/presentation/providers/short_sell_ranking_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 
 /// 融券賣出排行畫面
 class ShortSellRankingScreen extends ConsumerStatefulWidget {
@@ -205,10 +204,13 @@ class _ShortSellRankingScreenState
 
     return InkWell(
       onTap: () {
-        ref.read(stockBrowsingContextProvider.notifier).set([
-          for (final r in ref.read(shortSellRankingProvider).rankings) r.symbol,
-        ]);
-        context.push(AppRoutes.stockDetail(item.symbol));
+        context.push(
+          AppRoutes.stockDetail(item.symbol),
+          extra: [
+            for (final r in ref.read(shortSellRankingProvider).rankings)
+              r.symbol,
+          ],
+        );
       },
       borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
       child: Container(

@@ -17,7 +17,6 @@ import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
 import 'package:daredevil/presentation/providers/scan_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/screens/scan/widgets/industry_filter_chip.dart';
 import 'package:daredevil/presentation/screens/scan/widgets/scan_filter_bottom_sheet.dart';
@@ -883,16 +882,18 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     context.push(AppRoutes.stockDetail(symbol));
   }
 
-  /// 設定瀏覽脈絡後開詳情頁——觀察區在畫面「最上面」、訊號區在後
+  /// 帶著畫面上的順序開詳情頁——觀察區在畫面「最上面」、訊號區在後
   /// （與 _buildStockListView/_buildStockGrid 的渲染順序一致；審查發現
   /// 反過來會讓觀察區股票的鄰居對不上畫面）
   void _openStockDetail(String symbol) {
     final state = ref.read(scanProvider);
-    ref.read(stockBrowsingContextProvider.notifier).set([
-      for (final s in state.observations) s.symbol,
-      for (final s in state.stocks) s.symbol,
-    ]);
-    context.push(AppRoutes.stockDetail(symbol));
+    context.push(
+      AppRoutes.stockDetail(symbol),
+      extra: [
+        for (final s in state.observations) s.symbol,
+        for (final s in state.stocks) s.symbol,
+      ],
+    );
   }
 
   /// 顯示股票操作選單（用於 Grid 佈局）

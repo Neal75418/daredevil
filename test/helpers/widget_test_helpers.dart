@@ -1,6 +1,9 @@
+import 'dart:math';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
@@ -47,4 +50,15 @@ Future<void> setupTestLocalization() async {
   SharedPreferences.setMockInitialValues({});
   await EasyLocalization.ensureInitialized();
   EasyLocalization.logger.enableLevels = [];
+}
+
+/// [texts]（代號 → 那一列上的文字）依畫面上由上到下的順序排出代號；同一個
+/// 文字出現幾次只算最上面那次。一列排幾張卡的版面不能用
+List<String> topToBottom(WidgetTester tester, Map<String, String> texts) {
+  double y(String symbol) => find
+      .textContaining(texts[symbol]!)
+      .evaluate()
+      .map((e) => tester.getTopLeft(find.byElementPredicate((x) => x == e)).dy)
+      .reduce(min);
+  return texts.keys.toList()..sort((a, b) => y(a).compareTo(y(b)));
 }

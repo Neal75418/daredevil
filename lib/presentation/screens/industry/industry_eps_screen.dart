@@ -13,7 +13,6 @@ import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/data/models/tpex/tpex_industry_eps.dart';
 import 'package:daredevil/presentation/providers/industry_eps_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 
 /// 產業別 EPS 排名畫面
 class IndustryEpsScreen extends ConsumerStatefulWidget {
@@ -254,10 +253,10 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
 
     return InkWell(
       onTap: () {
-        ref.read(stockBrowsingContextProvider.notifier).set([
-          for (final e in filteredData) e.symbol,
-        ]);
-        context.push(AppRoutes.stockDetail(item.symbol));
+        context.push(
+          AppRoutes.stockDetail(item.symbol),
+          extra: [for (final e in filteredData) e.symbol],
+        );
       },
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: DesignTokens.spacing16),

@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/app_routes.dart';
+import 'package:daredevil/core/extensions/router_extensions.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/domain/models/close_summary.dart';
@@ -14,11 +14,11 @@ import 'package:daredevil/domain/services/close_summary/price_checks.dart';
 import 'package:daredevil/domain/services/close_summary/throttle.dart';
 import 'package:daredevil/presentation/providers/close_summary_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/screens/close_summary/close_summary_screen.dart';
 import 'package:daredevil/presentation/screens/today/widgets/close_summary_entry_card.dart';
 
 import '../../../helpers/provider_test_helpers.dart';
+import '../../../helpers/widget_test_helpers.dart' show topToBottom;
 
 class _FixedClock implements AppClock {
   const _FixedClock(this._now);
@@ -445,21 +445,16 @@ void main() {
         ],
       ),
     );
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(CloseSummaryScreen)),
-    );
+    final shown = topToBottom(tester, {
+      for (final s in ['1101', '2317', '2330', '2454', '2603']) s: '名$s',
+    });
+    expect(shown, ['2454', '2603', '2330', '1101', '2317']);
 
     await tester.tap(find.textContaining('名1101'));
     await tester.pumpAndSettle();
 
     expect(router.state.matchedLocation, AppRoutes.stockDetail('1101'));
-    expect(container.read(stockBrowsingContextProvider), [
-      '2454',
-      '2603',
-      '2330',
-      '1101',
-      '2317',
-    ]);
+    expect(router.state.symbolsExtra, shown);
   });
 
   testWidgets('沒有價格資料 → 空狀態', (tester) async {

@@ -19,7 +19,6 @@ import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/portfolio_live_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/live_quote_status.dart';
 import 'package:daredevil/presentation/widgets/price_flash.dart';
@@ -73,10 +72,10 @@ class PositionDetailScreen extends ConsumerWidget {
             tooltip: 'portfolio.viewStockPage'.tr(),
             onPressed: () {
               // 上一檔、下一檔照持股清單的順序
-              ref.read(stockBrowsingContextProvider.notifier).set([
-                for (final p in portfolioState.positions) p.symbol,
-              ]);
-              context.push(AppRoutes.stockDetail(symbol));
+              context.push(
+                AppRoutes.stockDetail(symbol),
+                extra: [for (final p in portfolioState.positions) p.symbol],
+              );
             },
           ),
         ],

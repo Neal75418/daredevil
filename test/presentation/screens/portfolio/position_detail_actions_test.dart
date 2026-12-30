@@ -1,15 +1,14 @@
 // 持倉明細頁的兩個動作：從編輯視窗刪除交易、到個股頁。
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/app_routes.dart';
+import 'package:daredevil/core/extensions/router_extensions.dart';
 import 'package:daredevil/data/repositories/stock_repository.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/screens/portfolio/position_detail_screen.dart';
 import 'package:daredevil/presentation/screens/portfolio/widgets/add_transaction_sheet.dart';
 
@@ -56,8 +55,8 @@ void main() {
     date: DateTime(2026, 11, 2),
   );
 
-  /// 明細頁放在可以開個股頁的 router 裡，回傳讀瀏覽脈絡用的 container
-  Future<ProviderContainer> openPage(WidgetTester tester) async {
+  /// 明細頁放在可以開個股頁的 router 裡
+  Future<void> openPage(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -91,9 +90,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    return ProviderScope.containerOf(
-      tester.element(find.byType(PositionDetailScreen)),
-    );
   }
 
   group('從編輯視窗刪除交易', () {
@@ -151,17 +147,13 @@ void main() {
 
   group('到個股頁', () {
     testWidgets('右上的「個股頁」：開這一檔的個股頁，上一檔、下一檔照持股清單的順序', (tester) async {
-      final container = await openPage(tester);
+      await openPage(tester);
 
       await tester.tap(find.byTooltip('portfolio.viewStockPage'));
       await tester.pumpAndSettle();
 
       expect(router.state.matchedLocation, '/stock/2330');
-      expect(container.read(stockBrowsingContextProvider), [
-        '2317',
-        '2330',
-        '2454',
-      ]);
+      expect(router.state.symbolsExtra, ['2317', '2330', '2454']);
     });
   });
 }

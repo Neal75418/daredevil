@@ -8,7 +8,6 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/app_bottom_sheet.dart';
 
 /// 釘選論點追蹤區（出場層 Phase 2，今日頁頂部 / 警示頁共用）
@@ -222,12 +221,14 @@ class _ThesisCard extends ConsumerWidget {
         onTap: () {
           // 與 section 顯示順序一致（active 在前、invalidated 在後）
           final all = ref.read(pinnedThesisProvider).value;
-          ref.read(stockBrowsingContextProvider.notifier).set([
-            if (all != null) ...{
-              for (final t in [...all.active, ...all.invalidated]) t.symbol,
-            },
-          ]);
-          context.push(AppRoutes.stockDetail(thesis.symbol));
+          context.push(
+            AppRoutes.stockDetail(thesis.symbol),
+            extra: [
+              if (all != null) ...{
+                for (final t in [...all.active, ...all.invalidated]) t.symbol,
+              },
+            ],
+          );
         },
         borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
         child: Padding(

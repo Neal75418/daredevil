@@ -17,7 +17,6 @@ import 'package:daredevil/presentation/widgets/stock_card.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_group_header.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_screen.dart';
@@ -713,19 +712,17 @@ void main() {
       testWidgets('$name：點進個股，上一檔／下一檔的順序＝畫面上看得到的，收合的組不算', (tester) async {
         await pumpScreen(tester, state, withStockDetailRoute: true);
         expect(shownSymbols(tester), ['2330', '2454', '1101']);
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(WatchlistScreen)),
-        );
 
         await tester.tap(find.byType(WatchlistStockItem).last);
         await tester.pumpAndSettle();
 
         expect(find.text('detail 1101'), findsOneWidget);
-        expect(container.read(stockBrowsingContextProvider), [
-          '2330',
-          '2454',
-          '1101',
-        ]);
+        expect(
+          GoRouter.of(
+            tester.element(find.text('detail 1101')),
+          ).state.symbolsExtra,
+          ['2330', '2454', '1101'],
+        );
       });
     }
   });

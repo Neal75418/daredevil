@@ -14,7 +14,6 @@ import 'package:daredevil/domain/services/news/heat_calculator.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
 import 'package:daredevil/presentation/providers/news_heat_provider.dart';
 import 'package:daredevil/presentation/providers/news_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/warning_badge.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
@@ -460,9 +459,6 @@ Future<void> _openStockDetail(
   // 照 news_screen.dart 既有慣例（AppRoutes.stockDetail + context.push）。
   // 返回後重讀自選∪持股：個股頁可能加入或移除了自選，新聞頁「自選」篩選要跟上
   final container = ProviderScope.containerOf(context, listen: false);
-  if (listSymbols != null) {
-    container.read(stockBrowsingContextProvider.notifier).set(listSymbols);
-  }
-  await context.push(AppRoutes.stockDetail(symbol));
+  await context.push(AppRoutes.stockDetail(symbol), extra: listSymbols);
   await container.read(newsProvider.notifier).reloadMySymbols();
 }

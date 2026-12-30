@@ -195,7 +195,10 @@ final router = GoRouter(
       name: 'stockDetail',
       builder: (context, state) {
         final symbol = state.pathParameters['symbol'] ?? '';
-        return StockDetailScreen(symbol: symbol);
+        return StockDetailScreen(
+          symbol: symbol,
+          browsingSymbols: state.symbolsExtra,
+        );
       },
     ),
 

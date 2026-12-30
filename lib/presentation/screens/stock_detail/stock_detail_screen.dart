@@ -19,9 +19,9 @@ import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/providers/pinned_thesis_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/widgets/stock_nav_bar.dart';
+import 'package:daredevil/presentation/screens/stock_detail/browsing_neighbors.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/alerts_tab.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_tab.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_tab.dart';
@@ -37,9 +37,17 @@ import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 
 /// 個股詳情畫面 - 以分頁顯示完整股票資訊
 class StockDetailScreen extends ConsumerStatefulWidget {
-  const StockDetailScreen({super.key, required this.symbol});
+  const StockDetailScreen({
+    super.key,
+    required this.symbol,
+    this.browsingSymbols = const [],
+  });
 
   final String symbol;
+
+  /// 從哪個清單點進來：那個清單由上到下的代號，上一檔／下一檔照它走。
+  /// 不是從清單進來（搜尋、通知、新聞、行事曆…）就是空的
+  final List<String> browsingSymbols;
 
   @override
   ConsumerState<StockDetailScreen> createState() => _StockDetailScreenState();
@@ -156,34 +164,29 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
       stops: const [0.0, 0.3, 1.0],
     );
 
+    final neighbors = browsingNeighbors(widget.browsingSymbols, _symbol);
+
     return Scaffold(
       // 巡檢導航列：從清單（自選/今日/掃描…）進入時提供上一檔/下一檔，
-      // _swapTo 原地換股（route 不動 → 返回鍵仍回到來源清單）。搜尋/
-      // 深連結進入（不在瀏覽脈絡中）時 neighbors 為 null、整列不顯示。
-      bottomNavigationBar: Consumer(
-        builder: (context, ref, _) {
-          final neighbors = browsingNeighbors(
-            ref.watch(stockBrowsingContextProvider),
-            _symbol,
-          );
-          if (neighbors == null) return const SizedBox.shrink();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 換股載入中：細進度條（舊內容保留、不閃 shimmer）
-              if (_pendingSymbol != null)
-                const LinearProgressIndicator(minHeight: 2),
-              StockNavBar(
-                prev: neighbors.prev,
-                next: neighbors.next,
-                position: neighbors.position,
-                total: neighbors.total,
-                onNavigate: _swapTo,
-              ),
-            ],
-          );
-        },
-      ),
+      // _swapTo 原地換股（route 不動 → 返回鍵仍回到來源清單）。不是從
+      // 清單進入時 neighbors 為 null、整列不顯示。
+      bottomNavigationBar: neighbors == null
+          ? const SizedBox.shrink()
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 換股載入中：細進度條（舊內容保留、不閃 shimmer）
+                if (_pendingSymbol != null)
+                  const LinearProgressIndicator(minHeight: 2),
+                StockNavBar(
+                  prev: neighbors.prev,
+                  next: neighbors.next,
+                  position: neighbors.position,
+                  total: neighbors.total,
+                  onNavigate: _swapTo,
+                ),
+              ],
+            ),
       body: LiveQuoteScope(
         registrations: [
           if (market != null)

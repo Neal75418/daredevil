@@ -25,7 +25,6 @@ import 'package:daredevil/core/constants/ui_constants.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/screens/watchlist/add_stock_dialog.dart';
 import 'package:daredevil/presentation/screens/watchlist/watchlist_group_header.dart';
@@ -212,8 +211,8 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     }
   }
 
-  /// 設定瀏覽脈絡（＝畫面實際顯示順序）後開詳情頁——詳情頁底部
-  /// 導航列據此提供上一檔/下一檔巡檢。
+  /// 帶著畫面實際顯示的順序開詳情頁——詳情頁底部導航列據此提供
+  /// 上一檔/下一檔巡檢。
   ///
   /// 分組檢視（狀態/趨勢/自訂）按「enum 宣告序逐桶攤平」，與
   /// [_buildGroupedList] 的渲染順序一致（審查發現：直接用
@@ -239,10 +238,10 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
           if (!state.isGroupCollapsed(state.categoryGroupKey(name))) ...bucket,
       ],
     };
-    ref.read(stockBrowsingContextProvider.notifier).set([
-      for (final i in ordered) i.symbol,
-    ]);
-    context.push(AppRoutes.stockDetail(symbol));
+    context.push(
+      AppRoutes.stockDetail(symbol),
+      extra: [for (final i in ordered) i.symbol],
+    );
   }
 
   void _showStockPreview(WatchlistItemData item) {

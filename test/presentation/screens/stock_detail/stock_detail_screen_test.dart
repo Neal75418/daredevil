@@ -18,7 +18,6 @@ import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/providers/stock_news_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/stock_detail_screen.dart';
@@ -147,7 +146,7 @@ void main() {
     PriceAlertState? alertState,
     SettingsState? settingsState,
     Brightness brightness = Brightness.light,
-    List<String> browsingContext = const [],
+    List<String> browsingSymbols = const [],
     _LiveCenter? liveCenter,
     DateTime? now,
     AppClock? clock,
@@ -158,7 +157,7 @@ void main() {
     final alert = alertState ?? const PriceAlertState();
     final settings = settingsState ?? const SettingsState();
     return buildProviderTestApp(
-      const StockDetailScreen(symbol: '2330'),
+      StockDetailScreen(symbol: '2330', browsingSymbols: browsingSymbols),
       overrides: [
         stockDetailProvider.overrideWith2((symbol) {
           final n = FakeStockDetailNotifier(symbol);
@@ -177,9 +176,6 @@ void main() {
         }),
         primaryRuleAccuracySummaryProvider.overrideWith(
           (ref, symbol) => ruleAccuracy?.call() ?? Future.value(null),
-        ),
-        stockBrowsingContextProvider.overrideWith(
-          () => _FixedBrowsingContext(browsingContext),
         ),
         if (clock != null)
           appClockProvider.overrideWithValue(clock)
@@ -426,7 +422,7 @@ void main() {
           await tester.pumpWidget(
             buildTestWidget(
               stockState: StockDetailState(error: error),
-              browsingContext: const ['2330', '2317'],
+              browsingSymbols: const ['2330', '2317'],
             ),
           );
           await tester.pump(const Duration(seconds: 1));
@@ -497,7 +493,7 @@ void main() {
           stockStateOf: (symbol) =>
               stateWith(symbol, lines: symbol == '2317' ? 12 : 2),
           settingsState: SettingsState(summaryExpanded: summaryExpanded),
-          browsingContext: symbols,
+          browsingSymbols: symbols,
           ruleAccuracy: ruleAccuracy,
         ),
       );
@@ -1033,7 +1029,7 @@ void main() {
           stockState: content,
           liveCenter: center,
           now: morning,
-          browsingContext: const ['2330', '2317'],
+          browsingSymbols: const ['2330', '2317'],
         ),
       );
       await tester.pump(const Duration(seconds: 1));
@@ -1067,7 +1063,7 @@ void main() {
       await tester.pumpWidget(
         buildTestWidget(
           stockState: content,
-          browsingContext: const ['2330', '2317'],
+          browsingSymbols: const ['2330', '2317'],
           extraOverrides: [
             stockNewsProvider.overrideWith(
               (ref, s) => s == '2330'
@@ -1136,7 +1132,7 @@ void main() {
           stockState: content,
           liveCenter: center,
           now: morning,
-          browsingContext: const ['2330', '2317'],
+          browsingSymbols: const ['2330', '2317'],
         ),
       );
       await tester.pump(const Duration(seconds: 1));
@@ -1154,15 +1150,6 @@ void main() {
       expect(find.text('103.00'), findsNothing);
     });
   });
-}
-
-class _FixedBrowsingContext extends StockBrowsingContext {
-  _FixedBrowsingContext(this.symbols);
-
-  final List<String> symbols;
-
-  @override
-  List<String> build() => symbols;
 }
 
 /// 跟著 testWidgets 假時間走的時鐘:pump 推進多久,現在就晚多久

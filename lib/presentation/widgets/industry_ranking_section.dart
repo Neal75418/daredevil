@@ -10,7 +10,6 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/domain/models/industry_ranking.dart';
 import 'package:daredevil/presentation/providers/industry_ranking_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 import 'package:daredevil/presentation/widgets/app_bottom_sheet.dart';
 
@@ -386,10 +385,10 @@ class _IndustryCard extends ConsumerWidget {
                   ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    ref.read(stockBrowsingContextProvider.notifier).set([
-                      for (final t in ranking.topMembers) t.symbol,
-                    ]);
-                    context.push(AppRoutes.stockDetail(m.symbol));
+                    context.push(
+                      AppRoutes.stockDetail(m.symbol),
+                      extra: [for (final t in ranking.topMembers) t.symbol],
+                    );
                   },
                 ),
               ),
@@ -594,10 +593,10 @@ class _RotationCard extends ConsumerWidget {
                   ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    ref.read(stockBrowsingContextProvider.notifier).set([
-                      for (final t in rotation.topMembers) t.symbol,
-                    ]);
-                    context.push(AppRoutes.stockDetail(m.symbol));
+                    context.push(
+                      AppRoutes.stockDetail(m.symbol),
+                      extra: [for (final t in rotation.topMembers) t.symbol],
+                    );
                   },
                 );
               }),

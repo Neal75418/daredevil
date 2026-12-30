@@ -29,7 +29,6 @@ import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
 import 'package:daredevil/presentation/providers/selected_mode_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
 import 'package:daredevil/presentation/providers/today_first_screen_provider.dart';
 import 'package:daredevil/presentation/providers/today_provider.dart';
 import 'package:daredevil/presentation/providers/update_history_provider.dart';
@@ -210,8 +209,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         // 審查 3,實測空畫面)。此時收合列不可再點(收起來就什麼都沒有)。
         final locked = split.qualified.isEmpty;
         final expanded = _showTrendGated || locked;
-        // 瀏覽脈絡=「當下可見的集合」:收合時滑 3 檔、展開時滑全部——
-        // 若脈絡只給渲染子清單,展開後從前艙滑到艙界會無聲斷頭(審查 4)
+        // 上一檔/下一檔走「當下可見的集合」:收合時滑 3 檔、展開時滑全部——
+        // 若只給渲染子清單,展開後從前艙滑到艙界會無聲斷頭(審查 4)
         final browsingContext = expanded
             ? [...split.qualified, ...split.gated]
             : split.qualified;
@@ -1161,12 +1160,12 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     );
   }
 
-  /// 設定瀏覽脈絡（當前 mode tab 的推薦順序）後開詳情頁
+  /// 開詳情頁，帶著當前 mode tab 的推薦順序（上一檔／下一檔照它走）
   void _openStockDetail(List<ModeRecommendation> recs, String symbol) {
-    ref.read(stockBrowsingContextProvider.notifier).set([
-      for (final r in recs) r.symbol,
-    ]);
-    context.push(AppRoutes.stockDetail(symbol));
+    context.push(
+      AppRoutes.stockDetail(symbol),
+      extra: [for (final r in recs) r.symbol],
+    );
   }
 
   /// 釘選/取消釘選論點（出場層 Phase 2）。mode 用當前 tab。

@@ -23,6 +23,7 @@ import 'package:daredevil/presentation/screens/today/widgets/market_summary_stri
 import 'package:daredevil/presentation/screens/today/widgets/signal_card_guide_sheet.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
+import 'package:daredevil/core/extensions/router_extensions.dart';
 import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
@@ -1171,6 +1172,62 @@ void main() {
 
       expect(find.byType(SignalCardGuideSheet), findsOneWidget);
     });
+
+    // 「弱」的收在清單下面的收合列：收著時不算在上一檔／下一檔裡，展開才算
+    for (final (name, expand, expected) in [
+      ('收合', false, ['2330', '2454']),
+      ('展開', true, ['2330', '2454', '1101']),
+    ]) {
+      testWidgets('點推薦卡進個股：帶過去的＝看得到的順序（弱的$name）', (tester) async {
+        // 420 寬：單欄，由上到下就是順序
+        tester.view.physicalSize = const Size(1260, 9000);
+        addTearDown(tester.view.resetPhysicalSize);
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => const Scaffold(body: TodayScreen()),
+            ),
+            GoRoute(
+              path: AppRoutes.stockDetailTemplate,
+              builder: (_, state) =>
+                  Text('detail ${state.pathParameters['symbol']}'),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          buildTestWidget(
+            todayState: TodayState(dataDate: DateTime(2026, 9, 24)),
+            marketState: marketWithData(),
+            router: router,
+            modeRecommendations: (ref, mode) => SynchronousFuture([
+              rec('2330', trend: 'UP'),
+              rec('1101', trend: 'DOWN'),
+              rec('2454', trend: 'UP'),
+            ]),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        if (expand) {
+          await tester.tap(find.byIcon(Icons.expand_more).last);
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        final shown = topToBottom(tester, {
+          for (final s in ['1101', '2330', '2454'])
+            if (find.text(s).evaluate().isNotEmpty) s: s,
+        });
+        expect(shown, expected);
+
+        await tester.tap(find.text('2454'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('detail 2454'), findsOneWidget);
+        expect(router.state.symbolsExtra, shown);
+      });
+    }
 
     testWidgets('點摘要條 → 進 /market', (tester) async {
       widenViewport(tester);

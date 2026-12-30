@@ -1,9 +1,7 @@
-// 瀏覽脈絡：清單頁 push 詳情前記下有序 symbols，詳情頁底部導航列
-// 據此提供「上一檔/下一檔」。13 個清單入口共用同一機制。
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+// 個股頁底部導航列的上一檔／下一檔：由來源清單的順序推導
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:daredevil/presentation/providers/stock_browsing_context_provider.dart';
+import 'package:daredevil/presentation/screens/stock_detail/browsing_neighbors.dart';
 
 void main() {
   group('browsingNeighbors', () {
@@ -32,29 +30,13 @@ void main() {
       expect(n.position, 3);
     });
 
-    test('不在清單（搜尋/深連結進入）→ null（不顯示導航列）', () {
+    test('不在清單、沒有清單 → null（不顯示導航列）', () {
       expect(browsingNeighbors(list, '9999'), isNull);
       expect(browsingNeighbors(const [], '2330'), isNull);
     });
 
     test('單檔清單 → null（無可導航對象）', () {
       expect(browsingNeighbors(const ['2330'], '2330'), isNull);
-    });
-  });
-
-  group('stockBrowsingContextProvider', () {
-    test('set 覆寫舊脈絡', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      container.read(stockBrowsingContextProvider.notifier).set(const [
-        '2330',
-        '3231',
-      ]);
-      expect(container.read(stockBrowsingContextProvider), ['2330', '3231']);
-
-      container.read(stockBrowsingContextProvider.notifier).set(const ['8046']);
-      expect(container.read(stockBrowsingContextProvider), ['8046']);
     });
   });
 }
