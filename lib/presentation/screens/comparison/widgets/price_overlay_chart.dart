@@ -23,12 +23,12 @@ class PriceOverlayChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final lineData = _buildLineData(theme);
+    final lines = _buildLines(theme);
 
-    if (lineData.isEmpty) {
+    if (lines.isEmpty) {
       return const SizedBox.shrink();
     }
-    final axis = _yAxis(lineData);
+    final axis = _yAxis([for (final line in lines) line.bar]);
 
     return Semantics(
       label: 'accessibility.priceChart'.tr(),
@@ -56,8 +56,11 @@ class PriceOverlayChart extends StatelessWidget {
               SizedBox(
                 height: 200,
                 child: LineChart(
+                  // 線換了就換一張圖：資料更新時 fl_chart 會留著顯示中的提示，
+                  // 裡面記的是「舊的第幾條線」
+                  key: ValueKey(lines.map((line) => line.symbol).join(',')),
                   LineChartData(
-                    lineBarsData: lineData,
+                    lineBarsData: [for (final line in lines) line.bar],
                     minY: axis.bottom,
                     maxY: axis.top,
                     gridData: FlGridData(
@@ -102,14 +105,13 @@ class PriceOverlayChart extends StatelessWidget {
                       touchTooltipData: LineTouchTooltipData(
                         getTooltipItems: (touchedSpots) {
                           return touchedSpots.map((spot) {
-                            final color = spot.bar.color ?? Colors.grey;
-                            final symbol = spot.barIndex < symbols.length
-                                ? symbols[spot.barIndex]
-                                : '';
+                            // 顏色也從這裡拿：spot.bar 是碰到當下的那條線，
+                            // 留著的提示會是舊顏色
+                            final line = lines[spot.barIndex];
                             return LineTooltipItem(
-                              '$symbol: ${spot.y.toStringAsFixed(1)}%',
+                              '${line.symbol}: ${spot.y.toStringAsFixed(1)}%',
                               TextStyle(
-                                color: color,
+                                color: line.bar.color,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -131,8 +133,10 @@ class PriceOverlayChart extends StatelessWidget {
     );
   }
 
-  List<LineChartBarData> _buildLineData(ThemeData theme) {
-    final lines = <LineChartBarData>[];
+  /// 每檔一條線。沒有價格、或第一天沒有收盤價的股票沒有線，所以第幾條線不等於
+  /// [symbols] 的第幾檔，代號要跟著線走。
+  List<({String symbol, LineChartBarData bar})> _buildLines(ThemeData theme) {
+    final lines = <({String symbol, LineChartBarData bar})>[];
     // Card 在淺色主題是 #FFFFFF，色盤需依主題明暗解析。
     final palette = DesignTokens.chartPaletteFor(theme);
 
@@ -158,8 +162,9 @@ class PriceOverlayChart extends StatelessWidget {
 
       if (spots.isEmpty) continue;
 
-      lines.add(
-        LineChartBarData(
+      lines.add((
+        symbol: symbol,
+        bar: LineChartBarData(
           spots: spots,
           color: palette[i % palette.length],
           barWidth: 2,
@@ -167,7 +172,7 @@ class PriceOverlayChart extends StatelessWidget {
           dotData: const FlDotData(show: false),
           belowBarData: BarAreaData(show: false),
         ),
-      );
+      ));
     }
 
     return lines;
