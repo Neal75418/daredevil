@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -150,10 +152,64 @@ class ScanState {
   }
 }
 
+/// 一次整頁載入讀到的全部資料。整份讀完才換上，之後不改——除了 [reasons] 與
+/// [symbolsByIndustry]：切換條件時才讀、記在自己這一份裡，所以晚回來的不會混進
+/// 後來那一份
+class _ScanData {
+  _ScanData({
+    required this.dateCtx,
+    required this.signals,
+    required this.ret60,
+    required this.priceChanges,
+    required this.watchlistSymbols,
+    required this.dataDate,
+    required this.industries,
+    required this.tradeableUniverseCount,
+    required this.institutionalPendingMarkets,
+    required this.observations,
+    required this.observationCount,
+  });
+
+  final DateContext dateCtx;
+
+  /// 主清單的全部（還沒篩選、排序）
+  final List<DailyAnalysisEntry> signals;
+
+  /// 排序用：60 日報酬、漲跌幅
+  final Map<String, double> ret60;
+  final Map<String, double> priceChanges;
+
+  /// 讀取當下的自選
+  final Set<String> watchlistSymbols;
+
+  // 以下同 [ScanState] 的同名欄位
+  final DateTime? dataDate;
+  final List<String> industries;
+  final int tradeableUniverseCount;
+  final Set<String> institutionalPendingMarkets;
+  final List<ScanStockItem> observations;
+  final int observationCount;
+
+  /// [signals] 的訊號原因；null＝還沒讀
+  Map<String, List<DailyReasonEntry>>? reasons;
+
+  /// 產業 → 代號
+  final symbolsByIndustry = <String, Set<String>>{};
+}
+
 // ==================================================
 // 掃描 Notifier
 // ==================================================
 
+/// 三樣東西分開放，各自整份換掉，不在讀取途中改：
+///
+/// - 選的條件（篩選、排序、產業）只在 [state]，一按就換
+/// - 讀到的資料 [_data]：整頁載入讀完才換
+/// - 畫面上的清單 [_view]：跟第一頁與標頭同時換，只在 [_showFirstPage]；
+///   切換條件時先清空
+///
+/// 整頁載入途中切換條件不會作廢那次載入：先用手上的資料排，讀完再用新的資料照
+/// 當下的條件排。
 class ScanNotifier extends Notifier<ScanState> {
   var _active = true;
 
@@ -161,18 +217,6 @@ class ScanNotifier extends Notifier<ScanState> {
   ScanState build() {
     _active = true;
     ref.onDispose(() => _active = false);
-
-    // 重設所有可變快取，避免 Riverpod rebuild 時殘留舊資料
-    // （_staticCachedIndustries 為 static，跨 instance 保留）
-    _allAnalyses = [];
-    _observationAnalyses = [];
-    _filteredAnalyses = [];
-    _allReasons = {};
-    _watchlistSymbols = {};
-    _industrySymbols = null;
-    _industryFilterSeq = 0;
-    _reloadSeq = 0;
-    _dateCtx = null;
 
     // 監聽 watchlistProvider 變更，同步自選狀態
     ref.listen(
@@ -220,18 +264,24 @@ class ScanNotifier extends Notifier<ScanState> {
     _industryCacheTime = null;
   }
 
-  // 分頁快取資料（於 build() 中重設）
-  List<DailyAnalysisEntry> _allAnalyses = [];
-  List<DailyAnalysisEntry> _observationAnalyses = [];
-  List<DailyAnalysisEntry> _filteredAnalyses = [];
-  Map<String, double> _ret60 = {};
-  Map<String, double> _priceChangeBySymbol = {};
-  Map<String, List<DailyReasonEntry>> _allReasons = {};
+  /// 最近一次讀完的資料；null＝還沒讀成功過
+  _ScanData? _data;
+
+  /// 畫面上這份清單的完整結果（已篩選、排序）與它來自哪一份資料；null＝切換中，
+  /// 或還沒有清單
+  ({_ScanData data, List<DailyAnalysisEntry> entries})? _view;
+
+  /// 整頁載入、換清單各自的序號：後來的開始之後，先前的回來就丟掉
+  int _loadSeq = 0;
+  int _viewSeq = 0;
+
+  /// 最近一次整頁載入還在讀資料
+  bool _isReadingData = false;
+
   Set<String> _watchlistSymbols = {};
-  Set<String>? _industrySymbols;
-  int _industryFilterSeq = 0;
-  int _reloadSeq = 0;
-  DateContext? _dateCtx;
+
+  /// [_watchlistSymbols] 每改一次就加一
+  int _watchlistRevision = 0;
 
   /// 掃描頁固定用長線（60D）鏡頭：scoreLong 過濾 / 排序 / 顯示。
   ///
@@ -243,314 +293,268 @@ class ScanNotifier extends Notifier<ScanState> {
   /// 清除錯誤狀態
   void clearError() => state = state.copyWith(error: null);
 
-  /// 載入掃描資料（第一頁）
+  /// 整頁載入：讀資料，再照目前的條件顯示第一頁
   Future<void> loadData() async {
-    // 靜默稽核 #13:loadData 原本無 seq guard(對照 _reloadFirstPage 有
-    // _reloadSeq)——更新完成的 epoch reload 與手動下拉同時發生時,兩輪
-    // 在 _allAnalyses/_filteredAnalyses/_ret60 等 instance 欄位上交錯,
-    // 可能混出兩輪資料的拼貼清單。共用同一個計數器:任一新輪(loadData
-    // 或 reloadFirstPage)開始即作廢所有在途舊輪。
-    final seq = ++_reloadSeq;
-    state = state.copyWith(isLoading: true, error: null, hasMore: true);
+    final seq = ++_loadSeq;
+    final watchlistRevision = _watchlistRevision;
+    _isReadingData = true;
+    state = state.copyWith(isLoading: true, error: null);
+
+    final _ScanData data;
+    try {
+      data = await _readData();
+    } catch (e, s) {
+      if (!_active) return;
+      AppLogger.error('ScanNotifier', '載入資料失敗', e, s);
+      if (seq != _loadSeq) return;
+      _isReadingData = false;
+      state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));
+      return;
+    }
+    if (!_active || seq != _loadSeq) return;
+
+    _isReadingData = false;
+    _data = data;
+    // 讀取期間按過星號的話，以按過的為準
+    if (watchlistRevision == _watchlistRevision) {
+      _watchlistSymbols = {...data.watchlistSymbols};
+    }
+    await _showFirstPage(data);
+  }
+
+  /// 讀一整份資料。只回傳、不改任何欄位：讀到一半可能已經有後來的載入
+  Future<_ScanData> _readData() async {
+    // 智慧回退：找到最近有資料的日期（統一由 Repository 處理日期正規化）
+    final (:targetDate, :analyses) = await _analysisRepo.findLatestAnalyses(
+      horizon: _horizon,
+    );
+    final dateCtx = DateContext.forDate(targetDate);
+
+    // 掃描頁固定長線。daily_analysis 持久化門檻已降到 observationScoreThreshold
+    // 供「觀察區」用，故 scoreLong>0 不再等於「訊號」。依持久化分層：
+    // - 主清單（訊號）：scoreLong>0 且 max(short,long) ≥ minScoreThreshold
+    //   （= 門檻調整前的 universe，主清單行為不變）
+    // - 觀察區（接近觸發）：scoreLong>0 且 max(short,long) 落在 [observation, signal)
+    // 風控可見層(2026-08-05 更名):雙 0 落庫股=純空方+MA 穿越豁免
+    // 兩族群(語意見 isScanRiskVisible),都須進主池供 BREAK_*/
+    // RECLAIM_* 篩選器發現。
+    final signals = analyses
+        .where(
+          (a) => (a.scoreLong > 0 && isScanSignal(a)) || isScanRiskVisible(a),
+        )
+        .toList();
+    final observations = analyses
+        .where((a) => a.scoreLong > 0 && isScanObservation(a))
+        .toList();
+
+    // 取得實際資料日期供顯示
+    final latestPriceDate = await _marketRepo.getLatestDataDate();
+    final latestInstDate = await _marketRepo.getLatestInstitutionalDate();
+    final dataDate = _dataSyncService.getDisplayDataDate(
+      latestPriceDate,
+      latestInstDate,
+    );
+
+    // 覆蓋透明度 funnel 的分母：當日「可交易池」股數（過流動性門檻）
+    final tradeableUniverse = await _db.getTradeableUniverseCount(targetDate);
+
+    // 看清單的分析日，不是上面的 dataDate（價格可能已經到隔天）。沒有任何
+    // 分析時不查：全新安裝的空狀態不該說法人未到
+    final institutionalPending = analyses.isEmpty
+        ? const <String>{}
+        : await _db.getInstitutionalPendingMarkets(targetDate);
+
+    // 載入產業列表（使用 static 快取 + TTL）
+    final now = DeviceTime.now();
+    final cacheExpired =
+        _industryCacheTime == null ||
+        now.difference(_industryCacheTime!) > _industryCacheTtl;
+    final industries = (!cacheExpired && _staticCachedIndustries != null)
+        ? _staticCachedIndustries!
+        : await _db.getDistinctIndustries();
+    _staticCachedIndustries = industries;
+    _industryCacheTime = now;
+
+    // 排序 metrics：60D RS（rs60Desc 預設排序）與漲跌幅（priceChange 排序）。
+    // 95 日曆日 ≈ 65 交易日，足夠 60D 報酬 + 連假 margin。
+    var ret60 = const <String, double>{};
+    var priceChanges = const <String, double>{};
+    final sortSymbols = [for (final a in signals) a.symbol];
+    if (sortSymbols.isNotEmpty) {
+      final histories = await _db.getPriceHistoryBatch(
+        sortSymbols,
+        startDate: targetDate.subtract(const Duration(days: 95)),
+        endDate: targetDate,
+      );
+      final latestPrices = await _db.getLatestPricesBatch(sortSymbols);
+      ret60 = {
+        for (final s in sortSymbols) s: ?PriceCalculator.ret60d(histories[s]),
+      };
+      final changes = PriceCalculator.calculatePriceChangesBatch(
+        histories,
+        latestPrices,
+      );
+      priceChanges = {for (final e in changes.entries) e.key: ?e.value};
+    }
+
+    final watchlist = await _db.getWatchlist();
+
+    return _ScanData(
+      dateCtx: dateCtx,
+      signals: signals,
+      ret60: ret60,
+      priceChanges: priceChanges,
+      watchlistSymbols: {for (final w in watchlist) w.symbol},
+      dataDate: dataDate,
+      industries: industries,
+      tradeableUniverseCount: tradeableUniverse,
+      institutionalPendingMarkets: institutionalPending,
+      // 觀察區（接近觸發）：取前 N 檔轉 item，不分頁、不受主清單 filter 影響。
+      observations: await _loadItems(dateCtx, observations.take(kPageSize)),
+      observationCount: observations.length,
+    );
+  }
+
+  /// [seq] 那次開始之後沒有再換過清單
+  bool _isCurrentView(int seq) => _active && seq == _viewSeq;
+
+  /// 用 [data] 照目前的條件排出清單、讀第一頁，連同標頭一次換上
+  Future<void> _showFirstPage(_ScanData data) async {
+    final seq = ++_viewSeq;
+    final ScanState(:filter, :sort, industryFilter: industry) = state;
 
     try {
-      // 智慧回退：找到最近有資料的日期（統一由 Repository 處理日期正規化）
-      // scan 固定用長線 horizon（_horizon doc）；dataUpdateEpoch listener
-      // 會重新呼這條。
-      final result = await _analysisRepo.findLatestAnalyses(horizon: _horizon);
-      if (!_active || seq != _reloadSeq) return;
-      final targetDate = result.targetDate;
-      final analyses = result.analyses;
-
-      // 更新 DateContext 以反映實際資料日期
-      final dateCtx = DateContext.forDate(targetDate);
-      _dateCtx = dateCtx;
-      // 掃描頁固定長線。daily_analysis 持久化門檻已降到 observationScoreThreshold
-      // 供「觀察區」用，故 scoreLong>0 不再等於「訊號」。依持久化分層：
-      // - 主清單（訊號）：scoreLong>0 且 max(short,long) ≥ minScoreThreshold
-      //   （= 門檻調整前的 universe，主清單行為不變）
-      // - 觀察區（接近觸發）：scoreLong>0 且 max(short,long) 落在 [observation, signal)
-      // 風控可見層(2026-08-05 更名):雙 0 落庫股=純空方+MA 穿越豁免
-      // 兩族群(語意見 isScanRiskVisible),都須進主池供 BREAK_*/
-      // RECLAIM_* 篩選器發現。
-      _allAnalyses = analyses
-          .where(
-            (a) => (a.scoreLong > 0 && isScanSignal(a)) || isScanRiskVisible(a),
-          )
-          .toList();
-      _observationAnalyses = analyses
-          .where((a) => a.scoreLong > 0 && isScanObservation(a))
-          .toList();
-      _allReasons = {};
-      // Lazy load：只在目前 filter 真正需要時才載入（切換 filter 時按需載入）
-      if (_allAnalyses.isNotEmpty && state.filter != ScanFilter.all) {
-        await _ensureReasonsLoaded();
-      }
-
-      // 取得實際資料日期供顯示
-      final latestPriceDate = await _marketRepo.getLatestDataDate();
-      final latestInstDate = await _marketRepo.getLatestInstitutionalDate();
-      final dataDate = _dataSyncService.getDisplayDataDate(
-        latestPriceDate,
-        latestInstDate,
+      final reasons = filter == ScanFilter.all
+          ? const <String, List<DailyReasonEntry>>{}
+          : data.reasons ??= await _cachedDb.getReasonsBatch([
+              for (final a in data.signals) a.symbol,
+            ], data.dateCtx.today);
+      final industrySymbols = industry == null
+          ? null
+          : data.symbolsByIndustry[industry] ??= await _db.getSymbolsByIndustry(
+              industry,
+            );
+      final entries = _applyFilterAndSort(
+        data,
+        filter: filter,
+        sort: sort,
+        reasons: reasons,
+        industrySymbols: industrySymbols,
       );
+      final firstPage = await _loadItems(data.dateCtx, entries.take(kPageSize));
+      if (!_isCurrentView(seq)) return;
 
-      // 覆蓋透明度 funnel 的分母：當日「可交易池」股數（過流動性門檻）
-      final tradeableUniverse = await _db.getTradeableUniverseCount(targetDate);
-
-      // 看清單的分析日，不是上面的 dataDate（價格可能已經到隔天）。沒有任何
-      // 分析時不查：全新安裝的空狀態不該說法人未到
-      final institutionalPending = analyses.isEmpty
-          ? const <String>{}
-          : await _db.getInstitutionalPendingMarkets(targetDate);
-
-      // 載入產業列表（使用 static 快取 + TTL）
-      final now = DeviceTime.now();
-      final cacheExpired =
-          _industryCacheTime == null ||
-          now.difference(_industryCacheTime!) > _industryCacheTtl;
-      final industries = (!cacheExpired && _staticCachedIndustries != null)
-          ? _staticCachedIndustries!
-          : await _db.getDistinctIndustries();
-      _staticCachedIndustries = industries;
-      _industryCacheTime = now;
-
-      // 保留使用者的產業篩選（pull-to-refresh 不應清除）
-      if (state.industryFilter != null) {
-        _industrySymbols = await _db.getSymbolsByIndustry(
-          state.industryFilter!,
-        );
-      } else {
-        _industrySymbols = null;
-      }
-
-      // 排序 metrics：60D RS（rs60Desc 預設排序）與漲跌幅（priceChange 排序）。
-      // 95 日曆日 ≈ 65 交易日，足夠 60D 報酬 + 連假 margin。
-      final sortSymbols = [for (final a in _allAnalyses) a.symbol];
-      if (sortSymbols.isNotEmpty) {
-        final histories = await _db.getPriceHistoryBatch(
-          sortSymbols,
-          startDate: targetDate.subtract(const Duration(days: 95)),
-          endDate: targetDate,
-        );
-        final latestPrices = await _db.getLatestPricesBatch(sortSymbols);
-        _ret60 = {
-          for (final s in sortSymbols) s: ?PriceCalculator.ret60d(histories[s]),
-        };
-        final changes = PriceCalculator.calculatePriceChangesBatch(
-          histories,
-          latestPrices,
-        );
-        _priceChangeBySymbol = {
-          for (final e in changes.entries) e.key: ?e.value,
-        };
-      } else {
-        _ret60 = {};
-        _priceChangeBySymbol = {};
-      }
-
-      // 套用現有篩選條件（保留 filter + industry）+ 預設排序
-      _applyFilterAndSort(state.filter);
-
-      // 取得自選股清單供比對（主清單 + 觀察區共用）
-      final watchlist = await _db.getWatchlist();
-      _watchlistSymbols = watchlist.map((w) => w.symbol).toSet();
-
-      // 觀察區（接近觸發）：取前 N 檔轉 item，不分頁、不受主清單 filter 影響。
-      final observationItems = await _loadItemsForAnalyses(
-        _observationAnalyses.take(kPageSize).toList(),
-      );
-      if (!_active || seq != _reloadSeq) return;
-
-      if (_filteredAnalyses.isEmpty) {
-        state = state.copyWith(
-          stocks: [],
-          industries: industries,
-          dataDate: dataDate,
-          isLoading: false,
-          hasMore: false,
-          totalCount: 0,
-          totalAnalyzedCount: _allAnalyses.length,
-          tradeableUniverseCount: tradeableUniverse,
-          observations: observationItems,
-          observationCount: _observationAnalyses.length,
-          institutionalPendingMarkets: institutionalPending,
-        );
-        return;
-      }
-
-      // 載入第一頁
-      final firstPageItems = await _loadItemsForAnalyses(
-        _filteredAnalyses.take(kPageSize).toList(),
-      );
-      if (!_active || seq != _reloadSeq) return;
-
+      _view = (data: data, entries: entries);
       state = state.copyWith(
-        stocks: firstPageItems,
-        industries: industries,
-        dataDate: dataDate,
-        isLoading: false,
-        hasMore: _filteredAnalyses.length > kPageSize,
-        totalCount: _filteredAnalyses.length,
-        totalAnalyzedCount: _allAnalyses.length,
-        tradeableUniverseCount: tradeableUniverse,
-        observations: observationItems,
-        observationCount: _observationAnalyses.length,
-        institutionalPendingMarkets: institutionalPending,
+        stocks: _withStars(firstPage),
+        industries: data.industries,
+        dataDate: data.dataDate,
+        isLoading: _isReadingData,
+        isFiltering: false,
+        isLoadingMore: false,
+        hasMore: entries.length > kPageSize,
+        totalCount: entries.length,
+        totalAnalyzedCount: data.signals.length,
+        tradeableUniverseCount: data.tradeableUniverseCount,
+        observations: _withStars(data.observations),
+        observationCount: data.observationCount,
+        institutionalPendingMarkets: data.institutionalPendingMarkets,
       );
-    } catch (e, s) {
-      state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));
-      AppLogger.error('ScanNotifier', '載入資料失敗', e, s);
+    } catch (e) {
+      if (!_isCurrentView(seq)) return;
+      AppLogger.warning('ScanNotifier', '載入第一頁失敗', e);
+      // 整頁載入還在讀資料的話，讀完會再顯示一次：由那次收尾，不先顯示錯誤
+      state = state.copyWith(
+        isLoading: _isReadingData,
+        isFiltering: false,
+        isLoadingMore: false,
+        error: _isReadingData ? state.error : ErrorDisplay.message(e),
+      );
     }
   }
 
   /// 載入更多項目（無限捲動）
   Future<void> loadMore() async {
-    // 整頁重新載入中不讀下一頁：畫面上還是舊清單，讀回來時已經換成新的
-    if (state.isLoading) return;
-    if (state.isLoadingMore || !state.hasMore || _dateCtx == null) return;
+    final view = _view;
+    // 整頁載入中不讀下一頁：讀回來時清單多半已經換成新的
+    if (view == null || state.isLoading) return;
+    if (state.isLoadingMore || !state.hasMore) return;
 
-    final seq = _reloadSeq;
+    final seq = _viewSeq;
+    final shown = state.stocks.length;
     state = state.copyWith(isLoadingMore: true);
 
     try {
-      final currentLen = state.stocks.length;
-      final nextPageAnalyses = _filteredAnalyses
-          .skip(currentLen)
-          .take(kPageSize)
-          .toList();
-
-      if (nextPageAnalyses.isEmpty) {
-        state = state.copyWith(isLoadingMore: false, hasMore: false);
-        return;
-      }
-
-      final newItems = await _loadItemsForAnalyses(nextPageAnalyses);
-
-      // 讀這一頁的期間開始了新的一輪（切換篩選、排序、產業，或重新載入）：不接上去
-      if (seq != _reloadSeq) {
-        state = state.copyWith(isLoadingMore: false);
-        return;
-      }
+      final items = await _loadItems(
+        view.data.dateCtx,
+        view.entries.skip(shown).take(kPageSize),
+      );
+      // 清單已經換掉：不接上去，載入中的標記由換清單的那次清
+      if (!_isCurrentView(seq)) return;
 
       state = state.copyWith(
-        stocks: [...state.stocks, ...newItems],
+        stocks: [...state.stocks, ..._withStars(items)],
         isLoadingMore: false,
-        hasMore: (currentLen + newItems.length) < _filteredAnalyses.length,
+        hasMore: shown + items.length < view.entries.length,
       );
     } catch (e) {
+      if (!_isCurrentView(seq)) return;
       AppLogger.warning('ScanNotifier', '載入更多失敗', e);
-      // 清單已經換掉的話，這一頁的失敗跟畫面上的清單無關，不顯示
-      state = seq == _reloadSeq
-          ? state.copyWith(isLoadingMore: false, error: ErrorDisplay.message(e))
-          : state.copyWith(isLoadingMore: false);
+      // 整頁載入在途中開始的話，同 [_showFirstPage]：由那次收尾
+      state = state.copyWith(
+        isLoadingMore: false,
+        error: _isReadingData ? state.error : ErrorDisplay.message(e),
+      );
     }
   }
 
   /// 設定篩選條件
   Future<void> setFilter(ScanFilter filter) async {
     if (filter == state.filter) return;
-
-    // 切換至訊號 filter 時，按需載入 reasons
-    if (filter != ScanFilter.all) {
-      await _ensureReasonsLoaded();
-    }
-
-    // 套用全域篩選
-    _applyFilterAndSort(filter);
-
-    // 篩選切換使用 isFiltering（輕量 indicator），不替換為全骨架
-    state = state.copyWith(filter: filter, isFiltering: true, stocks: []);
-    _reloadFirstPage(++_reloadSeq);
+    await _switchTo(state.copyWith(filter: filter));
   }
 
   /// 設定產業篩選
   Future<void> setIndustryFilter(String? industry) async {
     if (industry == state.industryFilter) return;
+    await _switchTo(
+      state.copyWith(
+        industryFilter: industry,
+        clearIndustryFilter: industry == null,
+      ),
+    );
+  }
 
-    final seq = ++_industryFilterSeq;
-    // 清單從這裡就清空了：還沒回來的載入這一刻起作廢，不等下面查完產業名單
-    _reloadSeq++;
+  /// 設定排序
+  void setSort(ScanSort sort) {
+    if (sort == state.sort) return;
+    unawaited(_switchTo(state.copyWith(sort: sort)));
+  }
 
-    // 先更新 UI 狀態，避免連點時重複觸發。上一次留下的錯誤一起清掉：
-    // 錯誤排在切換中的前面顯示，不清的話切換時看到的還是那個錯誤
-    state = state.copyWith(
-      industryFilter: industry,
-      clearIndustryFilter: industry == null,
+  /// 換成 [selected] 的條件，重新顯示第一頁
+  Future<void> _switchTo(ScanState selected) async {
+    final data = _data;
+    if (data == null) {
+      state = selected;
+      // 第一次載入還在讀：讀完會照這裡換好的條件顯示。上一次載入失敗：再讀一次
+      if (!_isReadingData) await loadData();
+      return;
+    }
+
+    _view = null;
+    // 切換用 isFiltering（輕量 indicator），不設 isLoading（整頁骨架）；整頁重新載入
+    // 還在跑時清單是空的，仍會是骨架。上一次留下的錯誤一起清掉：清單空的時候錯誤排
+    // 在切換中的前面顯示
+    state = selected.copyWith(
       isFiltering: true,
+      isLoadingMore: false,
       stocks: [],
       error: null,
     );
-
-    try {
-      if (industry != null) {
-        final symbols = await _db.getSymbolsByIndustry(industry);
-        // 防護 race condition：async 完成後確認序號未變
-        if (seq != _industryFilterSeq) return;
-        _industrySymbols = symbols;
-      } else {
-        _industrySymbols = null;
-      }
-
-      // 重新套用目前的 filter（含產業），按需載入 reasons
-      if (state.filter != ScanFilter.all) {
-        await _ensureReasonsLoaded();
-      }
-    } catch (e) {
-      // 之後又選了別的產業：由那一次收尾
-      if (seq != _industryFilterSeq) return;
-      // 前面已經讓還沒回來的載入作廢，這裡要自己收尾，否則畫面停在載入中。
-      // 錯誤畫面的重試會整頁重新載入，產業名單在那裡重查
-      AppLogger.warning('ScanNotifier', '套用產業篩選失敗', e);
-      state = state.copyWith(
-        isLoading: false,
-        isFiltering: false,
-        error: ErrorDisplay.message(e),
-      );
-      return;
-    }
-    _applyFilterAndSort(state.filter);
-    _reloadFirstPage(++_reloadSeq);
+    await _showFirstPage(data);
   }
 
-  /// 篩選/排序變更後重新載入第一頁的輔助方法
-  Future<void> _reloadFirstPage(int seq) async {
-    try {
-      final firstPageItems = await _loadItemsForAnalyses(
-        _filteredAnalyses.take(kPageSize).toList(),
-      );
-
-      // 防護 race condition：若期間有新的 reload 觸發，丟棄舊結果
-      if (seq != _reloadSeq) return;
-
-      state = state.copyWith(
-        stocks: firstPageItems,
-        isLoading: false,
-        isFiltering: false,
-        hasMore: _filteredAnalyses.length > kPageSize,
-        totalCount: _filteredAnalyses.length,
-      );
-    } catch (e) {
-      if (seq != _reloadSeq) return;
-      AppLogger.warning('ScanNotifier', '重新載入第一頁失敗', e);
-      state = state.copyWith(
-        isLoading: false,
-        isFiltering: false,
-        error: ErrorDisplay.message(e),
-      );
-    }
-  }
-
-  /// 按需載入 reasons（首次切換至非 all filter 時執行）
-  Future<void> _ensureReasonsLoaded() async {
-    if (_allReasons.isNotEmpty || _allAnalyses.isEmpty) return;
-    final dateCtx = _dateCtx;
-    if (dateCtx == null) return;
-    final allSymbols = _allAnalyses.map((a) => a.symbol).toList();
-    _allReasons = await _cachedDb.getReasonsBatch(allSymbols, dateCtx.today);
-  }
-
-  /// 套用全域篩選 + 排序（_allAnalyses → _filteredAnalyses）
+  /// 篩選 + 排序
   ///
   /// **兩者必須綁在一起**：`applyFilter` 回傳新 list、`applySort` 是就地排序，
   /// 所以每一次重新篩選都會丟掉上一次的排序。曾有 3 個呼叫點、其中
@@ -559,54 +563,48 @@ class ScanNotifier extends Notifier<ScanState> {
   /// 只剩 2 檔重疊、中位排名位移 103 名）。
   /// 合併為單一入口後，新增呼叫點繞不過排序；守門見
   /// `scan_filter_sort_coupling_guard_test.dart`。
-  void _applyFilterAndSort(ScanFilter filter) {
-    _filteredAnalyses = _service.applyFilter(
-      allAnalyses: _allAnalyses,
+  List<DailyAnalysisEntry> _applyFilterAndSort(
+    _ScanData data, {
+    required ScanFilter filter,
+    required ScanSort sort,
+    required Map<String, List<DailyReasonEntry>> reasons,
+    required Set<String>? industrySymbols,
+  }) {
+    final entries = _service.applyFilter(
+      allAnalyses: data.signals,
       filter: filter,
-      allReasons: _allReasons,
-      industrySymbols: _industrySymbols,
+      allReasons: reasons,
+      industrySymbols: industrySymbols,
     );
-    _applyGlobalSort(state.sort);
+    _service.applySort(
+      entries,
+      sort,
+      horizon: _horizon,
+      ret60: data.ret60,
+      priceChanges: data.priceChanges,
+    );
+    return entries;
   }
 
   /// 載入一批分析的詳細股票資料
-  Future<List<ScanStockItem>> _loadItemsForAnalyses(
-    List<DailyAnalysisEntry> analyses,
-  ) async {
-    final dateCtx = _dateCtx;
-    if (analyses.isEmpty || dateCtx == null) return [];
+  Future<List<ScanStockItem>> _loadItems(
+    DateContext dateCtx,
+    Iterable<DailyAnalysisEntry> analyses,
+  ) => _service.buildStockItems(
+    analyses: analyses.toList(),
+    dateCtx: dateCtx,
+    cachedDb: _cachedDb,
+    watchlistSymbols: _watchlistSymbols,
+    horizon: _horizon,
+  );
 
-    return _service.buildStockItems(
-      analyses: analyses,
-      dateCtx: dateCtx,
-      cachedDb: _cachedDb,
-      watchlistSymbols: Set.unmodifiable(_watchlistSymbols),
-      horizon: _horizon,
-    );
-  }
-
-  /// 設定排序
-  void setSort(ScanSort sort) {
-    if (sort == state.sort) return;
-
-    // 套用全域排序
-    _applyGlobalSort(sort);
-
-    // 排序切換使用 isFiltering（輕量 indicator）
-    state = state.copyWith(sort: sort, isFiltering: true, stocks: []);
-    _reloadFirstPage(++_reloadSeq);
-  }
-
-  /// 套用全域排序至 _filteredAnalyses
-  void _applyGlobalSort(ScanSort sort) {
-    _service.applySort(
-      _filteredAnalyses,
-      sort,
-      horizon: _horizon,
-      ret60: _ret60,
-      priceChanges: _priceChangeBySymbol,
-    );
-  }
+  /// 星號照現在的自選標：讀取期間可能按過星號，讀到的是按之前的
+  List<ScanStockItem> _withStars(List<ScanStockItem> items) => [
+    for (final s in items)
+      s.isInWatchlist == _watchlistSymbols.contains(s.symbol)
+          ? s
+          : s.copyWith(isInWatchlist: !s.isInWatchlist),
+  ];
 
   /// 從 watchlistProvider 同步自選清單狀態到 scan 畫面
   void _syncWatchlistSymbols(Set<String> symbols) {
@@ -615,15 +613,11 @@ class ScanNotifier extends Notifier<ScanState> {
     // add/remove——直接持有會 mutate 共享實例、且 identity 不變導致
     // select 永不再 emit(正是 select 修復要根治的失效模式的鏡像)
     _watchlistSymbols = {...symbols};
-    if (state.stocks.isEmpty) return;
-
-    final updated = state.stocks.map((s) {
-      final inWatchlist = symbols.contains(s.symbol);
-      if (s.isInWatchlist == inWatchlist) return s;
-      return s.copyWith(isInWatchlist: inWatchlist);
-    }).toList();
-
-    state = state.copyWith(stocks: updated);
+    _watchlistRevision++;
+    state = state.copyWith(
+      stocks: _withStars(state.stocks),
+      observations: _withStars(state.observations),
+    );
   }
 
   /// Toggle watchlist for a stock — 透過 watchlistProvider 同步全域狀態
@@ -649,14 +643,13 @@ class ScanNotifier extends Notifier<ScanState> {
         _watchlistSymbols.add(symbol);
       }
 
-      final updatedFiltered = state.stocks.map((s) {
-        if (s.symbol == symbol) {
-          return s.copyWith(isInWatchlist: !isInWatchlist);
-        }
-        return s;
-      }).toList();
+      _watchlistRevision++;
 
-      state = state.copyWith(stocks: updatedFiltered, error: null);
+      state = state.copyWith(
+        stocks: _withStars(state.stocks),
+        observations: _withStars(state.observations),
+        error: null,
+      );
     } catch (e) {
       AppLogger.warning('ScanNotifier', '切換自選股失敗: $symbol', e);
       state = state.copyWith(error: ErrorDisplay.message(e));

@@ -3,7 +3,7 @@
 // `ScanFilterService` 的兩個方法有**相反的 mutation 契約**:
 //   applyFilter → 回傳全新 list(純函數)
 //   applySort   → 就地排序(文件明寫「就地排序」)
-// 於是每一次 applyFilter 都會丟掉上一次的排序結果。三個呼叫點裡有兩個
+// 於是每一次 applyFilter 都會丟掉上一次的排序結果。當時三個呼叫點裡有兩個
 // 記得補 applySort、setIndustryFilter 漏了,而症狀是**清單看起來很正常**
 // ——只是換了一個排序鍵。排序籤仍顯示使用者選的鍵。
 //
@@ -18,6 +18,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+const _declaration = 'List<DailyAnalysisEntry> _applyFilterAndSort(';
+
 void main() {
   final source = File(
     'lib/presentation/providers/scan_provider.dart',
@@ -25,7 +27,7 @@ void main() {
 
   test('🚨 applyFilter 只能在 _applyFilterAndSort 這個單一入口呼叫', () {
     // 切出 _applyFilterAndSort 的方法體(到下一個同層成員宣告為止)
-    final start = source.indexOf('void _applyFilterAndSort(');
+    final start = source.indexOf(_declaration);
     expect(start, greaterThan(0), reason: '單一入口被改名了——請一併更新本守門');
     final nextMember = RegExp(
       r'\n  (?:[A-Za-z_<][\w<>?,\s]*\s)?_?\w+\(',
@@ -40,17 +42,18 @@ void main() {
 
     expect(total, 1, reason: '有第 2 處直接呼叫 applyFilter——它會繞過排序');
     expect(inside, 1, reason: '唯一那處不在 _applyFilterAndSort 裡');
-    expect(body, contains('_applyGlobalSort('), reason: '單一入口自己忘了排序,守門就失去意義');
+    expect(body, contains('_service.applySort('), reason: '單一入口自己忘了排序,守門就失去意義');
   });
 
   test('sanity:掃描器真的看得到這些字面(防假綠)', () {
     // 上面那條是「找不到違規就過」——字串改名會讓它靜默變成套套邏輯。
     expect(source, contains('_service.applyFilter('));
-    expect(source, contains('void _applyGlobalSort('));
+    expect(source, contains('_service.applySort('));
+    expect(source, contains(_declaration));
     expect(
       '_applyFilterAndSort('.allMatches(source).length,
-      greaterThanOrEqualTo(4),
-      reason: '3 個呼叫點 + 1 個宣告;數量驟減 = 可能有人拆回去了',
+      greaterThanOrEqualTo(2),
+      reason: '1 個呼叫點 + 1 個宣告;只剩宣告 = 清單不經過它了',
     );
   });
 }

@@ -554,9 +554,6 @@ void main() {
 
       await notifier.setIndustryFilter('半導體業');
 
-      // _reloadFirstPage is fire-and-forget, let it complete
-      await Future<void>.delayed(Duration.zero);
-
       final state = container.read(scanProvider);
       expect(state.industryFilter, '半導體業');
       expect(state.isFiltering, isFalse);
@@ -959,20 +956,17 @@ void main() {
           expectErrorShown();
         });
 
-        test('讀訊號原因失敗（已套用訊號篩選時選產業）', () async {
+        test('讀訊號原因失敗（訊號篩選已經失敗過一次，再選產業）', () async {
           final firstPage = await loadSixty();
-          when(
-            () => mockCachedDb.getReasonsBatch(any(), any()),
-          ).thenAnswer((_) async => {});
-          final notifier = container.read(scanProvider.notifier);
-          await notifier.setFilter(ScanFilter.institutionalBuyStreak);
-          await pumpEventQueue();
           when(
             () => mockDb.getSymbolsByIndustry('半導體業'),
           ).thenAnswer((_) async => {firstPage.first});
           when(
             () => mockCachedDb.getReasonsBatch(any(), any()),
           ).thenAnswer((_) async => throw Exception('db locked'));
+          final notifier = container.read(scanProvider.notifier);
+          await notifier.setFilter(ScanFilter.institutionalBuyStreak);
+          await pumpEventQueue();
 
           await notifier.setIndustryFilter('半導體業');
           await pumpEventQueue();

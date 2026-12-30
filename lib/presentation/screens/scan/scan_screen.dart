@@ -44,6 +44,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// 觀察區（接近觸發）section 是否展開（預設收摺，早期預警但不佔版面）
   bool _observationExpanded = false;
 
+  /// 上一次 [build] 畫的清單
+  List<ScanStockItem>? _builtStocks;
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +61,23 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// 清單換過之後，排版完再看一次是不是已經在底部附近：停在底部沒動、或一頁塞不滿
+  /// 視窗而捲不動時，不會有捲動事件來觸發載入更多。
+  ///
+  /// 只在清單物件換了才看：載入更多失敗時清單沒換，不會自己一直重試。
+  ///
+  /// 在 [build] 裡比對，不用 `ref.listen`：頁面被蓋住時 Riverpod 只暫停
+  /// `ref.watch`，`ref.listen` 照樣通知，而畫面沒有重建、捲動位置停在底部，會一頁
+  /// 接一頁讀到完
+  void _loadMoreIfStocksChanged(List<ScanStockItem> stocks) {
+    if (identical(stocks, _builtStocks)) return;
+    _builtStocks = stocks;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // 清單正在切換或頁面已經關掉時，沒有清單可看
+      if (_scrollController.hasClients) _onScroll();
+    });
   }
 
   /// 當使用者捲動接近底部時觸發載入更多
@@ -120,6 +140,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(scanProvider);
+    _loadMoreIfStocksChanged(state.stocks);
 
     return Scaffold(
       appBar: _buildAppBar(context, state),
