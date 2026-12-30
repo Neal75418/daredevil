@@ -28,6 +28,7 @@ class PriceOverlayChart extends StatelessWidget {
     if (lineData.isEmpty) {
       return const SizedBox.shrink();
     }
+    final axis = _yAxis(lineData);
 
     return Semantics(
       label: 'accessibility.priceChart'.tr(),
@@ -57,10 +58,12 @@ class PriceOverlayChart extends StatelessWidget {
                 child: LineChart(
                   LineChartData(
                     lineBarsData: lineData,
+                    minY: axis.bottom,
+                    maxY: axis.top,
                     gridData: FlGridData(
                       show: true,
                       drawVerticalLine: false,
-                      horizontalInterval: _calcInterval(lineData),
+                      horizontalInterval: axis.interval,
                       getDrawingHorizontalLine: (value) => FlLine(
                         color: theme.colorScheme.outlineVariant.withValues(
                           alpha: 0.3,
@@ -82,6 +85,7 @@ class PriceOverlayChart extends StatelessWidget {
                         sideTitles: SideTitles(
                           showTitles: true,
                           reservedSize: 44,
+                          interval: axis.interval,
                           getTitlesWidget: (value, meta) {
                             return Text(
                               '${value.toStringAsFixed(0)}%',
@@ -169,17 +173,45 @@ class PriceOverlayChart extends StatelessWidget {
     return lines;
   }
 
-  double _calcInterval(List<LineChartBarData> lines) {
-    double maxVal = 0;
+  /// y 軸最多分成幾格
+  static const _maxIntervals = 6;
+
+  /// 取整時容許的浮點誤差（單位是格）：漲 10% 會算成 10.000000000000009，
+  /// 直接取整會多留一格
+  static const _roundingSlack = 1e-9;
+
+  /// y 軸的範圍與刻度間距。
+  ///
+  /// 範圍往外取到間距的整數倍，兩端才剛好是刻度：直接用資料的最低、最高點當範圍，
+  /// fl_chart 會在那兩個值各多畫一個刻度，跟旁邊的疊在一起。間距從 1、2、5、10、20…
+  /// 裡取最小而不超過 [_maxIntervals] 格的。
+  ({double bottom, double top, double interval}) _yAxis(
+    List<LineChartBarData> lines,
+  ) {
+    // 每條線的第一天都是 0%
+    var lowest = 0.0;
+    var highest = 0.0;
     for (final line in lines) {
       for (final spot in line.spots) {
-        maxVal = max(maxVal, spot.y.abs());
+        lowest = min(lowest, spot.y);
+        highest = max(highest, spot.y);
       }
     }
-    if (maxVal < 5) return 2;
-    if (maxVal < 15) return 5;
-    if (maxVal < 50) return 10;
-    return 20;
+
+    for (var magnitude = 1.0; ; magnitude *= 10) {
+      for (final step in const [1, 2, 5]) {
+        final interval = step * magnitude;
+        final bottom = (lowest / interval + _roundingSlack).floor() * interval;
+        final top = (highest / interval - _roundingSlack).ceil() * interval;
+        if (bottom == top) {
+          // 每一天都跟第一天同價：上下各留一格
+          return (bottom: -interval, top: interval, interval: interval);
+        }
+        if ((top - bottom) / interval <= _maxIntervals) {
+          return (bottom: bottom, top: top, interval: interval);
+        }
+      }
+    }
   }
 
   Widget _buildLegend(ThemeData theme) {

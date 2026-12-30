@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
@@ -395,6 +396,413 @@ void main() {
 
       expect(symbols(), ['2330']);
     });
+
+    /// 下一次載入停在第一步；回傳的 completer 用來讓它失敗
+    Completer<DateTime?> holdNextLoad() {
+      final gate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => gate.future);
+      return gate;
+    }
+
+    test('清單是空的、加股票失敗：重試會再加那一檔，再失敗再重試也一樣', () async {
+      await notifier.addStock('2330');
+      expect(symbols(), isEmpty);
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final gate = holdNextLoad();
+        final retrying = notifier.reload();
+
+        final loading = container.read(comparisonProvider);
+        expect(loading.symbols, ['2330'], reason: '第 ${attempt + 1} 次重試');
+        expect(loading.isLoading, isTrue);
+        expect(loading.error, isNull);
+
+        gate.completeError(Exception('還是失敗'));
+        await retrying;
+        expect(symbols(), isEmpty);
+        expect(container.read(comparisonProvider).error, isNotNull);
+      }
+    });
+
+    test('清單裡有別檔、加股票失敗：重試連那一檔一起載入', () async {
+      await notifier.addStocks(['2330', '2317']);
+      await notifier.addStock('2454');
+      expect(symbols(), ['2330', '2317']);
+
+      final gate = holdNextLoad();
+      final retrying = notifier.reload();
+      expect(symbols(), ['2330', '2317', '2454']);
+
+      gate.completeError(Exception('還是失敗'));
+      await retrying;
+      expect(symbols(), ['2330', '2317']);
+    });
+
+    test('加股票失敗後移除別檔：重試照樣連那一檔一起載入', () async {
+      await notifier.addStocks(['2330', '2317']);
+      await notifier.addStock('2454');
+      notifier.removeStock('2317');
+
+      final gate = holdNextLoad();
+      final retrying = notifier.reload();
+      expect(symbols(), ['2330', '2454']);
+
+      gate.completeError(Exception('還是失敗'));
+      await retrying;
+    });
+
+    test('重試還在載入時又按一次、載入失敗：那一檔照樣退掉', () async {
+      await notifier.addStock('2330');
+
+      final gate = holdNextLoad();
+      final retrying = [notifier.reload(), notifier.reload()];
+      expect(symbols(), ['2330']);
+      gate.completeError(Exception('還是失敗'));
+      await Future.wait(retrying);
+
+      expect(symbols(), isEmpty);
+      expect(container.read(comparisonProvider).error, isNotNull);
+    });
+
+    test('加股票失敗後 provider 重建：重新載入不做事', () async {
+      await notifier.addStock('2454');
+      container.invalidate(comparisonProvider);
+      final rebuilt = container.read(comparisonProvider.notifier);
+      clearInteractions(mockDb);
+
+      await rebuilt.reload();
+
+      verifyNever(() => mockDb.getLatestDataDate());
+      expect(symbols(), isEmpty);
+    });
+
+    test('加股票失敗後把錯誤關掉：重新載入只載清單裡的', () async {
+      await notifier.addStocks(['2330']);
+      await notifier.addStock('2454');
+      notifier.clearError();
+
+      final gate = holdNextLoad();
+      final reloading = notifier.reload();
+      expect(symbols(), ['2330']);
+      expect(container.read(comparisonProvider).isLoading, isTrue);
+
+      gate.completeError(Exception('還是失敗'));
+      await reloading;
+    });
+
+    test('加股票失敗後又帶別檔進來：重試只載清單裡的，不再加先前那一檔', () async {
+      await notifier.addStocks(['2330']);
+      await notifier.addStock('2454');
+      await notifier.addStocks(['2317']);
+      expect(symbols(), ['2330', '2317']);
+
+      final gate = holdNextLoad();
+      final retrying = notifier.reload();
+      expect(symbols(), ['2330', '2317']);
+      expect(container.read(comparisonProvider).isLoading, isTrue);
+
+      gate.completeError(Exception('還是失敗'));
+      await retrying;
+    });
+
+    test('加股票失敗後清空清單：重新載入不做事', () async {
+      await notifier.addStock('2454');
+      notifier.clear();
+      clearInteractions(mockDb);
+
+      await notifier.reload();
+
+      verifyNever(() => mockDb.getLatestDataDate());
+      expect(symbols(), isEmpty);
+      expect(container.read(comparisonProvider).error, isNull);
+    });
+
+    test('有錯誤時把清單移到空：錯誤跟著清掉', () async {
+      await notifier.addStocks(['2330']);
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      notifier.removeStock('2330');
+
+      final state = container.read(comparisonProvider);
+      expect(state.symbols, isEmpty);
+      expect(state.error, isNull);
+    });
+
+    test('有錯誤時移除一檔、清單還有別檔：錯誤留著', () async {
+      await notifier.addStocks(['2330', '2317']);
+
+      notifier.removeStock('2317');
+
+      expect(container.read(comparisonProvider).error, isNotNull);
+    });
+
+    test('加股票失敗後把清單移到空：重新載入不做事', () async {
+      await notifier.addStocks(['2330']);
+      await notifier.addStock('2454');
+      notifier.removeStock('2330');
+      clearInteractions(mockDb);
+
+      await notifier.reload();
+
+      verifyNever(() => mockDb.getLatestDataDate());
+      expect(symbols(), isEmpty);
+    });
+
+    test('正在加的那一檔在載入途中被移除、載入失敗：重試只載清單裡的', () async {
+      await notifier.addStocks(['2330']);
+      final firstLoad = holdNextLoad();
+      final adding = notifier.addStock('2454');
+      notifier.removeStock('2454');
+      firstLoad.completeError(Exception('載入失敗'));
+      await adding;
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      final gate = holdNextLoad();
+      final retrying = notifier.reload();
+      expect(symbols(), ['2330']);
+      expect(container.read(comparisonProvider).isLoading, isTrue);
+
+      gate.completeError(Exception('還是失敗'));
+      await retrying;
+    });
+
+    test('加股票失敗後再進比較頁、沒有帶股票：重新載入不做事', () async {
+      await notifier.addStock('2454');
+      await notifier.addStocks([]);
+      expect(container.read(comparisonProvider).error, isNull);
+      clearInteractions(mockDb);
+
+      await notifier.reload();
+
+      verifyNever(() => mockDb.getLatestDataDate());
+      expect(symbols(), isEmpty);
+    });
+
+    test('載入途中把清單移到空、載入失敗：不留錯誤，也不再顯示載入中', () async {
+      final gate = holdNextLoad();
+      final loading = notifier.addStocks(['2330']);
+      notifier.removeStock('2330');
+
+      gate.completeError(Exception('載入失敗'));
+      await loading;
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      expect(state.isLoading, isFalse);
+    });
+  });
+
+  // ==========================================
+  // 資料有讀回來
+  // ==========================================
+
+  group('資料有讀回來', () {
+    final t = DateTime(2026, 2, 13);
+    late Completer<DateTime?> gate;
+
+    setUpAll(() {
+      registerFallbackValue(<String>[]);
+    });
+
+    setUp(() {
+      TaiwanTime.debugNowOverride = () => t;
+      gate = Completer<DateTime?>();
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) => gate.future);
+      when(
+        () => mockCachedDb.loadStockListData(
+          symbols: any(named: 'symbols'),
+          analysisDate: any(named: 'analysisDate'),
+          historyStart: any(named: 'historyStart'),
+          historyEnd: any(named: 'historyEnd'),
+        ),
+      ).thenAnswer((invocation) async {
+        final symbols = invocation.namedArguments[#symbols] as List<String>;
+        return (
+          stocks: {
+            for (final s in symbols)
+              s: StockMasterEntry(
+                symbol: s,
+                name: s,
+                market: 'TWSE',
+                isActive: true,
+                updatedAt: t,
+              ),
+          },
+          latestPrices: {
+            for (final s in symbols)
+              s: DailyPriceEntry(symbol: s, date: t, close: 100, volume: 1000),
+          },
+          analyses: {
+            for (final s in symbols)
+              s: DailyAnalysisEntry(
+                symbol: s,
+                date: t,
+                trendState: 'UP',
+                reversalState: 'NONE',
+                scoreShort: 0,
+                scoreLong: 0,
+                computedAt: t,
+              ),
+          },
+          reasons: <String, List<DailyReasonEntry>>{},
+          priceHistories: {
+            for (final s in symbols)
+              s: [
+                DailyPriceEntry(symbol: s, date: t, close: 100, volume: 1000),
+              ],
+          },
+        );
+      });
+      when(
+        () => mockDb.getLatestValuationsBatch(any(), asOf: any(named: 'asOf')),
+      ).thenAnswer(
+        (invocation) async => {
+          for (final s in invocation.positionalArguments[0] as List<String>)
+            s: StockValuationEntry(symbol: s, date: t, per: 12),
+        },
+      );
+      when(
+        () => mockDb.getInstitutionalHistoryBatch(
+          any(),
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer(
+        (invocation) async => {
+          for (final s in invocation.positionalArguments[0] as List<String>)
+            s: [
+              DailyInstitutionalEntry(
+                symbol: s,
+                date: t,
+                foreignNet: 1000,
+                investmentTrustNet: 0,
+                dealerNet: 0,
+              ),
+            ],
+        },
+      );
+      when(
+        () => mockDb.getInstitutionalMarketDates(
+          startDate: any(named: 'startDate'),
+          endDate: any(named: 'endDate'),
+        ),
+      ).thenAnswer((_) async => <String, Set<DateTime>>{});
+      when(() => mockDb.getEPSHistoryBatch(any())).thenAnswer(
+        (invocation) async => {
+          for (final s in invocation.positionalArguments[0] as List<String>)
+            s: [
+              FinancialDataEntry(
+                symbol: s,
+                date: DateTime(2025, 11, 14),
+                statementType: 'INCOME',
+                dataType: 'EPS',
+                value: 5,
+              ),
+            ],
+        },
+      );
+      when(
+        () => mockDb.getRecentMonthlyRevenueBatch(
+          any(),
+          months: any(named: 'months'),
+        ),
+      ).thenAnswer(
+        (invocation) async => {
+          for (final s in invocation.positionalArguments[0] as List<String>)
+            s: [
+              MonthlyRevenueEntry(
+                symbol: s,
+                date: DateTime(2025, 12),
+                revenueYear: 2025,
+                revenueMonth: 12,
+                revenue: 1000,
+                yoyGrowth: 10,
+              ),
+            ],
+        },
+      );
+    });
+
+    tearDown(() {
+      TaiwanTime.debugNowOverride = null;
+    });
+
+    /// 九份資料各自有哪幾檔
+    List<Set<String>> loadedSymbols() {
+      final state = container.read(comparisonProvider);
+      return [
+        state.stocksMap.keys.toSet(),
+        state.latestPricesMap.keys.toSet(),
+        state.priceHistoriesMap.keys.toSet(),
+        state.analysesMap.keys.toSet(),
+        state.valuationsMap.keys.toSet(),
+        state.institutionalMap.keys.toSet(),
+        state.epsMap.keys.toSet(),
+        state.revenueMap.keys.toSet(),
+        state.summariesMap.keys.toSet(),
+      ];
+    }
+
+    test('對照：沒有移除時，九份資料兩檔都有', () async {
+      final notifier = container.read(comparisonProvider.notifier);
+      final loading = notifier.addStocks(['2330', '2317']);
+      gate.complete(t);
+      await loading;
+
+      expect(container.read(comparisonProvider).error, isNull);
+      expect(loadedSymbols(), everyElement({'2330', '2317'}));
+    });
+
+    test('加股票失敗、重試成功：那一檔進清單、資料有它、錯誤清掉', () async {
+      final notifier = container.read(comparisonProvider.notifier);
+      final adding = notifier.addStock('2330');
+      gate.completeError(Exception('載入失敗'));
+      await adding;
+      expect(container.read(comparisonProvider).error, isNotNull);
+
+      when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => t);
+      await notifier.reload();
+
+      final state = container.read(comparisonProvider);
+      expect(state.symbols, ['2330']);
+      expect(state.error, isNull);
+      expect(state.isLoading, isFalse);
+      expect(loadedSymbols(), everyElement({'2330'}));
+    });
+
+    test('還在載入時又帶別檔進來、先前那次先讀完：整份丟掉，等後來那次', () async {
+      final notifier = container.read(comparisonProvider.notifier);
+      final first = notifier.addStocks(['2330']);
+      final secondGate = Completer<DateTime?>();
+      when(
+        () => mockDb.getLatestDataDate(),
+      ).thenAnswer((_) => secondGate.future);
+      final second = notifier.addStocks(['2317']);
+
+      gate.complete(t);
+      await first;
+      expect(container.read(comparisonProvider).isLoading, isTrue);
+      expect(loadedSymbols(), everyElement(isEmpty));
+
+      secondGate.complete(t);
+      await second;
+      expect(container.read(comparisonProvider).isLoading, isFalse);
+      expect(loadedSymbols(), everyElement({'2330', '2317'}));
+    });
+
+    test('載入途中移除一檔：晚回來的資料不把它寫回去', () async {
+      final notifier = container.read(comparisonProvider.notifier);
+      final loading = notifier.addStocks(['2330', '2317']);
+      notifier.removeStock('2317');
+      gate.complete(t);
+      await loading;
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      expect(state.isLoading, isFalse);
+      expect(state.symbols, ['2330']);
+      expect(loadedSymbols(), everyElement({'2330'}));
+    });
   });
 
   // ==========================================
@@ -417,23 +825,25 @@ void main() {
 
         final notifier = container.read(comparisonProvider.notifier);
 
-        // 先啟動 addStocks（不 await），再立刻 reload
+        // 先啟動 addStocks（不 await），再立刻又帶同一檔進來
         final firstFuture = notifier.addStocks(['2330']);
-        final secondFuture = notifier.reload();
+        final secondFuture = notifier.addStocks(['2330']);
 
         // 第二次載入先完成（帶 error）
         await secondFuture;
         final errorAfterSecond = container.read(comparisonProvider).error;
         expect(errorAfterSecond, isNotNull);
 
-        // 第一次載入晚回來（也失敗，但 generation 已過期，應被丟棄）
-        firstCompleter.completeError(Exception('first-call-error'));
+        // 第一次載入晚回來（也失敗，但 generation 已過期，應被丟棄）。
+        // 丟不同類的例外：同一類的錯誤訊息一樣，覆蓋了也看不出來
+        firstCompleter.completeError(
+          const NetworkException('first-call-error'),
+        );
         await firstFuture;
 
         // 最終 error 應仍是第二次的，不被第一次覆蓋
-        // （若 generation token 未生效，error 會被重新設定為不同物件）
         final finalState = container.read(comparisonProvider);
-        expect(identical(finalState.error, errorAfterSecond), isTrue);
+        expect(finalState.error, errorAfterSecond);
       },
     );
   });

@@ -1,3 +1,4 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -132,6 +133,156 @@ void main() {
       );
 
       expect(find.textContaining('comparison.chartTitle'), findsOneWidget);
+    });
+  });
+
+  group('y 軸刻度', () {
+    /// 收盤價依序是 [values] 的走勢
+    List<DailyPriceEntry> closes(String symbol, List<double> values) => [
+      for (var i = 0; i < values.length; i++)
+        DailyPriceEntry(
+          symbol: symbol,
+          date: defaultDate.subtract(Duration(days: values.length - i)),
+          close: values[i],
+          volume: 50000,
+        ),
+    ];
+
+    Future<void> pumpChart(
+      WidgetTester tester,
+      Map<String, List<double>> closesBySymbol,
+    ) async {
+      widenViewport(tester);
+      await tester.pumpWidget(
+        buildTestApp(
+          PriceOverlayChart(
+            symbols: closesBySymbol.keys.toList(),
+            priceHistoriesMap: {
+              for (final MapEntry(key: symbol, value: values)
+                  in closesBySymbol.entries)
+                symbol: closes(symbol, values),
+            },
+            stocksMap: const {},
+          ),
+        ),
+      );
+    }
+
+    /// 畫面上的刻度，由上到下
+    List<({int value, Rect rect})> labels(WidgetTester tester) {
+      final found = [
+        for (final element in find.textContaining('%').evaluate())
+          (
+            value: int.parse(
+              (element.widget as Text).data!.replaceAll('%', ''),
+            ),
+            rect: tester.getRect(find.byWidget(element.widget)),
+          ),
+      ];
+      return found..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    }
+
+    void expectNoOverlap(List<({int value, Rect rect})> labels) {
+      for (var i = 1; i < labels.length; i++) {
+        expect(
+          labels[i].rect.top,
+          greaterThanOrEqualTo(labels[i - 1].rect.bottom),
+          reason: '${labels[i - 1].value}% 與 ${labels[i].value}% 疊在一起',
+        );
+      }
+    }
+
+    testWidgets('最低、最高點不在刻度上：不多出跟旁邊疊在一起的刻度', (tester) async {
+      // 相對第一天 +13%、−52%
+      await pumpChart(tester, {
+        '2330': [100, 113, 48],
+      });
+
+      final shown = labels(tester);
+      expect(shown.map((l) => l.value), [20, 0, -20, -40, -60]);
+      expectNoOverlap(shown);
+    });
+
+    testWidgets('最低點只比刻度低一點：範圍照樣往下取一格，不把它切掉', (tester) async {
+      // 相對第一天 +13%、−42%
+      await pumpChart(tester, {
+        '2330': [100, 113, 58],
+      });
+
+      final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+      expect(data.minY, -60);
+      expect(labels(tester).map((l) => l.value), [20, 0, -20, -40, -60]);
+    });
+
+    testWidgets('刻度跟格線同一個間距，範圍包住全部的點', (tester) async {
+      await pumpChart(tester, {
+        '2330': [100, 104.9, 98.5],
+        '2317': [50, 51, 49.6],
+      });
+
+      final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+      expect(data.gridData.horizontalInterval, 2);
+      expect(data.titlesData.leftTitles.sideTitles.interval, 2);
+      expect(data.minY, -2);
+      expect(data.maxY, 6);
+      expect(labels(tester).map((l) => l.value), [6, 4, 2, 0, -2]);
+    });
+
+    testWidgets('漲了好幾倍：間距跟著拉大，格線也是', (tester) async {
+      // +400%
+      await pumpChart(tester, {
+        '2330': [100, 250, 500],
+      });
+
+      final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+      expect(data.gridData.horizontalInterval, 100);
+      final shown = labels(tester);
+      expect(shown.map((l) => l.value), [400, 300, 200, 100, 0]);
+      expectNoOverlap(shown);
+    });
+
+    testWidgets('剛好六格時不再放大間距', (tester) async {
+      // +14%、−14%
+      await pumpChart(tester, {
+        '2330': [100, 114, 86],
+      });
+
+      expect(labels(tester).map((l) => l.value), [15, 10, 5, 0, -5, -10, -15]);
+    });
+
+    testWidgets('最高點剛好落在刻度上：上面不多留一格', (tester) async {
+      // +10%，浮點算出來是 10.000000000000009
+      await pumpChart(tester, {
+        '2330': [100, 110],
+      });
+
+      expect(labels(tester).map((l) => l.value), [10, 8, 6, 4, 2, 0]);
+    });
+
+    testWidgets('最低點剛好落在刻度上：下面不多留一格', (tester) async {
+      // −30%，浮點算出來是 −30.000000000000004
+      await pumpChart(tester, {
+        '2330': [100, 70],
+      });
+
+      expect(labels(tester).map((l) => l.value), [
+        0,
+        -5,
+        -10,
+        -15,
+        -20,
+        -25,
+        -30,
+      ]);
+    });
+
+    testWidgets('每一天都跟第一天同價：照樣畫得出來', (tester) async {
+      await pumpChart(tester, {
+        '2330': [100, 100, 100],
+      });
+
+      expect(tester.takeException(), isNull);
+      expect(labels(tester).map((l) => l.value), [1, 0, -1]);
     });
   });
 }

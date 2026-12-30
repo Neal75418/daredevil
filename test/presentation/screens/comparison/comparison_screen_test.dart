@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
+import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/screens/comparison/comparison_screen.dart';
 
 import '../../../helpers/provider_test_helpers.dart';
@@ -40,6 +46,8 @@ class FakeComparisonNotifier extends ComparisonNotifier {
   @override
   void removeStock(String symbol) {}
 }
+
+class _MockCachedDb extends Mock implements CachedDatabaseAccessor {}
 
 // ==========================================
 // Tests
@@ -431,6 +439,71 @@ void main() {
       expect(notifier.addStocksCalls, [
         ['2317', '6505', '2412'],
       ]);
+    });
+  });
+
+  group('整頁錯誤的「重試」', () {
+    setUpAll(() {
+      registerFallbackValue(<String>[]);
+    });
+
+    testWidgets('清單是空的、加股票失敗：按重試會再加一次那一檔', (tester) async {
+      widenViewport(tester);
+      final cachedDb = _MockCachedDb();
+      // 下一次載入停在讀資料那一步；回傳的 completer 用來讓它失敗
+      Completer<Never> holdNextLoad() {
+        final gate = Completer<Never>();
+        when(
+          () => cachedDb.loadStockListData(
+            symbols: any(named: 'symbols'),
+            analysisDate: any(named: 'analysisDate'),
+            historyStart: any(named: 'historyStart'),
+            historyEnd: any(named: 'historyEnd'),
+          ),
+        ).thenAnswer((_) => gate.future);
+        return gate;
+      }
+
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          const ComparisonScreen(),
+          overrides: [cachedDbProvider.overrideWithValue(cachedDb)],
+        ),
+      );
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ComparisonScreen)),
+      );
+
+      // 從選股清單挑了一檔，載入失敗
+      final firstLoad = holdNextLoad();
+      final adding = container
+          .read(comparisonProvider.notifier)
+          .addStock('2330');
+      await tester.pump();
+      firstLoad.completeError(Exception('DB error'));
+      await adding;
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(EmptyState), findsOneWidget);
+      expect(container.read(comparisonProvider).symbols, isEmpty);
+
+      final retry = holdNextLoad();
+      await tester.tap(find.text('common.retry'));
+      await tester.pump();
+      await tester.pump();
+
+      final retrying = container.read(comparisonProvider);
+      expect(retrying.symbols, ['2330']);
+      expect(retrying.isLoading, isTrue);
+      expect(find.byType(EmptyState), findsNothing);
+
+      retry.completeError(Exception('還是失敗'));
+      await tester.pump();
+      await tester.pump();
+      // 錯誤畫面的進場動畫
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(EmptyState), findsOneWidget);
+      expect(container.read(comparisonProvider).symbols, isEmpty);
     });
   });
 

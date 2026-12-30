@@ -103,10 +103,14 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
   /// 載入完成時若 generation 已過期（有更新的載入），放棄寫入。
   int _loadGeneration = 0;
 
+  /// 加失敗、已經從清單退掉的那一檔；重試時再加一次。
+  String? _failedAdd;
+
   @override
   ComparisonState build() {
     _active = true;
     _loadGeneration = 0;
+    _failedAdd = null;
     ref.onDispose(() => _active = false);
 
     return const ComparisonState();
@@ -126,6 +130,8 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
     final failed = await _loadAllData(newSymbols);
     if (!failed) return;
 
+    // 載入途中使用者自己移除的，重試時不加回來
+    if (state.symbols.contains(symbol)) _failedAdd = symbol;
     // 只拿掉這次加的那一檔，不把整份清單換回載入前的：載入期間清單可能
     // 又多了別檔（從別頁帶進來）或少了別檔（按 × 移除）
     state = state.copyWith(
@@ -150,6 +156,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
     }
     if (merged.isEmpty) {
       // 沒有東西好載入；上次加股票失敗留下的錯誤不帶進這一次
+      _failedAdd = null;
       state = state.copyWith(error: null);
       return;
     }
@@ -161,10 +168,11 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
   /// 清空比較清單；還在跑的載入作廢。
   void clear() {
     _loadGeneration++;
+    _failedAdd = null;
     state = const ComparisonState();
   }
 
-  /// 移除股票並重新載入資料。
+  /// 移除一檔與它的資料；其他檔不重新載入。
   void removeStock(String symbol) {
     final newSymbols = state.symbols.where((s) => s != symbol).toList();
 
@@ -192,7 +200,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
     final newSummaries = Map<String, StockSummary>.from(state.summariesMap)
       ..remove(symbol);
 
-    state = state.copyWith(
+    final next = state.copyWith(
       symbols: newSymbols,
       stocksMap: newStocks,
       latestPricesMap: newPrices,
@@ -204,15 +212,28 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       revenueMap: newRevenue,
       summariesMap: newSummaries,
     );
+    if (newSymbols.isNotEmpty) {
+      state = next;
+      return;
+    }
+    // 使用者把清單移空了：先前加失敗的那一檔也不再重試，錯誤不留著，
+    // 否則整頁是錯誤畫面
+    _failedAdd = null;
+    state = next.copyWith(error: null);
   }
 
   /// 清除目前的錯誤狀態。
   void clearError() {
+    _failedAdd = null;
     state = state.copyWith(error: null);
   }
 
-  /// 錯誤後重新載入目前所有股票的資料。
+  /// 錯誤後重試：上一次是加股票失敗就再加那一檔（會連清單裡的一起載入），
+  /// 否則重新載入清單裡的。載入中不做事。
   Future<void> reload() async {
+    if (state.isLoading) return;
+    final failedAdd = _failedAdd;
+    if (failedAdd != null) return addStock(failedAdd);
     if (state.symbols.isEmpty) return;
     state = state.copyWith(isLoading: true, error: null);
     await _loadAllData(state.symbols);
@@ -223,10 +244,11 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
   /// 使用 generation token 防止舊載入覆蓋新狀態：
   /// 若載入期間有更新的 _loadAllData 被啟動，本次結果會被丟棄。
   ///
-  /// 回傳這一次載入是不是失敗了（錯誤已寫進 state）。結果被丟棄、或
-  /// notifier 已經 dispose 都不算。
+  /// 回傳這一次載入是不是失敗了（錯誤已寫進 state）。結果被丟棄、notifier
+  /// 已經 dispose、清單在載入途中被移到空了都不算。
   Future<bool> _loadAllData(List<String> symbols) async {
     final generation = ++_loadGeneration;
+    _failedAdd = null;
 
     try {
       // horizon 固定 short（選擇器已於 2026-06 移除）。
@@ -312,16 +334,23 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       // generation 過期：有更新的載入已啟動，丟棄本次結果
       if (!_active || _loadGeneration != generation) return false;
 
+      // 載入途中被移除的那幾檔不寫回去
+      final listed = state.symbols.toSet();
+      Map<String, T> listedOnly<T>(Map<String, T> loaded) => {
+        for (final MapEntry(:key, :value) in loaded.entries)
+          if (listed.contains(key)) key: value,
+      };
+
       state = state.copyWith(
-        stocksMap: coreData.stocks,
-        latestPricesMap: coreData.latestPrices,
-        priceHistoriesMap: coreData.priceHistories,
-        analysesMap: coreData.analyses,
-        valuationsMap: valuations,
-        institutionalMap: institutional,
-        epsMap: eps,
-        revenueMap: revenue,
-        summariesMap: summaries,
+        stocksMap: listedOnly(coreData.stocks),
+        latestPricesMap: listedOnly(coreData.latestPrices),
+        priceHistoriesMap: listedOnly(coreData.priceHistories),
+        analysesMap: listedOnly(coreData.analyses),
+        valuationsMap: listedOnly(valuations),
+        institutionalMap: listedOnly(institutional),
+        epsMap: listedOnly(eps),
+        revenueMap: listedOnly(revenue),
+        summariesMap: listedOnly(summaries),
         isLoading: false,
       );
       return false;
@@ -339,6 +368,11 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
         return false;
       }
       AppLogger.warning('ComparisonNotifier', '載入比較資料失敗', e);
+      if (state.symbols.isEmpty) {
+        // 清單在載入途中被移到空了：沒有東西可以重試，不顯示錯誤
+        state = state.copyWith(isLoading: false);
+        return false;
+      }
       state = state.copyWith(isLoading: false, error: ErrorDisplay.message(e));
       return true;
     }
