@@ -26,9 +26,9 @@ class KChartDetailPopup extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final date = DateTime.fromMillisecondsSinceEpoch(entity.time ?? 0);
-    // change/ratio 由 KLineChartWidget 以「vs 前一根收盤」填入(2026-08-05
-    // 複審修正:原 fallback close−open 是當日 K 內語意,跳空日方向會反)。
-    // 首根無昨收 → null → 顯示 -- 、中性色。
+    // change/ratio 由 KLineChartWidget 填入(交易所的漲跌價差,沒有才跟前一根
+    // 收盤比;套件的 fallback close−open 是當日 K 內語意,跳空日方向會反)。
+    // 算不出來 → null → 顯示 -- 、中性色。
     final change = entity.change;
     final changePct = entity.ratio;
     final changeColor = AppTheme.getPriceColor(change, theme.brightness);

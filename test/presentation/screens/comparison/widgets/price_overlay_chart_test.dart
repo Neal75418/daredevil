@@ -105,6 +105,14 @@ void main() {
       expect(find.byType(SizedBox), findsOneWidget);
     });
 
+    testWidgets('標題下面寫明價格還原過，跟 K 線圖不同', (tester) async {
+      await pumpChart(tester, {
+        '2330': [100, 101],
+      });
+
+      expect(find.text('comparison.chartCaption'), findsOneWidget);
+    });
+
     testWidgets('renders chart with price histories', (tester) async {
       widenViewport(tester);
 

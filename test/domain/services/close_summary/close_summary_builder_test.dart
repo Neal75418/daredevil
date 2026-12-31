@@ -740,6 +740,46 @@ void main() {
       expect(_row(summary, 'U2').status, RowDataStatus.ok);
     });
 
+    test('連續幾天沒成交不當成停牌：漲幅照收盤價比，不跟買賣報價定的平盤價比', () {
+      // 收 100、三天沒成交、平盤價改用買賣報價 107
+      List<DailyPriceEntry> barsOf(int before, List<double> after) {
+        final bars = _endAtD('U4', [
+          ...repeat(100, before),
+          ...repeat(100, 3),
+          ...after,
+        ]);
+        for (var i = before; i < before + 3; i++) {
+          bars[i] = bars[i].copyWith(
+            close: const Value(null),
+            priceChange: const Value(null),
+          );
+        }
+        bars[before + 3] = bars[before + 3].copyWith(
+          priceChange: const Value(0),
+        );
+        return bars;
+      }
+
+      CloseSummaryRow rowOf(List<DailyPriceEntry> bars) => _row(
+        buildCloseSummary(
+          _input(prices: {'U4': bars}, watchlist: [watchOf('U4')]),
+        ),
+        'U4',
+      );
+
+      // 20 根漲 16%（跟 107 比只有 8.4%）
+      final strong = rowOf(barsOf(11, [...repeat(107, 9), 116]));
+      expect(strong.strongList!.ret20, CheckOutcome.pass);
+      // 60 根漲 7%（跟 107 比是 0）
+      final moving = rowOf(barsOf(51, repeat(107, 10)));
+      expect(moving.prerequisites!.moving, CheckOutcome.pass);
+      // 20 根漲 6%、收在 10 日線附近的上方：結構 B（跟 107 比是跌）
+      final structureB = rowOf(
+        barsOf(11, [...repeat(107, 3), ...repeat(104, 6), 106]),
+      );
+      expect(_kinds(structureB), contains(SummaryEventKind.structureB));
+    });
+
     test('資料日之後的日線不用，資料日之後的跳空也不影響資料日', () {
       final bars = _endAtD('U3', [..._flat, 300], endDay: 61);
       final summary = buildCloseSummary(

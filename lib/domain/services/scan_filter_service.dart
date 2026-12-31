@@ -166,19 +166,10 @@ class ScanFilterService {
     return analyses.map((analysis) {
       final latestPrice = latestPricesMap[analysis.symbol];
       final priceHistory = priceHistoriesMap[analysis.symbol];
-      // 擷取最近 30 天收盤價供迷你走勢圖使用
-      // priceHistory 按日期升序排列，需取最後 30 筆才是最近的資料
-      List<double>? recentPrices;
-      if (priceHistory != null && priceHistory.isNotEmpty) {
-        final startIdx = priceHistory.length > 30
-            ? priceHistory.length - 30
-            : 0;
-        recentPrices = priceHistory
-            .sublist(startIdx)
-            .map((p) => p.close)
-            .whereType<double>()
-            .toList();
-      }
+      // 最近 30 筆收盤價，迷你走勢圖用
+      final recentPrices = priceHistory == null || priceHistory.isEmpty
+          ? null
+          : PriceCalculator.extractSparklinePrices(priceHistory, count: 30);
       return ScanStockItem(
         symbol: analysis.symbol,
         score: horizon == Horizon.long

@@ -3,6 +3,9 @@
 /// 所有函式的 `bars` 都是升冪日線、最後一根是資料日，呼叫端已經切掉價格
 /// 斷點之前的資料並去掉收盤為 null 的列。回看天數不夠的條件回
 /// [CheckOutcome.insufficient]，一律當成未通過。
+///
+/// 漲幅用 [PriceCalculator.rawReturn]，不用會還原分割、減資的 `ret20d`：斷點
+/// 已經切掉，而它靠缺了哪幾天認停牌，會把去掉的沒成交日當成停牌。
 library;
 
 import 'package:daredevil/core/constants/close_summary_params.dart';
@@ -55,7 +58,7 @@ StrongListCheck checkStrongList(List<DailyPriceEntry> bars) {
       aboveMa20: CheckOutcome.insufficient,
     );
   }
-  final ret = PriceCalculator.ret20d(bars);
+  final ret = PriceCalculator.rawReturn(bars, 20);
   final window = bars.sublist(bars.length - CloseSummaryParams.maPeriod);
 
   var limitUp = false;
@@ -149,7 +152,7 @@ bool crossedBelowMa(List<DailyPriceEntry> bars) {
 
 /// 結構 B（強勢回測）成立時回支撐均線週期（取最短的），否則回 null
 int? structureBSupport(List<DailyPriceEntry> bars) {
-  final ret = PriceCalculator.ret20d(bars);
+  final ret = PriceCalculator.rawReturn(bars, 20);
   if (ret == null || ret <= 0) return null;
   final last = bars.length - 1;
   final close = bars[last].close!;
@@ -212,7 +215,7 @@ EntryPrerequisites checkEntryPrerequisites(
   List<DailyPriceEntry> bars, {
   required double? revenueYoy3m,
 }) {
-  final ret60 = PriceCalculator.ret60d(bars);
+  final ret60 = PriceCalculator.rawReturn(bars, 60);
   final ma20 = bars.isEmpty
       ? null
       : _maAt(bars, CloseSummaryParams.maPeriod, bars.length - 1);

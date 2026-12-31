@@ -19,6 +19,8 @@ class PriceOverlayChart extends StatelessWidget {
   });
 
   final List<String> symbols;
+
+  /// 還原過的歷史價格（`ComparisonState.priceHistoriesMap`）
   final Map<String, List<DailyPriceEntry>> priceHistoriesMap;
   final Map<String, StockMasterEntry> stocksMap;
 
@@ -53,6 +55,13 @@ class PriceOverlayChart extends StatelessWidget {
                 'comparison.chartTitle'.tr(),
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: DesignTokens.spacing4),
+              Text(
+                'comparison.chartCaption'.tr(),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 16),

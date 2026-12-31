@@ -8,6 +8,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/industry_ranking.dart';
 import 'package:daredevil/domain/services/analysis/industry_ranking_service.dart';
@@ -43,6 +44,50 @@ void main() {
       investmentTrustNet: trust,
     );
   }
+
+  test('減資後價位變高的股票不排在族群成員最前面', () {
+    // 富采 2026-11 減資：停牌前收 56.7，恢復買賣的參考價 96.2、收 87.4
+    final start = DateTime(2026, 8, 3);
+    DailyPriceEntry bar(int tradingDay, double close, double change) =>
+        createTestPrice(
+          symbol: '3714',
+          date: TaiwanCalendar.addTradingDays(start, tradingDay),
+          close: close,
+          volume: 5_000_000,
+          priceChange: change,
+        );
+    final reduced = [
+      for (var i = 0; i < 20; i++) bar(i, 56.7, 0),
+      bar(27, 87.4, -8.8),
+    ];
+    final priceHistories = {
+      '3714': reduced,
+      for (var i = 0; i < 4; i++) 'E$i': historyWithRet20('E$i', i + 1),
+    };
+    final industries = {for (final s in priceHistories.keys) s: '光電業'};
+
+    final members = service
+        .rank(
+          priceHistories: priceHistories,
+          industries: industries,
+          names: const {},
+          institutionalHistories: const {},
+        )
+        .single
+        .topMembers;
+    expect(
+      [for (final m in members) m.symbol],
+      ['E3', 'E2', 'E1', 'E0', '3714'],
+    );
+    expect(members.last.retPct, closeTo((87.4 / 96.2 - 1) * 100, 1e-9));
+
+    final rotation = service.rankRotation(
+      priceHistories: priceHistories,
+      industries: industries,
+      names: const {},
+    );
+    expect(rotation.single.strongListSymbols, isEmpty);
+  });
 
   test('🚨 上市「金融保險」與上櫃「金融業」必須合併為同一族群', () {
     // 2026-08-13「今日」tab 首日實測:全部產業裡唯一的跨市場異名對,

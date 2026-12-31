@@ -10,6 +10,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/chart_indicators.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/chart_indicator_styles.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/chart_indicators_for_render.dart';
@@ -58,6 +59,10 @@ class KLineChartWidget extends StatefulWidget {
 class _KLineChartWidgetState extends State<KLineChartWidget> {
   List<KLineEntity> _kLineData = [];
 
+  /// 畫出來的第一根收盤，停牌分割、減資過的換算成最後一天的價位
+  /// （[PriceRestorer]）；圖上仍是原始價格，只有摘要的期間漲跌用它
+  double _firstRestoredClose = 0;
+
   @override
   void initState() {
     super.initState();
@@ -94,7 +99,10 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
       ..sort((a, b) => a.date.compareTo(b.date));
 
     final kLineData = <KLineEntity>[];
-    for (final entry in sortedHistory) {
+    final priceChanges = <double?>[];
+    final restored = PriceRestorer.restore(sortedHistory);
+    final restoredCloses = <double>[];
+    for (final (i, entry) in sortedHistory.indexed) {
       if (entry.open != null &&
           entry.high != null &&
           entry.low != null &&
@@ -109,19 +117,26 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
             vol: entry.volume ?? 0,
           ),
         );
+        priceChanges.add(entry.priceChange);
+        restoredCloses.add(restored[i].close!);
       }
     }
 
-    // 漲跌欄位=vs 前一根收盤(2026-08-05 複審 Medium #7):套件的
+    // 漲跌欄位=跟前一天比(2026-08-05 複審 Medium #7):套件的
     // calculateAll 不填 change/ratio,浮層 fallback close−open 是
     // 「當日 K 內」語意——跳空日方向會反(昨收100 開95 收98 顯示 +3)。
-    // app 手上有完整排序歷史,直接補正;首根無昨收留 null,浮層顯 --。
-    for (var i = 1; i < kLineData.length; i++) {
-      final prevClose = kLineData[i - 1].close;
-      kLineData[i].change = kLineData[i].close - prevClose;
-      kLineData[i].ratio = prevClose == 0
-          ? null
-          : (kLineData[i].close - prevClose) / prevClose * 100;
+    // app 手上有完整排序歷史,直接補正;算不出來的留 null,浮層顯 --。
+    //
+    // 有漲跌價差就用它（跟頁頭同一個算法）：除權息、分割、減資那天的前一根
+    // 收盤是舊的價位，不能直接相減。
+    for (var i = 0; i < kLineData.length; i++) {
+      final close = kLineData[i].close;
+      final change =
+          priceChanges[i] ?? (i == 0 ? null : close - kLineData[i - 1].close);
+      if (change == null) continue;
+      final reference = close - change;
+      kLineData[i].change = change;
+      kLineData[i].ratio = reference <= 0 ? null : change / reference * 100;
     }
 
     // 指標在**完整歷史**上計算（值存進每個 entity）再截尾顯示——
@@ -138,6 +153,9 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
 
     setState(() {
       _kLineData = shown;
+      _firstRestoredClose = shown.isEmpty
+          ? 0
+          : restoredCloses[kLineData.length - shown.length];
     });
   }
 
@@ -279,7 +297,6 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
       return 'stockDetail.noKlineData'.tr();
     }
 
-    final first = _kLineData.first;
     final last = _kLineData.last;
 
     // 計算期間內的最高和最低價
@@ -291,8 +308,9 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
     }
 
     // 計算漲跌幅
-    final change = last.close - first.close;
-    final changePercent = first.close > 0 ? (change / first.close * 100) : 0.0;
+    final changePercent = _firstRestoredClose > 0
+        ? (last.close / _firstRestoredClose - 1) * 100
+        : 0.0;
     // 以「實際播報出來的數字」（2 位）判方向，走三分法：平盤與捨入歸零
     // 都播報「持平」，避免出現「上漲 0.00%」這種自相矛盾的播報。
     final trend = l10n.S.priceChangeLabel(

@@ -104,13 +104,21 @@ void main() {
     return semantics.properties.label!;
   }
 
-  Future<void> pumpChart(WidgetTester tester, List<double> closes) async {
+  Future<void> pumpChart(
+    WidgetTester tester,
+    List<double> closes, {
+    List<DailyPriceEntry>? history,
+    int? visibleCount,
+  }) async {
     tester.view.physicalSize = const Size(5000, 4000);
     addTearDown(() => tester.view.resetPhysicalSize());
 
     await tester.pumpWidget(
       wrapWithRealTranslations(
-        KLineChartWidget(priceHistory: historyFromCloses(closes)),
+        KLineChartWidget(
+          priceHistory: history ?? historyFromCloses(closes),
+          visibleCount: visibleCount,
+        ),
       ),
     );
     // 翻譯 loader 於 microtask 完成，需額外 pump 才會 rebuild 出內容
@@ -145,6 +153,35 @@ void main() {
       final summary = chartSummaryOf(tester);
       expect(summary, contains('上漲'));
       expect(summary, isNot(contains('持平')));
+    });
+
+    testWidgets('期間裡停牌分割過：漲跌不把換價位算進去', (tester) async {
+      DailyPriceEntry bar(DateTime date, double close, double change) =>
+          DailyPriceEntry(
+            symbol: '0053',
+            date: date,
+            open: close,
+            high: close,
+            low: close,
+            close: close,
+            volume: 1000,
+            priceChange: change,
+          );
+      // 一拆八，停牌 12/2～12/7；畫面只留最後 3 根
+      await pumpChart(
+        tester,
+        const [],
+        history: [
+          bar(DateTime(2026, 11, 30), 211.55, 10.05),
+          bar(DateTime(2026, 12, 1), 214.75, 3.2),
+          bar(DateTime(2026, 12, 8), 24.96, -1.88),
+          bar(DateTime(2026, 12, 9), 24.7, -0.26),
+        ],
+        visibleCount: 3,
+      );
+
+      // 12/1 換算成 26.84：24.7 ÷ 26.84 − 1
+      expect(chartSummaryOf(tester), contains('下跌7.97%'));
     });
 
     testWidgets('真實下跌仍播報「下跌」', (tester) async {

@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/scoring_mode.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/dao/analysis_dao.dart';
 import 'package:daredevil/presentation/providers/mode_recommendation_provider.dart';
@@ -491,6 +492,25 @@ void main() {
         ...List.generate(10, (_) => _price(110)),
       ];
       expect(computeBiasMa20ForHistory(h), closeTo(10.0, 0.001));
+    });
+
+    test('20 日內停牌分割過：分割前的價格換算成分割後的再平均', () {
+      final start = DateTime(2026, 8, 3);
+      DailyPriceEntry bar(int tradingDay, double close, double change) =>
+          DailyPriceEntry(
+            symbol: 'T',
+            date: TaiwanCalendar.addTradingDays(start, tradingDay),
+            close: close,
+            volume: 1000,
+            priceChange: change,
+          );
+      // 一拆四：停牌前 10 天收 100，恢復買賣後 10 天收 25
+      final h = [
+        for (var i = 0; i < 10; i++) bar(i, 100, 0),
+        for (var i = 0; i < 10; i++) bar(15 + i, 25, 0),
+      ];
+
+      expect(computeBiasMa20ForHistory(h), closeTo(0, 1e-9));
     });
   });
 

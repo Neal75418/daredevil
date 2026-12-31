@@ -34,6 +34,7 @@ void main() {
   late MockCachedDatabaseAccessor mockCachedDb;
   late MockAnalysisRepository mockAnalysisRepo;
   late ProviderContainer container;
+  late Map<String, List<DailyPriceEntry>> priceHistories;
 
   final testDate = DateTime(2026, 9, 24);
 
@@ -78,6 +79,7 @@ void main() {
     mockDb = MockAppDatabase();
     mockCachedDb = MockCachedDatabaseAccessor();
     mockAnalysisRepo = MockAnalysisRepository();
+    priceHistories = {};
 
     when(() => mockDb.getLatestDataDate()).thenAnswer((_) async => testDate);
     when(
@@ -108,7 +110,7 @@ void main() {
         latestPrices: <String, DailyPriceEntry>{},
         analyses: <String, DailyAnalysisEntry>{},
         reasons: <String, List<DailyReasonEntry>>{},
-        priceHistories: <String, List<DailyPriceEntry>>{},
+        priceHistories: priceHistories,
       ),
     );
     when(
@@ -160,6 +162,33 @@ void main() {
   test('兩個模式都合格時維持優先順序', () async {
     expect((await tab(ScoringMode.momentumEntry))['BOTH01'], 20);
     expect(await tab(ScoringMode.strengthObserve), isNot(contains('BOTH01')));
+  });
+
+  test('卡片的走勢小圖：停牌分割前的價格換算過', () async {
+    DailyPriceEntry bar(int day, double close, double change) =>
+        DailyPriceEntry(
+          symbol: 'BOTH01',
+          date: DateTime(2026, 9, day),
+          close: close,
+          volume: 1000,
+          priceChange: change,
+        );
+    // 9/15～9/18 停牌，一拆四；只取最近 30 筆
+    priceHistories['BOTH01'] = [
+      for (var day = -20; day <= 11; day++) bar(day, 96, 0),
+      bar(14, 100, 4),
+      bar(21, 26, 1),
+      bar(22, 27, 1),
+    ];
+
+    final list = await container.read(
+      modeRecommendationsProvider(ScoringMode.momentumEntry).future,
+    );
+
+    expect(list.single.recentPrices, [
+      for (var i = 0; i < 27; i++) closeTo(24, 1e-9),
+      for (final p in [25, 26, 27]) closeTo(p, 1e-9),
+    ]);
   });
 
   test('三個使用者模式的 routingPriority 各不相同（分派不處理平手）', () {

@@ -1401,6 +1401,7 @@
     "sentimentBearish": "Bearish",
     "sentimentStrongBearish": "Strong Bear Bias",
     "chartTitle": "Price Comparison",
+    "chartCaption": "Adjusted for dividends, splits and capital reductions, so it differs from the raw prices in the candlestick chart",
     "radarTitle": "Radar Overview",
     "radarCaption": "Outer = better; all axes normalized 0–100 (valuation inverted: lower P/E scores higher)",
     "verdictWinner": "{symbol} wins in {count}/6 dimensions",

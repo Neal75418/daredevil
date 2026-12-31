@@ -52,7 +52,9 @@ abstract final class ComparisonCalculator {
         (date: entry.date, close: close),
   ]..sort((a, b) => a.date.compareTo(b.date));
 
-  /// [symbol] 最近 [tradingDays] 個交易日的報酬率（%）。
+  /// [symbol] 最近 [tradingDays] 個交易日的報酬率（%）。[histories] 要是還原過
+  /// 的價格（`ComparisonState.priceHistoriesMap`），除權息、分割、減資才不會算成
+  /// 漲跌。
   ///
   /// 期間從哪天開始看 [histories] 全部的日期，不看這一檔自己的第幾筆：停牌過的
   /// 筆數比較少，照自己的筆數會拿到更早的日子，跟一起比的不是同一段期間。

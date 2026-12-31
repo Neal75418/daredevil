@@ -4,6 +4,7 @@ import 'package:daredevil/core/constants/rule_params_sector.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/market_regime.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 
 /// 股價相關計算工具
 class PriceCalculator {
@@ -58,7 +59,9 @@ class PriceCalculator {
   /// [marketUptrendOrNull] 的讀數版：除了判定，另給有效股數、比
   /// [lookbackDays] 日前高的檔數與中位數報酬，供評分存檔與畫面說明。
   /// 有效股的認定與 [asOf] 過濾同 [marketUptrendOrNull]；有效股 <
-  /// [SectorParams.regimeMinEligibleStocks] 回 null
+  /// [SectorParams.regimeMinEligibleStocks] 回 null。
+  ///
+  /// 用原始收盤價，不像 [ret20d] 還原分割與減資：評分是用這個讀數校準的
   static MarketRegimeReading? marketRegimeReading(
     Map<String, List<DailyPriceEntry>> priceHistories,
     int lookbackDays, {
@@ -107,44 +110,45 @@ class PriceCalculator {
     return n.isOdd ? values[n ~/ 2] : (values[n ~/ 2 - 1] + values[n ~/ 2]) / 2;
   }
 
-  /// 5 trading days 報酬（%）。回 null 當 history < 6 筆 / 端點 close null /
-  /// 起點 0。
-  static double? ret5d(List<DailyPriceEntry>? history) {
-    if (history == null || history.length < 6) return null;
-    final latest = history.last.close;
-    final old = history[history.length - 6].close;
-    if (latest == null || old == null || old == 0) return null;
-    return (latest - old) / old * 100;
-  }
+  /// 5 trading days 報酬（%）— 族群排行「5日」視窗。算法見 [_returnOver]。
+  static double? ret5d(List<DailyPriceEntry>? history) =>
+      _returnOver(history, 5);
 
-  /// 1 trading day 報酬（%）— 族群排行「今日」視窗。
-  static double? ret1d(List<DailyPriceEntry>? history) {
-    if (history == null || history.length < 2) return null;
-    final latest = history.last.close;
-    final old = history[history.length - 2].close;
-    if (latest == null || old == null || old == 0) return null;
-    return (latest - old) / old * 100;
-  }
+  /// 1 trading day 報酬（%）。算法見 [_returnOver]。
+  static double? ret1d(List<DailyPriceEntry>? history) =>
+      _returnOver(history, 1);
 
-  /// 20 trading days 報酬（%）— 族群排行／產業動能聚合鍵。
-  /// 回 null 當 history < 21 筆 / 端點 close null / 起點 0。
-  static double? ret20d(List<DailyPriceEntry>? history) {
-    if (history == null || history.length < 21) return null;
-    final latest = history.last.close;
-    final old = history[history.length - 21].close;
-    if (latest == null || old == null || old == 0) return null;
-    return (latest - old) / old * 100;
-  }
+  /// 20 trading days 報酬（%）— 族群排行／產業動能聚合鍵。算法見
+  /// [_returnOver]。
+  static double? ret20d(List<DailyPriceEntry>? history) =>
+      _returnOver(history, 20);
 
-  /// 60 trading days 報酬（%）— 相對強度（RS）proxy。
+  /// 60 trading days 報酬（%）— 相對強度（RS）proxy。算法見 [_returnOver]。
   ///
   /// 60D 報酬與「全市場 60D percentile rank」同序（單調函數），
   /// Mode B 排序與掃描頁 rs60Desc 排序共用此鍵。
-  /// 回 null 當 history < 61 筆 / 端點 close null / 起點 0。
-  static double? ret60d(List<DailyPriceEntry>? history) {
-    if (history == null || history.length < 61) return null;
+  static double? ret60d(List<DailyPriceEntry>? history) =>
+      _returnOver(history, 60);
+
+  /// [rawReturn]，但中間停牌分割、減資過的，起點先換算成後來的價位
+  /// （[PriceRestorer]）；不然減資會算成大漲、分割會算成大跌。[history] 要含
+  /// 沒成交、收盤是空的列，少了會被當成停牌。
+  ///
+  /// 除權息不還原：族群排行拿它減加權指數，加權指數也不含息。
+  static double? _returnOver(List<DailyPriceEntry>? history, int days) =>
+      history == null || history.length < days + 1
+      ? null
+      : rawReturn(
+          PriceRestorer.restore(history.sublist(history.length - days - 1)),
+          days,
+        );
+
+  /// 最後一筆原始收盤跟往前第 [days] 筆原始收盤相比（%）。筆數不足 [days] + 1、
+  /// 任一端沒有收盤價、起點 0 時回 null。
+  static double? rawReturn(List<DailyPriceEntry> history, int days) {
+    if (history.length < days + 1) return null;
     final latest = history.last.close;
-    final old = history[history.length - 61].close;
+    final old = history[history.length - days - 1].close;
     if (latest == null || old == null || old == 0) return null;
     return (latest - old) / old * 100;
   }
@@ -229,7 +233,8 @@ class PriceCalculator {
   /// [priceHistory] 價格歷史（需按日期升序排列）
   /// [count] 要提取的資料筆數（預設 20）
   ///
-  /// 回傳最近 N 筆的收盤價列表（過濾掉 null 值）
+  /// 回傳最近 N 筆的收盤價列表（過濾掉 null 值）。停牌分割、減資前的收盤價
+  /// 換算成後來的價位（[PriceRestorer]），線上不會有一道斷崖
   static List<double> extractSparklinePrices(
     List<DailyPriceEntry> priceHistory, {
     int count = 20,
@@ -239,11 +244,9 @@ class PriceCalculator {
     final startIdx = priceHistory.length > count
         ? priceHistory.length - count
         : 0;
-    return priceHistory
-        .sublist(startIdx)
-        .map((p) => p.close)
-        .whereType<double>()
-        .toList();
+    return PriceRestorer.restore(
+      priceHistory.sublist(startIdx),
+    ).map((p) => p.close).whereType<double>().toList();
   }
 
   // ==================================================

@@ -687,6 +687,9 @@ void main() {
           endDate: any(named: 'endDate'),
         ),
       ).thenAnswer((_) async => <String, Set<DateTime>>{});
+      when(
+        () => mockDb.getDividendDistributionsBatch(any()),
+      ).thenAnswer((_) async => <String, List<DividendDistributionEntry>>{});
       when(() => mockDb.getEPSHistoryBatch(any())).thenAnswer(
         (invocation) async => {
           for (final s in invocation.positionalArguments[0] as List<String>)
@@ -1044,6 +1047,9 @@ void main() {
         },
       );
       when(
+        () => mockDb.getDividendDistributionsBatch(any()),
+      ).thenAnswer((_) async => <String, List<DividendDistributionEntry>>{});
+      when(
         () => mockDb.getEPSHistoryBatch(any()),
       ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});
       when(
@@ -1151,6 +1157,9 @@ void main() {
           endDate: any(named: 'endDate'),
         ),
       ).thenAnswer((_) async => <String, Set<DateTime>>{});
+      when(
+        () => mockDb.getDividendDistributionsBatch(any()),
+      ).thenAnswer((_) async => <String, List<DividendDistributionEntry>>{});
       when(
         () => mockDb.getEPSHistoryBatch(any()),
       ).thenAnswer((_) async => <String, List<FinancialDataEntry>>{});

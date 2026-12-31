@@ -8,6 +8,7 @@ import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/data/database/institutional_zero_fill.dart';
@@ -39,6 +40,9 @@ class ComparisonState {
   final List<String> symbols;
   final Map<String, StockMasterEntry> stocksMap;
   final Map<String, DailyPriceEntry> latestPricesMap;
+
+  /// 還原過的歷史價格（除權息、分割、減資，見 [PriceRestorer]），換算到各檔
+  /// 最後一個收盤價的價位，只拿來比漲跌；要顯示股價用 [latestPricesMap]
   final Map<String, List<DailyPriceEntry>> priceHistoriesMap;
   final Map<String, DailyAnalysisEntry> analysesMap;
   final Map<String, StockValuationEntry> valuationsMap;
@@ -278,6 +282,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
         instMarketDates,
         eps,
         revenue,
+        dividends,
       ) = await (
         _db.getLatestValuationsBatch(symbols),
         _db.getInstitutionalHistoryBatch(symbols, startDate: instStartDate),
@@ -287,6 +292,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
           symbols,
           months: DataFreshness.revenueDisplayMonths,
         ),
+        _db.getDividendDistributionsBatch(symbols),
       ).wait;
 
       if (!_active || _loadGeneration != generation) return false;
@@ -308,12 +314,20 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       // 3. Generate AI summaries per stock
       const summaryService = AnalysisSummaryService();
       const localizer = SummaryLocalizer();
+      final priceHistories = {
+        for (final MapEntry(key: symbol, value: prices)
+            in coreData.priceHistories.entries)
+          symbol: PriceRestorer.restore(
+            prices,
+            dividends: dividends[symbol] ?? const [],
+          ),
+      };
       final summaries = <String, StockSummary>{};
       for (final symbol in symbols) {
         final analysis = coreData.analyses[symbol];
         final reasons = coreData.reasons[symbol] ?? [];
         final latestPrice = coreData.latestPrices[symbol];
-        final priceHistory = coreData.priceHistories[symbol] ?? [];
+        final priceHistory = priceHistories[symbol] ?? [];
 
         final summaryData = summaryService.generate(
           analysis: analysis,
@@ -344,7 +358,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       state = state.copyWith(
         stocksMap: listedOnly(coreData.stocks),
         latestPricesMap: listedOnly(coreData.latestPrices),
-        priceHistoriesMap: listedOnly(coreData.priceHistories),
+        priceHistoriesMap: listedOnly(priceHistories),
         analysesMap: listedOnly(coreData.analyses),
         valuationsMap: listedOnly(valuations),
         institutionalMap: listedOnly(institutional),

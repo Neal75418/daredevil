@@ -8,6 +8,7 @@ import 'package:daredevil/domain/models/market_regime.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/services/price_calculator.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/dao/analysis_dao.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
@@ -116,12 +117,14 @@ List<String> reasonCodesForMode(ScoringMode mode) {
 ///
 /// 回 null 當 history < 20 筆 / 任一收盤 null / MA20 為 0 → caller 視為「不知道、
 /// 不擋」(permissive)，避免靜默 drop 新 IPO / sparse history。
+///
+/// 20 日內停牌分割、減資過的，之前的收盤先換算成後來的價位（[PriceRestorer]）。
 @visibleForTesting
 double? computeBiasMa20ForHistory(List<DailyPriceEntry>? history) {
   if (history == null || history.length < 20) return null;
   final latest = history.last.close;
   if (latest == null) return null;
-  final last20 = history.sublist(history.length - 20);
+  final last20 = PriceRestorer.restore(history.sublist(history.length - 20));
   var sum = 0.0;
   for (final p in last20) {
     final c = p.close;
@@ -714,17 +717,9 @@ final _modeAssignmentsProvider = FutureProvider<_ModeAssignments>((ref) async {
       final warningReasons = warningSet.toList();
 
       // 最近 30 日收盤價（迷你走勢圖）
-      List<double>? recentPrices;
-      if (priceHistory != null && priceHistory.isNotEmpty) {
-        final startIdx = priceHistory.length > 30
-            ? priceHistory.length - 30
-            : 0;
-        recentPrices = priceHistory
-            .sublist(startIdx)
-            .map((p) => p.close)
-            .whereType<double>()
-            .toList();
-      }
+      final recentPrices = priceHistory == null || priceHistory.isEmpty
+          ? null
+          : PriceCalculator.extractSparklinePrices(priceHistory, count: 30);
 
       list.add(
         ModeRecommendation(

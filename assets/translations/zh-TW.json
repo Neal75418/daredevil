@@ -1401,6 +1401,7 @@
     "sentimentBearish": "偏空",
     "sentimentStrongBearish": "明顯偏空",
     "chartTitle": "價格走勢比較",
+    "chartCaption": "已還原除權息、分割與減資，數字會跟 K 線圖的原始價格不同",
     "radarTitle": "綜合雷達圖",
     "radarCaption": "外圈＝越好，各軸已正規化 0–100（估值軸已轉向：本益比越低分數越高）",
     "verdictWinner": "{symbol} 在 {count}/6 面向勝出",
