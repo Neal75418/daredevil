@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show Brightness;
+import 'package:flutter/material.dart' show Brightness, Color;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
@@ -7,7 +7,7 @@ import 'package:daredevil/presentation/screens/comparison/utils/comparison_calcu
 void main() {
   final defaultDate = DateTime(2026, 2, 13);
 
-  DailyPriceEntry price(double close, {int daysAgo = 0}) => DailyPriceEntry(
+  DailyPriceEntry price(double? close, {int daysAgo = 0}) => DailyPriceEntry(
     symbol: '2330',
     date: defaultDate.subtract(Duration(days: daysAgo)),
     open: close,
@@ -18,34 +18,135 @@ void main() {
   );
 
   group('calculatePriceReturn（帶正負號漲跌幅）', () {
+    ({String display, double? numeric, Color? color}) priceReturn(
+      List<DailyPriceEntry> history,
+    ) => ComparisonCalculator.calculatePriceReturn(
+      {'2330': history},
+      '2330',
+      5,
+      Brightness.light,
+    );
+
     test('上漲帶 +', () {
-      final r = ComparisonCalculator.calculatePriceReturn(
-        [price(500, daysAgo: 1), price(550)],
-        5,
-        Brightness.light,
-      );
+      final r = priceReturn([price(500, daysAgo: 1), price(550)]);
       expect(r.display, '+10.0%');
     });
 
     test('平盤（0%）不帶 + 且配色中性（null）', () {
-      final r = ComparisonCalculator.calculatePriceReturn(
-        [price(600, daysAgo: 1), price(600)],
-        5,
-        Brightness.light,
-      );
+      final r = priceReturn([price(600, daysAgo: 1), price(600)]);
       expect(r.display, '0.0%', reason: '平盤不得帶 +');
       expect(r.color, isNull, reason: '平盤不著漲跌方向色');
     });
 
     test('微負值捨入歸零 → 0.0%（非 -0.0%）且配色中性', () {
       // (100.02 / 100 - 1) * 100 = 0.02% → 取一位小數捨入為 0.0%
-      final r = ComparisonCalculator.calculatePriceReturn(
-        [price(100, daysAgo: 1), price(100.02)],
-        5,
-        Brightness.light,
-      );
+      final r = priceReturn([price(100, daysAgo: 1), price(100.02)]);
       expect(r.display, '0.0%');
       expect(r.color, isNull);
+    });
+  });
+
+  group('calculatePriceReturn（沒有成交的日子）', () {
+    /// 跟每天都有成交的 2330 一起比時，這一檔顯示的報酬。[closes] 最後一筆是今天，
+    /// null 是那天沒有成交；[missingRows] 是連那天的資料都沒有的位置（停牌）
+    String shown(
+      List<double?> closes,
+      int tradingDays, {
+      Set<int> missingRows = const {},
+    }) {
+      int daysAgo(int i) => closes.length - 1 - i;
+      return ComparisonCalculator.calculatePriceReturn(
+        {
+          '2330': [
+            for (var i = 0; i < closes.length; i++)
+              price(600, daysAgo: daysAgo(i)),
+          ],
+          '1101': [
+            for (final (i, close) in closes.indexed)
+              if (!missingRows.contains(i)) price(close, daysAgo: daysAgo(i)),
+          ],
+        },
+        '1101',
+        tradingDays,
+        Brightness.light,
+      ).display;
+    }
+
+    test('最後一天沒有成交：算到最後一個收盤價', () {
+      expect(shown([100, 105, 110, null], 4), '+10.0%');
+    });
+
+    test('期間第一天沒有成交：從那天之前最後一個收盤價算起', () {
+      expect(shown([50, 100, null, 105, 110], 3), '+10.0%');
+    });
+
+    test('期間第一天沒有成交、之前也沒有收盤價：從第一個有收盤價的那天算起', () {
+      expect(shown([null, 100, 110], 3), '+10.0%');
+    });
+
+    test('停牌過：期間照大家的交易日算，不拿停牌前更早的日子來湊筆數', () {
+      expect(
+        shown(
+          [50, 100, null, null, null, null, 105, 110],
+          4,
+          missingRows: {2, 3, 4, 5},
+        ),
+        '+10.0%',
+      );
+    });
+
+    test('每一檔都沒有成交、但有開市的那天也算一個交易日', () {
+      final r = ComparisonCalculator.calculatePriceReturn(
+        {
+          for (final symbol in ['2330', '1101'])
+            symbol: [
+              price(50, daysAgo: 3),
+              price(100, daysAgo: 2),
+              price(null, daysAgo: 1),
+              price(110),
+            ],
+        },
+        '1101',
+        3,
+        Brightness.light,
+      );
+      expect(r.display, '+10.0%');
+    });
+
+    test('整段期間都沒有成交：算不出來，不顯示成 0%', () {
+      expect(shown([90, 100, null, null, null], 3), '-');
+      expect(
+        shown([90, 100, null, null, null], 3, missingRows: {2, 3, 4}),
+        '-',
+      );
+    });
+
+    test('只有一個或沒有收盤價：算不出來，不顯示成 0%', () {
+      expect(shown([null, null, 100], 3), '-');
+      expect(shown([null, null, null], 3), '-');
+      expect(shown([null], 3, missingRows: {0}), '-');
+    });
+
+    test('收盤價是 0：當成沒有成交', () {
+      expect(shown([0, 100, 110], 3), '+10.0%');
+      expect(shown([100, 110, 0], 3), '+10.0%');
+    });
+
+    test('資料不是照日期排的：照日期算', () {
+      final r = ComparisonCalculator.calculatePriceReturn(
+        {
+          '2330': [
+            price(110),
+            price(100, daysAgo: 1),
+            price(90, daysAgo: 2),
+            price(80, daysAgo: 3),
+          ],
+        },
+        '2330',
+        2,
+        Brightness.light,
+      );
+      expect(r.display, '+10.0%');
     });
   });
 

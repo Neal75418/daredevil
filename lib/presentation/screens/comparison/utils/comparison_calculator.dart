@@ -42,32 +42,60 @@ abstract final class ComparisonCalculator {
   // 2) Price return calculation
   // ==================================================
 
-  /// 根據價格 [history]，計算指定 [tradingDays] 交易日的報酬率百分比。
+  /// [history] 裡有收盤價的日子，由舊到新。沒有成交的日子收盤價是 null，不能
+  /// 拿來當漲跌幅的任何一端。
+  static List<({DateTime date, double close})> closesByDate(
+    List<DailyPriceEntry>? history,
+  ) => [
+    for (final entry in history ?? const <DailyPriceEntry>[])
+      if (entry.close case final close? when close > 0)
+        (date: entry.date, close: close),
+  ]..sort((a, b) => a.date.compareTo(b.date));
+
+  /// [symbol] 最近 [tradingDays] 個交易日的報酬率（%）。
+  ///
+  /// 期間從哪天開始看 [histories] 全部的日期，不看這一檔自己的第幾筆：停牌過的
+  /// 筆數比較少，照自己的筆數會拿到更早的日子，跟一起比的不是同一段期間。
+  /// 每一檔都同時停牌的日子沒有任何資料，數不到，那時期間會往前多拿幾天。
+  ///
+  /// 起點是期間第一天或之前最後一個收盤價；都沒有（例如剛上市）就用手上第一個。
+  /// 起點之後沒有收盤價（例如整段期間都停牌）時回 null。
+  static double? priceReturn(
+    Map<String, List<DailyPriceEntry>> histories,
+    String symbol,
+    int tradingDays,
+  ) {
+    final closes = closesByDate(histories[symbol]);
+    if (closes.isEmpty) return null;
+
+    final days = {
+      for (final history in histories.values)
+        for (final entry in history) entry.date,
+    }.toList()..sort();
+    final start = days[max(0, days.length - tradingDays)];
+    final base = closes.lastWhere(
+      (c) => !c.date.isAfter(start),
+      orElse: () => closes.first,
+    );
+    if (base == closes.last) return null;
+    return (closes.last.close / base.close - 1) * 100;
+  }
+
+  /// [priceReturn] 加上顯示用的文字與顏色。
   ///
   /// 回傳 record 包含：
   /// - `display`：格式化字串如 `"+12.3%"` 或 `"-5.1%"`，資料不足時為 `"-"`。
   /// - `numeric`：原始百分比值（供比較用），或 `null`。
   /// - `color`：根據正負號對應的漲跌顏色。
   static ({String display, double? numeric, Color? color}) calculatePriceReturn(
-    List<DailyPriceEntry>? history,
+    Map<String, List<DailyPriceEntry>> histories,
+    String symbol,
     int tradingDays,
     Brightness brightness,
   ) {
-    if (history == null || history.isEmpty) {
-      return (display: '-', numeric: null, color: null);
-    }
+    final pct = priceReturn(histories, symbol, tradingDays);
+    if (pct == null) return (display: '-', numeric: null, color: null);
 
-    final sorted = List<DailyPriceEntry>.from(history)
-      ..sort((a, b) => a.date.compareTo(b.date));
-    final startIdx = max(0, sorted.length - tradingDays);
-    final startPrice = sorted[startIdx].close;
-    final endPrice = sorted.last.close;
-
-    if (startPrice == null || startPrice == 0 || endPrice == null) {
-      return (display: '-', numeric: null, color: null);
-    }
-
-    final pct = ((endPrice / startPrice) - 1) * 100;
     // 與顯示文字同精度捨入後再判方向，避免平盤「+0.0%」或微負值著色矛盾
     final rounded = AppNumberFormat.roundForDisplay(pct, 1);
     final display = AppNumberFormat.signedPercent(pct, decimals: 1);

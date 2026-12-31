@@ -7,6 +7,7 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
+import 'package:daredevil/domain/services/price_calculator.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/screens/comparison/utils/comparison_calculator.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
@@ -286,17 +287,14 @@ class ComparisonTable extends StatelessWidget {
   }
 
   _MetricRow _buildPriceChangeRow(Brightness brightness) {
-    // 每支股票只排序一次，避免 values/numericValues/valueColors 重複排序
-    final pctList = state.symbols.map((s) {
-      final latest = state.latestPricesMap[s]?.close;
-      final history = state.priceHistoriesMap[s];
-      if (latest == null || history == null || history.length < 2) return null;
-      final sorted = List<DailyPriceEntry>.from(history)
-        ..sort((a, b) => a.date.compareTo(b.date));
-      final prev = sorted[sorted.length - 2].close;
-      if (prev == null || prev == 0) return null;
-      return ((latest / prev) - 1) * 100;
-    }).toList();
+    final pctList = state.symbols
+        .map(
+          (s) => PriceCalculator.calculatePriceChange(
+            state.priceHistoriesMap[s] ?? const [],
+            state.latestPricesMap[s],
+          ),
+        )
+        .toList();
 
     // 與顯示文字同精度（1 位）捨入後再判方向，讓「0.0%」文字與中性配色一致
     final displayPct = pctList
@@ -334,7 +332,8 @@ class ComparisonTable extends StatelessWidget {
     final results = state.symbols
         .map(
           (s) => ComparisonCalculator.calculatePriceReturn(
-            state.priceHistoriesMap[s],
+            state.priceHistoriesMap,
+            s,
             tradingDays,
             brightness,
           ),

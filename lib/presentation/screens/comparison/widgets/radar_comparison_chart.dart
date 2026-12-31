@@ -1,10 +1,7 @@
-import 'dart:math';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
-import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/screens/comparison/utils/comparison_calculator.dart';
@@ -157,20 +154,14 @@ class RadarComparisonChart extends StatelessWidget {
   /// 價格表現：近 1 個月報酬率對應至 0-100（線性截斷）。
   /// -30% 以下 = 0，+30% 以上 = 100，0% = 50。
   double _pricePerformanceValue(String symbol) {
-    final history = state.priceHistoriesMap[symbol];
-    if (history == null || history.length < 2) return 50;
+    // 20 個交易日約 1 個月，跟比較表的「近1月報酬」同一個數字
+    final returnPct = ComparisonCalculator.priceReturn(
+      state.priceHistoriesMap,
+      symbol,
+      20,
+    );
+    if (returnPct == null) return 50;
 
-    final sorted = List<DailyPriceEntry>.from(history)
-      ..sort((a, b) => a.date.compareTo(b.date));
-
-    // 取約 20 個交易日前（約 1 個月）
-    final startIndex = max(0, sorted.length - 20);
-    final startPrice = sorted[startIndex].close ?? 0.0;
-    final endPrice = sorted.last.close ?? 0.0;
-
-    if (startPrice == 0) return 50;
-
-    final returnPct = ((endPrice / startPrice) - 1) * 100;
     // 將 [-30, +30] 映射到 [0, 100]
     return ((returnPct + 30) / 60 * 100).clamp(0, 100);
   }

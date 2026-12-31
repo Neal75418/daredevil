@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/presentation/screens/comparison/utils/comparison_calculator.dart';
 
-/// 疊合價格走勢圖 - 將所有股票正規化為相對第一天的漲跌幅（%）
+/// 疊合價格走勢圖：每檔是相對自己第一個收盤價的漲跌幅（%），橫軸是這幾檔有成交
+/// 的日子
 class PriceOverlayChart extends StatelessWidget {
   const PriceOverlayChart({
     super.key,
@@ -29,6 +31,7 @@ class PriceOverlayChart extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final axis = _yAxis([for (final line in lines) line.bar]);
+    final lastDay = lines.map((line) => line.bar.mostRightSpot.x).reduce(max);
 
     return Semantics(
       label: 'accessibility.priceChart'.tr(),
@@ -55,69 +58,73 @@ class PriceOverlayChart extends StatelessWidget {
               const SizedBox(height: 16),
               SizedBox(
                 height: 200,
-                child: LineChart(
-                  // 線換了就換一張圖：資料更新時 fl_chart 會留著顯示中的提示，
-                  // 裡面記的是「舊的第幾條線」
-                  key: ValueKey(lines.map((line) => line.symbol).join(',')),
-                  LineChartData(
-                    lineBarsData: [for (final line in lines) line.bar],
-                    minY: axis.bottom,
-                    maxY: axis.top,
-                    gridData: FlGridData(
-                      show: true,
-                      drawVerticalLine: false,
-                      horizontalInterval: axis.interval,
-                      getDrawingHorizontalLine: (value) => FlLine(
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.3,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => LineChart(
+                    // 資料換了就換一張圖（每次載入、移除一檔都是新的 map）：
+                    // fl_chart 會留著顯示中的提示，裡面記的是舊資料的第幾條線、
+                    // 第幾個點，拿去對新資料會標錯股票、落在不同天
+                    key: ObjectKey(priceHistoriesMap),
+                    LineChartData(
+                      lineBarsData: [for (final line in lines) line.bar],
+                      minY: axis.bottom,
+                      maxY: axis.top,
+                      gridData: FlGridData(
+                        show: true,
+                        drawVerticalLine: false,
+                        horizontalInterval: axis.interval,
+                        getDrawingHorizontalLine: (value) => FlLine(
+                          color: theme.colorScheme.outlineVariant.withValues(
+                            alpha: 0.3,
+                          ),
+                          strokeWidth: 1,
                         ),
-                        strokeWidth: 1,
                       ),
-                    ),
-                    titlesData: FlTitlesData(
-                      topTitles: const AxisTitles(
-                        sideTitles: SideTitles(showTitles: false),
+                      titlesData: FlTitlesData(
+                        topTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        rightTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        bottomTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        leftTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: _yLabelsWidth,
+                            interval: axis.interval,
+                            getTitlesWidget: (value, meta) {
+                              return Text(
+                                '${value.toStringAsFixed(0)}%',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                       ),
-                      rightTitles: const AxisTitles(
-                        sideTitles: SideTitles(showTitles: false),
-                      ),
-                      bottomTitles: const AxisTitles(
-                        sideTitles: SideTitles(showTitles: false),
-                      ),
-                      leftTitles: AxisTitles(
-                        sideTitles: SideTitles(
-                          showTitles: true,
-                          reservedSize: 44,
-                          interval: axis.interval,
-                          getTitlesWidget: (value, meta) {
-                            return Text(
-                              '${value.toStringAsFixed(0)}%',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            );
+                      borderData: FlBorderData(show: false),
+                      lineTouchData: LineTouchData(
+                        distanceCalculator: _sameDay(
+                          (constraints.maxWidth - _yLabelsWidth) / lastDay,
+                        ),
+                        touchTooltipData: LineTouchTooltipData(
+                          getTooltipItems: (touchedSpots) {
+                            return touchedSpots.map((spot) {
+                              final line = lines[spot.barIndex];
+                              return LineTooltipItem(
+                                '${line.symbol}: ${spot.y.toStringAsFixed(1)}%',
+                                TextStyle(
+                                  color: line.bar.color,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              );
+                            }).toList();
                           },
                         ),
-                      ),
-                    ),
-                    borderData: FlBorderData(show: false),
-                    lineTouchData: LineTouchData(
-                      touchTooltipData: LineTouchTooltipData(
-                        getTooltipItems: (touchedSpots) {
-                          return touchedSpots.map((spot) {
-                            // 顏色也從這裡拿：spot.bar 是碰到當下的那條線，
-                            // 留著的提示會是舊顏色
-                            final line = lines[spot.barIndex];
-                            return LineTooltipItem(
-                              '${line.symbol}: ${spot.y.toStringAsFixed(1)}%',
-                              TextStyle(
-                                color: line.bar.color,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            );
-                          }).toList();
-                        },
                       ),
                     ),
                   ),
@@ -133,39 +140,51 @@ class PriceOverlayChart extends StatelessWidget {
     );
   }
 
-  /// 每檔一條線。沒有價格、或第一天沒有收盤價的股票沒有線，所以第幾條線不等於
-  /// [symbols] 的第幾檔，代號要跟著線走。
+  /// y 軸刻度文字佔的寬度，剩下的是畫線的範圍
+  static const _yLabelsWidth = 44.0;
+
+  /// 滑鼠離哪一天最近就只算碰到那一天的點（[perDay] 是一天的寬度）。
+  ///
+  /// fl_chart 預設每條線各找 10px 以內最近的點：某一檔那天沒有成交時會拿旁邊
+  /// 幾天的來補，提示裡就混了不同天的漲跌幅。
+  static CalculateTouchDistance _sameDay(double perDay) =>
+      (touch, spot) => (touch.dx / perDay).round() == (spot.dx / perDay).round()
+      ? 0
+      : double.infinity;
+
+  /// 每檔一條線。一個收盤價都沒有的股票沒有線，所以第幾條線不等於 [symbols] 的
+  /// 第幾檔，代號要跟著線走。
+  ///
+  /// x 是「這幾檔有成交的日子」裡的第幾天，不是自己的第幾筆：剛上市、停牌過的
+  /// 筆數比較少，用第幾筆會跟別檔差好幾天。
   List<({String symbol, LineChartBarData bar})> _buildLines(ThemeData theme) {
     final lines = <({String symbol, LineChartBarData bar})>[];
     // Card 在淺色主題是 #FFFFFF，色盤需依主題明暗解析。
     final palette = DesignTokens.chartPaletteFor(theme);
 
+    final closesBySymbol = {
+      for (final symbol in symbols)
+        symbol: ComparisonCalculator.closesByDate(priceHistoriesMap[symbol]),
+    };
+    final days = {
+      for (final closes in closesBySymbol.values)
+        for (final (:date, close: _) in closes) date,
+    }.toList()..sort();
+    final dayIndex = {for (final (i, date) in days.indexed) date: i.toDouble()};
+
     for (var i = 0; i < symbols.length; i++) {
       final symbol = symbols[i];
-      final history = priceHistoriesMap[symbol];
-      if (history == null || history.isEmpty) continue;
+      final closes = closesBySymbol[symbol]!;
+      if (closes.isEmpty) continue;
 
-      // 依日期升冪排序
-      final sorted = List<DailyPriceEntry>.from(history)
-        ..sort((a, b) => a.date.compareTo(b.date));
-
-      final basePrice = sorted.first.close;
-      if (basePrice == null || basePrice == 0) continue;
-
-      final spots = <FlSpot>[];
-      for (var j = 0; j < sorted.length; j++) {
-        final close = sorted[j].close;
-        if (close == null) continue;
-        final pctChange = ((close / basePrice) - 1) * 100;
-        spots.add(FlSpot(j.toDouble(), pctChange));
-      }
-
-      if (spots.isEmpty) continue;
-
+      final basePrice = closes.first.close;
       lines.add((
         symbol: symbol,
         bar: LineChartBarData(
-          spots: spots,
+          spots: [
+            for (final (:date, :close) in closes)
+              FlSpot(dayIndex[date]!, (close / basePrice - 1) * 100),
+          ],
           color: palette[i % palette.length],
           barWidth: 2,
           isStrokeCapRound: true,

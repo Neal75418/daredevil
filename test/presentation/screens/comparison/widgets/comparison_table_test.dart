@@ -384,5 +384,78 @@ void main() {
       expect(find.text('+0.0%'), findsNothing, reason: '平盤不得帶 +');
       expect(find.text('0.0%'), findsWidgets);
     });
+
+    testWidgets('近1月報酬：停牌過的那檔跟別檔算同一段期間', (tester) async {
+      widenViewport(tester);
+      DailyPriceEntry row(String symbol, int day, double close) =>
+          DailyPriceEntry(
+            symbol: symbol,
+            date: defaultDate.add(Duration(days: day)),
+            close: close,
+          );
+      final state = ComparisonState(
+        symbols: const ['2330', '1101'],
+        priceHistoriesMap: {
+          // 25 個交易日；1101 停牌 18 天，停牌前更早曾經是 50
+          '2330': [for (var i = 0; i < 25; i++) row('2330', i, 600)],
+          '1101': [
+            row('1101', 0, 50),
+            for (var i = 1; i < 5; i++) row('1101', i, 100),
+            row('1101', 23, 105),
+            row('1101', 24, 110),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(
+        buildTestApp(scrollable(ComparisonTable(state: state))),
+      );
+
+      expect(find.text('+10.0%'), findsOneWidget, reason: '近1月');
+      expect(find.text('+120.0%'), findsOneWidget, reason: '近3月');
+    });
+
+    testWidgets('漲跌幅跟其他頁同一種算法：除權息用平盤價、前一天沒有成交也算得出來', (tester) async {
+      widenViewport(tester);
+      List<DailyPriceEntry> history(
+        String symbol, {
+        required double? previousClose,
+        required double close,
+        required double priceChange,
+      }) => [
+        DailyPriceEntry(
+          symbol: symbol,
+          date: defaultDate.subtract(const Duration(days: 1)),
+          close: previousClose,
+        ),
+        DailyPriceEntry(
+          symbol: symbol,
+          date: defaultDate,
+          close: close,
+          priceChange: priceChange,
+        ),
+      ];
+      final histories = {
+        // 除息 5 元：平盤價 95，今天收 96 是漲 1 元，不是比前一天的 100 跌 4%
+        '2330': history('2330', previousClose: 100, close: 96, priceChange: 1),
+        // 前一天沒有成交，平盤價 50
+        '1101': history('1101', previousClose: null, close: 52, priceChange: 2),
+      };
+      final state = ComparisonState(
+        symbols: const ['2330', '1101'],
+        latestPricesMap: {
+          for (final MapEntry(key: symbol, value: rows) in histories.entries)
+            symbol: rows.last,
+        },
+        priceHistoriesMap: histories,
+      );
+
+      await tester.pumpWidget(
+        buildTestApp(scrollable(ComparisonTable(state: state))),
+      );
+
+      expect(find.text('+1.1%'), findsOneWidget);
+      expect(find.text('+4.0%'), findsOneWidget);
+    });
   });
 }
