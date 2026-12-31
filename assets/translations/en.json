@@ -364,6 +364,7 @@
     "stockCountLoaded": "{loaded}/{total} stocks loaded",
     "observationZone": "Near-trigger ({count})",
     "observationHint": "approaching, not yet a signal",
+    "observationHintFiltered": "has this signal, score below the threshold",
     "coverageFunnel": "{universe} tradeable → {signals} with signals",
     "coverageFunnelLoaded": "{universe} tradeable → {signals} with signals · {loaded} loaded",
     "coverageFunnelFiltered": "{universe} tradeable → {signals} with signals → {filtered} match",

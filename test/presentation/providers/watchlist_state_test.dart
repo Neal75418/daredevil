@@ -205,54 +205,56 @@ void main() {
     });
 
     group('groupedByCategory lazy caching', () {
-      test('groups items by custom group, ungrouped bucket last', () {
-        final groups = [
-          createGroup(id: 1, name: '核心', sortOrder: 0),
-          createGroup(id: 2, name: '觀察', sortOrder: 1),
-        ];
-        final items = [
-          createItem(symbol: '2330', groupId: 1, groupName: '核心'),
-          createItem(symbol: '2454', groupId: 1, groupName: '核心'),
-          createItem(symbol: '2317', groupId: 2, groupName: '觀察'),
-          createItem(symbol: '3008'), // 未分組
-        ];
-        final state = WatchlistState(items: items, groups: groups);
+      /// 每一組：分組名稱（未分組為 null）與成員
+      List<(String?, String)> buckets(WatchlistState state) => [
+        for (final (:group, :items) in state.groupedByCategory)
+          (group?.name, [for (final i in items) i.symbol].join(' ')),
+      ];
 
-        final grouped = state.groupedByCategory;
+      test('照分組的順序，未分組在最後；沒有成員的組也在', () {
+        final state = WatchlistState(
+          groups: [
+            createGroup(id: 2, name: '觀察', sortOrder: 0),
+            createGroup(id: 1, name: '核心', sortOrder: 1),
+            createGroup(id: 3, name: '空組', sortOrder: 2),
+          ],
+          items: [
+            createItem(symbol: '3008'), // 未分組
+            createItem(symbol: '2330', groupId: 1, groupName: '核心'),
+            createItem(symbol: '2317', groupId: 2, groupName: '觀察'),
+            createItem(symbol: '2454', groupId: 1, groupName: '核心'),
+          ],
+        );
 
-        // 桶順序：分組依 sortOrder，未分組在最後
-        final keys = grouped.keys.toList();
-        expect(keys.length, 3);
-        expect(keys[0], '核心');
-        expect(keys[1], '觀察');
-        expect(keys.last, 'watchlist.ungrouped'); // .tr() 未載入翻譯回傳 key
-
-        expect(grouped['核心']!.map((i) => i.symbol), ['2330', '2454']);
-        expect(grouped['觀察']!.single.symbol, '2317');
-        expect(grouped[keys.last]!.single.symbol, '3008');
+        expect(buckets(state), [
+          ('觀察', '2317'),
+          ('核心', '2330 2454'),
+          ('空組', ''),
+          (null, '3008'),
+        ]);
       });
 
-      test('empty group still gets a (empty) bucket', () {
-        final groups = [createGroup(id: 1, name: '空組')];
-        final items = [createItem(symbol: '2330')]; // 全未分組
-        final state = WatchlistState(items: items, groups: groups);
+      test('分組已經不在的歸入未分組', () {
+        final state = WatchlistState(
+          items: [createItem(symbol: '2330', groupId: 99, groupName: '幽靈')],
+        );
 
-        final grouped = state.groupedByCategory;
-
-        expect(grouped['空組'], isEmpty);
-        expect(grouped['watchlist.ungrouped']!.single.symbol, '2330');
+        expect(buckets(state), [(null, '2330')]);
       });
 
-      test('item pointing to deleted group falls into ungrouped', () {
-        // groupId 指向不存在於 groups 的分組（如刪除後殘留）→ 歸未分組
-        final items = [
-          createItem(symbol: '2330', groupId: 99, groupName: '幽靈'),
-        ];
-        final state = WatchlistState(items: items, groups: const []);
+      test('同名的分組各自一組', () {
+        final state = WatchlistState(
+          groups: [
+            createGroup(id: 1, name: '半導體'),
+            createGroup(id: 2, name: '半導體'),
+          ],
+          items: [
+            createItem(symbol: '2330', groupId: 2, groupName: '半導體'),
+            createItem(symbol: '2454', groupId: 1, groupName: '半導體'),
+          ],
+        );
 
-        final grouped = state.groupedByCategory;
-
-        expect(grouped['watchlist.ungrouped']!.single.symbol, '2330');
+        expect(buckets(state), [('半導體', '2454'), ('半導體', '2330'), (null, '')]);
       });
 
       test('returns same cached instance on multiple accesses', () {

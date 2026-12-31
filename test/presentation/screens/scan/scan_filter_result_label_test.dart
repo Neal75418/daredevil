@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/presentation/providers/scan_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/screens/scan/scan_screen.dart';
+import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/presentation/widgets/stock_card.dart';
 
 import '../../../helpers/provider_test_helpers.dart';
@@ -20,6 +22,8 @@ class _FakeScanNotifier extends ScanNotifier {
 
   @override
   Future<void> loadMore() async {}
+
+  void emit(ScanState next) => state = next;
 }
 
 class _FakeSettings extends SettingsNotifier {
@@ -38,6 +42,7 @@ void main() {
     bool isFiltering = false,
     int observationCount = 0,
   }) => ScanState(
+    dataDate: DateTime(2026, 12, 25),
     stocks: [
       for (final s in stocks)
         ScanStockItem(symbol: s, score: 85, market: 'TWSE'),
@@ -51,10 +56,9 @@ void main() {
     totalAnalyzedCount: 480,
     tradeableUniverseCount: 643,
     observations: [
-      if (observationCount > 0)
-        ScanStockItem(symbol: '1101', score: 9, market: 'TWSE'),
+      for (var i = 0; i < observationCount; i++)
+        ScanStockItem(symbol: '${9100 + i}', score: 9, market: 'TWSE'),
     ],
-    observationCount: observationCount,
   );
 
   Future<void> pumpScan(
@@ -141,6 +145,158 @@ void main() {
         findsOneWidget,
       );
     });
+  });
+
+  group('選了訊號時，觀察區的說明不寫「訊號未成立」', () {
+    const plain = '接近觸發、訊號未成立';
+    const bySignal = '有這個訊號、總分未到門檻';
+    for (final (what, state, shown, notShown) in [
+      ('沒有篩選', scanned(observationCount: 2), plain, bySignal),
+      (
+        '只選產業',
+        scanned(industryFilter: '半導體業', observationCount: 2),
+        plain,
+        bySignal,
+      ),
+      (
+        '選了訊號',
+        scanned(filter: ScanFilter.reversalW2S, observationCount: 2),
+        bySignal,
+        plain,
+      ),
+    ]) {
+      testWidgets('$what → 「$shown」', (tester) async {
+        await pumpScan(tester, state);
+
+        expect(find.text(shown), findsOneWidget);
+        expect(find.text(notShown), findsNothing);
+      });
+    }
+
+    testWidgets('英文', (tester) async {
+      await pumpScan(
+        tester,
+        scanned(filter: ScanFilter.reversalW2S, observationCount: 2),
+        english: true,
+      );
+
+      expect(
+        find.text('has this signal, score below the threshold'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('只有觀察區有符合的（主清單 0 檔）', () {
+    for (final (what, layout, size, filter, industry, title) in [
+      (
+        '選了訊號',
+        '單欄',
+        const Size(420, 900),
+        ScanFilter.reversalW2S,
+        null,
+        '「弱轉強」無符合條件的股票',
+      ),
+      (
+        '選了訊號',
+        '格狀',
+        const Size(1400, 900),
+        ScanFilter.reversalW2S,
+        null,
+        '「弱轉強」無符合條件的股票',
+      ),
+      ('只選產業', '單欄', const Size(420, 900), ScanFilter.all, '半導體業', '無符合條件的股票'),
+    ]) {
+      testWidgets('$what、$layout：觀察區照樣在、可以展開；下面才是沒有符合的', (tester) async {
+        await pumpScan(
+          tester,
+          scanned(
+            filter: filter,
+            industryFilter: industry,
+            stocks: const [],
+            observationCount: 2,
+          ),
+          size: size,
+        );
+
+        final zone = find.text('觀察區 (2)');
+        final empty = find.text(title);
+        expect(find.text('有訊號 (0)'), findsOneWidget);
+        expect(
+          tester.getTopLeft(empty).dy,
+          greaterThan(tester.getBottomLeft(find.text('有訊號 (0)')).dy),
+        );
+        expect(find.byType(StockCard), findsNothing);
+
+        await tester.tap(zone);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.byType(StockCard), findsNWidgets(2));
+        final cards = [
+          for (final s in ['9100', '9101']) tester.getTopLeft(find.text(s)),
+        ];
+        expect(cards[0].dy == cards[1].dy, layout == '格狀');
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('觀察區也沒有 → 只有空狀態，沒有觀察區與清單標題', (tester) async {
+      await pumpScan(
+        tester,
+        scanned(filter: ScanFilter.reversalW2S, stocks: const []),
+      );
+
+      expect(find.text('「弱轉強」無符合條件的股票'), findsOneWidget);
+      expect(find.textContaining('觀察區'), findsNothing);
+      expect(find.textContaining('有訊號 ('), findsNothing);
+    });
+  });
+
+  group('重新載入中、重新載入失敗：畫面上有的卡片留著，不是換成整頁骨架或錯誤', () {
+    for (final (which, stocks, observationCount) in [
+      ('只有觀察區有', const <String>[], 2),
+      ('只有主清單有', const ['2330', '2317'], 0),
+    ]) {
+      for (final (what, change, inBanner) in [
+        ('重新載入中', (ScanState s) => s.copyWith(isLoading: true), findsNothing),
+        ('重新載入失敗', (ScanState s) => s.copyWith(error: '讀取失敗'), findsOneWidget),
+      ]) {
+        testWidgets('$which、$what', (tester) async {
+          final before = scanned(
+            filter: ScanFilter.reversalW2S,
+            stocks: stocks,
+            observationCount: observationCount,
+          );
+          await pumpScan(tester, before);
+          if (observationCount > 0) {
+            await tester.tap(find.text('觀察區 ($observationCount)'));
+            await tester.pump();
+          }
+          expect(find.byType(StockCard), findsNWidgets(2), reason: '前提');
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(ScanScreen)),
+          );
+          (container.read(scanProvider.notifier) as _FakeScanNotifier).emit(
+            change(before),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+
+          expect(find.byType(StockCard), findsNWidgets(2));
+          expect(find.byType(StockListShimmer), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byType(MaterialBanner),
+              matching: find.text('讀取失敗'),
+            ),
+            inBanner,
+          );
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
   });
 
   group('清單自己的標題（跟觀察區分開）', () {

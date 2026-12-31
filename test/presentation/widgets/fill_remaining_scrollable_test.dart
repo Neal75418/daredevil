@@ -45,6 +45,42 @@ void main() {
     expect(box.bottom, closeTo(200, 0.5), reason: '捲到底後內容底邊貼齊可視區底');
   });
 
+  testWidgets('有 header：排在最上面，內容在它底下剩的空間置中', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const FillRemainingScrollable(
+          header: SizedBox(key: Key('header'), height: 100),
+          child: block,
+        ),
+      ),
+    );
+
+    final header = tester.getRect(find.byKey(const Key('header')));
+    final box = tester.getRect(find.byKey(const Key('block')));
+    expect((header.top, header.bottom), (0, 100));
+    expect(box.center.dy, closeTo(350, 0.5), reason: '100～600 的中間');
+  });
+
+  testWidgets('有 header、放不下：不溢位，一起捲到底', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const FillRemainingScrollable(
+          header: SizedBox(height: 500),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [block],
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
+    await tester.pump();
+    final box = tester.getRect(find.byKey(const Key('block')));
+    expect(box.bottom, closeTo(600, 0.5), reason: '捲到底後內容底邊貼齊可視區底');
+  });
+
   testWidgets('放在 RefreshIndicator 內、內容未滿版時仍可下拉', (tester) async {
     var refreshed = 0;
     await tester.pumpWidget(

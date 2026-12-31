@@ -233,9 +233,9 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
             ...?state.groupedByTrend[g],
       ],
       WatchlistGroup.category => [
-        for (final MapEntry(key: name, value: bucket)
-            in state.groupedByCategory.entries)
-          if (!state.isGroupCollapsed(state.categoryGroupKey(name))) ...bucket,
+        for (final (:group, :items) in state.groupedByCategory)
+          if (!state.isGroupCollapsed(WatchlistGroupKey.category(group?.id)))
+            ...items,
       ],
     };
     context.push(
@@ -828,25 +828,21 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     ];
   }
 
-  /// 自訂分組清單（key 為分組名稱，含末端「未分組」桶）
-  ///
-  /// 與 [_buildGroupedList] 的差異：分組桶 key 為使用者命名的 String，
-  /// 不是 enum。沿用相同的 header（folder emoji）結構，只渲染
-  /// 有成員的桶。Map 已由 provider 依 sortOrder 保序，未分組在最後。
+  /// 自訂分組清單，「未分組」在最後；只渲染有成員的組
   Widget _buildCategoryGroupedList(
     WatchlistState state,
     bool showLimitMarkers,
   ) {
     return CustomScrollView(
       slivers: [
-        for (final entry in state.groupedByCategory.entries)
-          if (entry.value.isNotEmpty)
+        for (final (:group, :items) in state.groupedByCategory)
+          if (items.isNotEmpty)
             ..._buildGroupSlivers(
               state: state,
-              collapseKey: state.categoryGroupKey(entry.key),
+              collapseKey: WatchlistGroupKey.category(group?.id),
               icon: '📁',
-              title: entry.key,
-              items: entry.value,
+              title: group?.name ?? 'watchlist.ungrouped'.tr(),
+              items: items,
               showLimitMarkers: showLimitMarkers,
             ),
       ],

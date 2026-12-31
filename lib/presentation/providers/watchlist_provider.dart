@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -107,15 +106,6 @@ class WatchlistState {
   bool isGroupCollapsed(String key) =>
       !hasSearchQuery && collapsedGroups.contains(key);
 
-  /// 自訂分組檢視裡名稱是 [bucketName] 的那一組的收合 key；不在 [groups]
-  /// 裡的是「未分組」
-  String categoryGroupKey(String bucketName) {
-    for (final g in groups) {
-      if (g.name == bucketName) return WatchlistGroupKey.category(g.id);
-    }
-    return WatchlistGroupKey.category(null);
-  }
-
   /// 是否正在載入更多（無限滾動）
   final bool isLoadingMore;
 
@@ -130,7 +120,7 @@ class WatchlistState {
   // 延遲初始化的分組快取
   Map<WatchlistStatus, List<WatchlistItemData>>? _groupedByStatus;
   Map<WatchlistTrend, List<WatchlistItemData>>? _groupedByTrend;
-  Map<String, List<WatchlistItemData>>? _groupedByCategory;
+  List<WatchlistCategoryBucket>? _groupedByCategory;
 
   /// 搜尋過濾後的項目（已快取）
   List<WatchlistItemData> get filteredItems => _filteredItems;
@@ -160,10 +150,9 @@ class WatchlistState {
 
   /// 依使用者自訂分組分組（延遲初始化快取）
   ///
-  /// Key 為分組名稱（依 [groups] 的 sortOrder 排序），最後附上未分組桶
-  /// （i18n `watchlist.ungrouped`）。只保留「有成員」的分組桶，空分組不顯示
-  /// 標題（與 status/trend 分組的空桶過濾一致，由 UI 端負責）。
-  Map<String, List<WatchlistItemData>> get groupedByCategory {
+  /// 照 [groups] 的順序，「未分組」在最後。沒有成員的組也在裡面，不顯示
+  /// 標題由 UI 端負責（與 status/trend 分組一致）。
+  List<WatchlistCategoryBucket> get groupedByCategory {
     return _groupedByCategory ??= _computeGroupedByCategory(
       _filteredItems,
       groups,
@@ -211,34 +200,23 @@ class WatchlistState {
     return result;
   }
 
-  /// 計算自訂分組（依 [groups] 的 sortOrder 排序，未分組放最後）
+  /// 計算自訂分組
   ///
-  /// 依 item 的 groupId 分桶；groupId 為 null 或對應分組已不存在的，歸入
-  /// 「未分組」桶。回傳的 Map 用 insertion order 保證顯示順序：先依
-  /// [groups] 順序，最後才是未分組。
-  static Map<String, List<WatchlistItemData>> _computeGroupedByCategory(
+  /// 用 id 分，不用名稱：分組可以同名，也可以取名「未分組」。groupId 為 null
+  /// 或對應分組已不存在的，歸入「未分組」。
+  static List<WatchlistCategoryBucket> _computeGroupedByCategory(
     List<WatchlistItemData> items,
     List<WatchlistGroupEntry> groups,
   ) {
-    final ungroupedLabel = 'watchlist.ungrouped'.tr();
-    // 以 LinkedHashMap（Dart Map 預設保序）建立順序：分組在前、未分組在後
-    final result = <String, List<WatchlistItemData>>{};
-    final groupIdToName = <int, String>{};
-    for (final g in groups) {
-      result[g.name] = [];
-      groupIdToName[g.id] = g.name;
-    }
+    final byGroupId = {for (final g in groups) g.id: <WatchlistItemData>[]};
     final ungrouped = <WatchlistItemData>[];
     for (final item in items) {
-      final name = item.groupId != null ? groupIdToName[item.groupId] : null;
-      if (name != null) {
-        result[name]!.add(item);
-      } else {
-        ungrouped.add(item);
-      }
+      (byGroupId[item.groupId] ?? ungrouped).add(item);
     }
-    result[ungroupedLabel] = ungrouped;
-    return result;
+    return [
+      for (final g in groups) (group: g, items: byGroupId[g.id]!),
+      (group: null, items: ungrouped),
+    ];
   }
 
   WatchlistState copyWith({

@@ -666,6 +666,63 @@ void main() {
       expect(lastWatchlistNotifier!.toggledGroups, isEmpty);
     });
 
+    for (final (what, names) in [
+      ('跟「未分組」同名的分組', ['watchlist.ungrouped']),
+      ('兩個同名的分組', ['半導體', '半導體']),
+    ]) {
+      testWidgets('$what：每一組都在、檔數各算各的、各自收合', (tester) async {
+        // 每個分組一檔，再加一檔沒有分組的
+        final symbols = [
+          '2330',
+          '2317',
+          '2454',
+        ].take(names.length + 1).toList();
+        await pumpScreen(
+          tester,
+          WatchlistState(
+            items: [
+              for (final (i, s) in symbols.indexed)
+                item(s, groupId: i < names.length ? i + 7 : null),
+            ],
+            groups: [
+              for (final (i, name) in names.indexed)
+                WatchlistGroupEntry(
+                  id: i + 7,
+                  name: name,
+                  sortOrder: i,
+                  isDefault: false,
+                  createdAt: DateTime(2026),
+                ),
+            ],
+            group: WatchlistGroup.category,
+          ),
+          withStockDetailRoute: true,
+        );
+
+        expect(shownSymbols(tester), symbols);
+        final headers = find.byType(WatchlistGroupHeader);
+        expect(
+          [
+            for (final h in tester.widgetList<WatchlistGroupHeader>(headers))
+              (h.title, h.count),
+          ],
+          [for (final name in names) (name, 1), ('watchlist.ungrouped', 1)],
+        );
+        for (var i = 0; i < symbols.length; i++) {
+          await tester.tap(headers.at(i));
+        }
+        expect(lastWatchlistNotifier!.toggledGroups, [
+          for (var i = 0; i < names.length; i++) 'category:${i + 7}',
+          'category:ungrouped',
+        ]);
+
+        await tester.tap(find.byType(WatchlistStockItem).last);
+        await tester.pumpAndSettle();
+        final detail = find.text('detail ${symbols.last}');
+        expect(GoRouter.of(tester.element(detail)).state.symbolsExtra, symbols);
+      });
+    }
+
     /// 每種分組方式各一份：第二組收合著，點最後一檔
     final collapsedSecondGroup = {
       '依趨勢': WatchlistState(

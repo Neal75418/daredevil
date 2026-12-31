@@ -49,7 +49,6 @@ class ScanState {
     this.totalAnalyzedCount = 0,
     this.tradeableUniverseCount = 0,
     this.observations = const [],
-    this.observationCount = 0,
     this.institutionalPendingMarkets = const {},
     this.error,
   });
@@ -94,11 +93,9 @@ class ScanState {
   /// 讓使用者知道清單是訊號子集、非全市場。
   final int tradeableUniverseCount;
 
-  /// 「觀察區」（接近觸發、score 落在 [observation, signal) 區間）的前 N 檔。
+  /// 「觀察區」（接近觸發、score 落在 [observation, signal) 區間）裡符合目前篩選
+  /// 條件的全部，排序同 [stocks]。
   final List<ScanStockItem> observations;
-
-  /// 觀察區總檔數（未截斷），供 section 標題顯示「觀察區 (N)」。
-  final int observationCount;
 
   /// 清單的分析日裡，法人還沒到的市場（`MarketCode`）；那些市場的法人買賣
   /// 訊號還不完整。沒有任何分析時為空集合
@@ -122,7 +119,6 @@ class ScanState {
     int? totalAnalyzedCount,
     int? tradeableUniverseCount,
     List<ScanStockItem>? observations,
-    int? observationCount,
     Set<String>? institutionalPendingMarkets,
     Object? error = sentinel,
   }) {
@@ -144,7 +140,6 @@ class ScanState {
       tradeableUniverseCount:
           tradeableUniverseCount ?? this.tradeableUniverseCount,
       observations: observations ?? this.observations,
-      observationCount: observationCount ?? this.observationCount,
       institutionalPendingMarkets:
           institutionalPendingMarkets ?? this.institutionalPendingMarkets,
       error: error == sentinel ? this.error : error as String?,
@@ -167,13 +162,17 @@ class _ScanData {
     required this.tradeableUniverseCount,
     required this.institutionalPendingMarkets,
     required this.observations,
-    required this.observationCount,
+    required this.observationItems,
   });
 
   final DateContext dateCtx;
 
-  /// 主清單的全部（還沒篩選、排序）
+  /// 主清單、觀察區的全部（還沒篩選、排序）
   final List<DailyAnalysisEntry> signals;
+  final List<DailyAnalysisEntry> observations;
+
+  /// 觀察區每一檔的卡片內容。檔數少（量過最多 53）、不分頁，整批先讀好
+  final Map<String, ScanStockItem> observationItems;
 
   /// 排序用：60 日報酬、漲跌幅
   final Map<String, double> ret60;
@@ -187,10 +186,8 @@ class _ScanData {
   final List<String> industries;
   final int tradeableUniverseCount;
   final Set<String> institutionalPendingMarkets;
-  final List<ScanStockItem> observations;
-  final int observationCount;
 
-  /// [signals] 的訊號原因；null＝還沒讀
+  /// [signals] 與 [observations] 的訊號原因；null＝還沒讀
   Map<String, List<DailyReasonEntry>>? reasons;
 
   /// 產業 → 代號
@@ -379,7 +376,9 @@ class ScanNotifier extends Notifier<ScanState> {
     // 95 日曆日 ≈ 65 交易日，足夠 60D 報酬 + 連假 margin。
     var ret60 = const <String, double>{};
     var priceChanges = const <String, double>{};
-    final sortSymbols = [for (final a in signals) a.symbol];
+    final sortSymbols = [
+      for (final a in [...signals, ...observations]) a.symbol,
+    ];
     if (sortSymbols.isNotEmpty) {
       final histories = await _db.getPriceHistoryBatch(
         sortSymbols,
@@ -409,9 +408,10 @@ class ScanNotifier extends Notifier<ScanState> {
       industries: industries,
       tradeableUniverseCount: tradeableUniverse,
       institutionalPendingMarkets: institutionalPending,
-      // 觀察區（接近觸發）：取前 N 檔轉 item，不分頁、不受主清單 filter 影響。
-      observations: await _loadItems(dateCtx, observations.take(kPageSize)),
-      observationCount: observations.length,
+      observations: observations,
+      observationItems: {
+        for (final s in await _loadItems(dateCtx, observations)) s.symbol: s,
+      },
     );
   }
 
@@ -427,20 +427,23 @@ class ScanNotifier extends Notifier<ScanState> {
       final reasons = filter == ScanFilter.all
           ? const <String, List<DailyReasonEntry>>{}
           : data.reasons ??= await _cachedDb.getReasonsBatch([
-              for (final a in data.signals) a.symbol,
+              for (final a in [...data.signals, ...data.observations]) a.symbol,
             ], data.dateCtx.today);
       final industrySymbols = industry == null
           ? null
           : data.symbolsByIndustry[industry] ??= await _db.getSymbolsByIndustry(
               industry,
             );
-      final entries = _applyFilterAndSort(
-        data,
-        filter: filter,
-        sort: sort,
-        reasons: reasons,
-        industrySymbols: industrySymbols,
-      );
+      List<DailyAnalysisEntry> matching(List<DailyAnalysisEntry> analyses) =>
+          _applyFilterAndSort(
+            analyses,
+            data,
+            filter: filter,
+            sort: sort,
+            reasons: reasons,
+            industrySymbols: industrySymbols,
+          );
+      final entries = matching(data.signals);
       final firstPage = await _loadItems(data.dateCtx, entries.take(kPageSize));
       if (!_isCurrentView(seq)) return;
 
@@ -456,8 +459,10 @@ class ScanNotifier extends Notifier<ScanState> {
         totalCount: entries.length,
         totalAnalyzedCount: data.signals.length,
         tradeableUniverseCount: data.tradeableUniverseCount,
-        observations: _withStars(data.observations),
-        observationCount: data.observationCount,
+        observations: _withStars([
+          for (final a in matching(data.observations))
+            data.observationItems[a.symbol]!,
+        ]),
         institutionalPendingMarkets: data.institutionalPendingMarkets,
       );
     } catch (e) {
@@ -549,12 +554,13 @@ class ScanNotifier extends Notifier<ScanState> {
       isFiltering: true,
       isLoadingMore: false,
       stocks: [],
+      observations: [],
       error: null,
     );
     await _showFirstPage(data);
   }
 
-  /// 篩選 + 排序
+  /// 把 [analyses]（主清單或觀察區）篩選 + 排序
   ///
   /// **兩者必須綁在一起**：`applyFilter` 回傳新 list、`applySort` 是就地排序，
   /// 所以每一次重新篩選都會丟掉上一次的排序。曾有 3 個呼叫點、其中
@@ -564,6 +570,7 @@ class ScanNotifier extends Notifier<ScanState> {
   /// 合併為單一入口後，新增呼叫點繞不過排序；守門見
   /// `scan_filter_sort_coupling_guard_test.dart`。
   List<DailyAnalysisEntry> _applyFilterAndSort(
+    List<DailyAnalysisEntry> analyses,
     _ScanData data, {
     required ScanFilter filter,
     required ScanSort sort,
@@ -571,7 +578,7 @@ class ScanNotifier extends Notifier<ScanState> {
     required Set<String>? industrySymbols,
   }) {
     final entries = _service.applyFilter(
-      allAnalyses: data.signals,
+      allAnalyses: analyses,
       filter: filter,
       allReasons: reasons,
       industrySymbols: industrySymbols,

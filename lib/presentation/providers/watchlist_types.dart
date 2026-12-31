@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 
 import 'package:daredevil/core/constants/rule_enums.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/widgets/warning_badge.dart';
@@ -47,6 +48,12 @@ abstract final class WatchlistGroupKey {
   /// 自訂分組用 id：改名後還是同一組。[groupId] 為 null＝「未分組」
   static String category(int? groupId) => 'category:${groupId ?? 'ungrouped'}';
 }
+
+/// 自訂分組檢視的一組；[group] 為 null＝「未分組」
+typedef WatchlistCategoryBucket = ({
+  WatchlistGroupEntry? group,
+  List<WatchlistItemData> items,
+});
 
 /// 狀態分類（用於分組）
 enum WatchlistStatus {

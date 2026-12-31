@@ -364,6 +364,7 @@
     "stockCountLoaded": "已載入 {loaded}/{total} 檔",
     "observationZone": "觀察區 ({count})",
     "observationHint": "接近觸發、訊號未成立",
+    "observationHintFiltered": "有這個訊號、總分未到門檻",
     "coverageFunnel": "{universe} 可交易 → {signals} 有訊號",
     "coverageFunnelLoaded": "{universe} 可交易 → {signals} 有訊號 · 已載入 {loaded}",
     "coverageFunnelFiltered": "{universe} 可交易 → {signals} 有訊號 → 篩出 {filtered}",

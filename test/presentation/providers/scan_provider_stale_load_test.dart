@@ -64,7 +64,8 @@ class _Contents {
   final int universe;
   final Set<String> pending;
 
-  /// 有 [_filter] 那個訊號的代號
+  /// 有 [_filter] 那個訊號的代號。觀察區的都有（產業也是），所以怎麼切換，
+  /// 觀察區的檔數都看得出讀到的是哪一天
   final Set<String> reasons;
 
   /// 分數由高到低、由低到高的有訊號代號（沒有歷史價時，預設排序也是分數由高到低）
@@ -107,7 +108,7 @@ void main() {
     day: DateTime.utc(2026, 12, 24),
     scores: {for (final (i, s) in symbols.indexed) s: 90 - i * 0.5, '7001': 10},
     universe: 850,
-    reasons: {'1003', '1004'},
+    reasons: {'1003', '1004', '7001'},
   );
 
   /// 第二天：同一批股票、名次整個反過來
@@ -120,7 +121,7 @@ void main() {
     },
     universe: 900,
     pending: {MarketCode.twse},
-    reasons: {'1010', '1011', '1012'},
+    reasons: {'1010', '1011', '1012', '7001', '7002'},
   );
 
   Future<T> read<T>(String step, T Function() value) async {
@@ -145,8 +146,12 @@ void main() {
   setUp(() {
     contents = day1;
     industries = {
-      _industry: {for (var i = 0; i < 60; i += 6) '${1000 + i}'},
-      _otherIndustry: {'1001', '1002'},
+      _industry: {
+        for (var i = 0; i < 60; i += 6) '${1000 + i}',
+        '7001',
+        '7002',
+      },
+      _otherIndustry: {'1001', '1002', '7001', '7002'},
     };
     gates = {};
     failing = {};
@@ -269,7 +274,6 @@ void main() {
     expect(state().dataDate, c.day);
     expect(state().tradeableUniverseCount, c.universe);
     expect(state().totalAnalyzedCount, 60);
-    expect(state().observationCount, c.scores.length - 60);
     expect(state().observations, hasLength(c.scores.length - 60));
     expect(state().institutionalPendingMarkets, c.pending);
     expect(state().industries, industries.keys);
@@ -391,6 +395,22 @@ void main() {
 
         expect(shown(), expected(day1).take(50));
         expectSettledOn(day1);
+      });
+
+      test('切換中、切換後讀取失敗 → 清單與觀察區都不留上一個條件的', () async {
+        await loadFirst();
+        failing.add('list');
+        hold('list');
+        choose(notifier());
+        await pumpEventQueue();
+        expect(state().isFiltering, isTrue);
+        expect(shown(), isEmpty);
+        expect(state().observations, isEmpty);
+
+        await letGo('list');
+        expect(state().error, isNotNull);
+        expect(shown(), isEmpty);
+        expect(state().observations, isEmpty);
       });
 
       test('還沒回來時捲到底 → 不會把下一頁接上來', () async {

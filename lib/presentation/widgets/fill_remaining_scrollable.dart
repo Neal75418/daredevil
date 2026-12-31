@@ -15,8 +15,12 @@ class FillRemainingScrollable extends StatelessWidget {
   const FillRemainingScrollable({
     super.key,
     required this.child,
+    this.header,
     this.controller,
   });
+
+  /// 排在 [child] 上面、一起捲動的內容；[child] 用它底下剩的空間
+  final Widget? header;
 
   final Widget child;
   final ScrollController? controller;
@@ -27,6 +31,7 @@ class FillRemainingScrollable extends StatelessWidget {
       controller: controller,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (header != null) SliverToBoxAdapter(child: header),
         SliverFillRemaining(
           hasScrollBody: false,
           child: Padding(

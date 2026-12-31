@@ -42,6 +42,8 @@ class _PinnedThesisSectionState extends ConsumerState<PinnedThesisSection> {
         ? state.invalidated
         : [...state.active, ...state.invalidated];
     if (theses.isEmpty) return const SizedBox.shrink();
+    // 同一檔可能有兩張卡（失效後又重新釘選）
+    final listSymbols = {for (final t in theses) t.symbol}.toList();
 
     final theme = Theme.of(context);
     final hasInvalidated = state.invalidated.isNotEmpty;
@@ -103,6 +105,7 @@ class _PinnedThesisSectionState extends ConsumerState<PinnedThesisSection> {
           for (final thesis in theses)
             _ThesisCard(
               thesis: thesis,
+              listSymbols: listSymbols,
               currentClose: state.currentCloses[thesis.symbol],
               isDelisted: state.inactiveSymbols.contains(thesis.symbol),
             ),
@@ -183,11 +186,15 @@ class _PinnedThesisSectionState extends ConsumerState<PinnedThesisSection> {
 class _ThesisCard extends ConsumerWidget {
   const _ThesisCard({
     required this.thesis,
+    required this.listSymbols,
     required this.currentClose,
     required this.isDelisted,
   });
 
   final PinnedThesisEntry thesis;
+
+  /// 這一區由上到下列出來的代號，點進個股頁時當作上一檔／下一檔的順序
+  final List<String> listSymbols;
   final double? currentClose;
   final bool isDelisted;
 
@@ -218,18 +225,10 @@ class _ThesisCard extends ConsumerWidget {
       ),
       // 卡片 tap → 個股詳情：失效通知的第一反應是「看圖確認」，不能是死巷
       child: InkWell(
-        onTap: () {
-          // 與 section 顯示順序一致（active 在前、invalidated 在後）
-          final all = ref.read(pinnedThesisProvider).value;
-          context.push(
-            AppRoutes.stockDetail(thesis.symbol),
-            extra: [
-              if (all != null) ...{
-                for (final t in [...all.active, ...all.invalidated]) t.symbol,
-              },
-            ],
-          );
-        },
+        onTap: () => context.push(
+          AppRoutes.stockDetail(thesis.symbol),
+          extra: listSymbols,
+        ),
         borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
         child: Padding(
           padding: const EdgeInsets.all(DesignTokens.spacing12),

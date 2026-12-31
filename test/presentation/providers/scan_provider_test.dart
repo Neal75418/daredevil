@@ -1010,6 +1010,135 @@ void main() {
       }
     });
 
+    group('觀察區跟主清單用同一組條件', () {
+      const filter = ScanFilter.reversalW2S;
+
+      /// 分數 8～12 是觀察區。預設排序（60 日報酬）、分數低到高、漲跌幅高到低、
+      /// 資料庫給的順序，四種兩兩不同
+      const observed = {
+        '1101': (score: 11.0, close60d: 101.0, change: 2.0),
+        '1102': (score: 10.0, close60d: 110.0, change: 1.0),
+        '1103': (score: 9.0, close60d: 105.0, change: 3.0),
+      };
+
+      /// 讀取只回傳有問到的代號：漏問觀察區的會被看出來
+      Map<String, T> asked<T>(Invocation inv, Map<String, T> all) => {
+        for (final s in inv.positionalArguments[0] as List<String>) s: ?all[s],
+      };
+
+      DailyPriceEntry price(String symbol, int daysAgo, double close) =>
+          DailyPriceEntry(
+            symbol: symbol,
+            date: testDate.subtract(Duration(days: daysAgo)),
+            open: close,
+            high: close,
+            low: close,
+            close: close,
+            volume: 1000000,
+            priceChange: daysAgo == 0 ? observed[symbol]!.change : null,
+          );
+
+      setUp(() {
+        setupLoadDataDefaults(
+          analyses: [
+            createAnalysis(symbol: '2330', score: 80),
+            for (final e in observed.entries)
+              createAnalysis(symbol: e.key, score: e.value.score),
+          ],
+        );
+        when(
+          () => mockDb.getPriceHistoryBatch(
+            any(),
+            startDate: any(named: 'startDate'),
+            endDate: any(named: 'endDate'),
+          ),
+        ).thenAnswer(
+          (inv) async => asked(inv, {
+            for (final e in observed.entries)
+              e.key: [
+                for (var i = 60; i >= 0; i--)
+                  price(e.key, i, i == 0 ? e.value.close60d : 100),
+              ],
+          }),
+        );
+        when(() => mockDb.getLatestPricesBatch(any())).thenAnswer(
+          (inv) async => asked(inv, {
+            for (final e in observed.entries)
+              e.key: price(e.key, 0, e.value.close60d),
+          }),
+        );
+        when(() => mockCachedDb.getReasonsBatch(any(), any())).thenAnswer(
+          (inv) async => asked(inv, {
+            '1101': [createReason(symbol: '1101')],
+            for (final s in ['1102', '1103'])
+              s: [createReason(symbol: s, reasonType: filter.reasonCode!)],
+          }),
+        );
+        when(
+          () => mockDb.getSymbolsByIndustry('半導體業'),
+        ).thenAnswer((_) async => {'2330', '1101', '1103'});
+      });
+
+      ScanNotifier notifier() => container.read(scanProvider.notifier);
+      List<String> observations() => [
+        for (final s in container.read(scanProvider).observations) s.symbol,
+      ];
+
+      test('排序：預設 60 日強度，換了排序跟著換', () async {
+        await notifier().loadData();
+        expect(observations(), ['1102', '1103', '1101']);
+
+        notifier().setSort(ScanSort.scoreAsc);
+        await pumpEventQueue();
+        expect(observations(), ['1103', '1102', '1101']);
+
+        notifier().setSort(ScanSort.priceChangeDesc);
+        await pumpEventQueue();
+        expect(observations(), ['1103', '1101', '1102']);
+      });
+
+      test('選訊號：只留有那個訊號的；主清單沒有符合的也一樣；清掉就回來', () async {
+        await notifier().loadData();
+
+        await notifier().setFilter(filter);
+        expect(container.read(scanProvider).stocks, isEmpty);
+        expect(observations(), ['1102', '1103']);
+
+        await notifier().setFilter(ScanFilter.all);
+        expect(observations(), hasLength(3));
+      });
+
+      test('選產業：只留那個產業的；跟訊號一起選就要兩個都符合', () async {
+        await notifier().loadData();
+
+        await notifier().setIndustryFilter('半導體業');
+        expect(observations(), ['1103', '1101']);
+
+        await notifier().setFilter(filter);
+        expect(observations(), ['1103']);
+      });
+
+      test('先選好條件才載入：第一次出現就是篩過的', () async {
+        final loading = notifier().loadData();
+        await notifier().setFilter(filter);
+        await loading;
+
+        expect(observations(), ['1102', '1103']);
+      });
+
+      test('超過一頁也全部列出', () async {
+        setupLoadDataDefaults(
+          analyses: [
+            for (var i = 0; i < 53; i++)
+              createAnalysis(symbol: '${1100 + i}', score: 9),
+          ],
+        );
+        await notifier().loadData();
+
+        expect(observations(), hasLength(53));
+      });
+    });
+
     test('setIndustryFilter race condition: latest call wins', () async {
       setupLoadDataDefaults(
         analyses: [createAnalysis(symbol: '2330', score: 85)],

@@ -89,10 +89,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 
   /// 建立含有篩選條件元資料的空狀態 Widget
+  ///
+  /// [observationZone]：主清單沒有符合的、觀察區有，照樣列在上面。
   Widget _buildEmptyState(
     ScanFilter filter, {
     required int totalScanned,
     required DateTime? dataDate,
+    required Widget? observationZone,
   }) {
     // 還沒有任何資料（全新安裝）：不是篩選的問題，別叫人去調整篩選。
     // 更新由今日頁負責（有進度與錯誤回饋），這裡只說明狀態、不給按鈕。
@@ -107,6 +110,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     // 對於「全部」篩選，使用簡單的空狀態
     if (filter == ScanFilter.all) {
       return FillRemainingScrollable(
+        header: observationZone,
         child: EmptyStates.noFilterResults(
           onClearFilter: null, // 已顯示全部時無需清除
         ),
@@ -122,6 +126,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         .toList();
 
     return FillRemainingScrollable(
+      header: observationZone,
       child: EmptyStates.noFilterResultsWithMeta(
         filterName: filter.labelKey.tr(),
         conditionDescription: metadata.conditionKey.tr(),
@@ -387,11 +392,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// 股票清單：載入中 / 錯誤 / 空狀態 / 列表或網格
   Widget _buildStockList(BuildContext context, ScanState state) {
     final theme = Theme.of(context);
+    // 只有觀察區有符合的也算有東西：重新載入、出錯時不能整頁換掉
+    final nothingShown = state.stocks.isEmpty && state.observations.isEmpty;
 
-    if (state.isLoading && state.stocks.isEmpty) {
+    if (state.isLoading && nothingShown) {
       return const Expanded(child: StockListShimmer(itemCount: 8));
     }
-    if (state.error != null && state.stocks.isEmpty) {
+    if (state.error != null && nothingShown) {
       void onRetry() => ref.read(scanProvider.notifier).loadData();
       return Expanded(
         child: FillRemainingScrollable(
@@ -403,27 +410,31 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
 
     // 篩選切換中：顯示輕量 indicator + 保留空狀態或列表
-    if (state.isFiltering && state.stocks.isEmpty) {
+    if (state.isFiltering && nothingShown) {
       return const Expanded(child: Center(child: LinearProgressIndicator()));
-    }
-
-    if (state.stocks.isEmpty) {
-      return Expanded(
-        child: _buildEmptyState(
-          state.filter,
-          totalScanned: state.totalAnalyzedCount,
-          dataDate: state.dataDate,
-        ),
-      );
     }
 
     // 響應式佈局：平板/桌面使用 GridView
     final columns = context.stockGridColumns;
-    final useGrid = columns > 1;
+    // 觀察區放清單「最上面」（收摺 bar）。放底部會被一長串訊號 + 分頁埋住、
+    // 捲不到；放頂部立刻看得到、展開才列出接近觸發股。
+    final observationZone = state.observations.isEmpty
+        ? null
+        : _buildObservationSection(context, state, columns);
 
-    final listWidget = useGrid
-        ? _buildStockGrid(context, state, columns)
-        : _buildStockListView(context, state);
+    final Widget listWidget;
+    if (state.stocks.isEmpty) {
+      listWidget = _buildEmptyState(
+        state.filter,
+        totalScanned: state.totalAnalyzedCount,
+        dataDate: state.dataDate,
+        observationZone: observationZone,
+      );
+    } else if (columns > 1) {
+      listWidget = _buildStockGrid(context, state, columns, observationZone);
+    } else {
+      listWidget = _buildStockListView(context, state, observationZone);
+    }
 
     // 有資料但 refresh/loadMore 失敗時，顯示 MaterialBanner
     if (state.error != null) {
@@ -457,24 +468,22 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 
   /// 手機佈局：ListView
-  Widget _buildStockListView(BuildContext context, ScanState state) {
+  Widget _buildStockListView(
+    BuildContext context,
+    ScanState state,
+    Widget? observationZone,
+  ) {
     final showLimitMarkers = ref.watch(
       settingsProvider.select((s) => s.limitAlerts),
     );
-    // 觀察區放清單「最上面」（收摺 bar）。放底部會被一長串訊號 + 分頁埋住、
-    // 捲不到；放頂部立刻看得到、展開才列出接近觸發股。
-    final hasObservation = state.observationCount > 0;
-    final headerCount = hasObservation ? 1 : 0;
+    final headerCount = observationZone == null ? 0 : 1;
     return ListView.builder(
       controller: _scrollController,
       cacheExtent: 500,
       addAutomaticKeepAlives: false,
       itemCount: headerCount + state.stocks.length + (state.hasMore ? 1 : 0),
       itemBuilder: (context, index) {
-        // 頂部：觀察區（接近觸發）收摺 bar
-        if (hasObservation && index == 0) {
-          return _buildObservationSection(context, state, showLimitMarkers);
-        }
+        if (observationZone != null && index == 0) return observationZone;
         final stockIndex = index - headerCount;
         // 底部：載入更多指示器
         if (stockIndex == state.stocks.length) {
@@ -494,17 +503,18 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   /// 觀察區（接近觸發）：可摺疊 section，放清單頂部，預設收摺。
   ///
   /// 觀察區 = 分數落在 [observation, signal) 的「快觸發但未成立」股，給早期預警；
-  /// 與主清單（成立訊號）清楚分層、不混淆。展開時依 [isGrid] 排成格狀（桌面）
+  /// 與主清單（成立訊號）清楚分層、不混淆。展開時照 [columns] 排成格狀（桌面）
   /// 或直列（手機）。最後接主清單自己的標題：少了它，底下的卡片看起來像
   /// 接在「訊號未成立」那句話下面。
   Widget _buildObservationSection(
     BuildContext context,
     ScanState state,
-    bool showLimitMarkers, {
-    bool isGrid = false,
-    int columns = 1,
-  }) {
+    int columns,
+  ) {
     final theme = Theme.of(context);
+    final showLimitMarkers = ref.watch(
+      settingsProvider.select((s) => s.limitAlerts),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -527,7 +537,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 const SizedBox(width: 6),
                 Text(
                   'scan.observationZone'.tr(
-                    namedArgs: {'count': state.observationCount.toString()},
+                    namedArgs: {'count': state.observations.length.toString()},
                   ),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,
@@ -536,7 +546,11 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'scan.observationHint'.tr(),
+                    // 選了訊號時列的是「有這個訊號、總分不夠」的，寫「訊號
+                    // 未成立」會被讀成那個訊號還沒出現
+                    state.filter == ScanFilter.all
+                        ? 'scan.observationHint'.tr()
+                        : 'scan.observationHintFiltered'.tr(),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -547,7 +561,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           ),
         ),
         if (_observationExpanded) ...[
-          if (isGrid)
+          if (columns > 1)
             Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: context.responsiveHorizontalPadding,
@@ -608,7 +622,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   }
 
   /// 平板/桌面佈局：GridView
-  Widget _buildStockGrid(BuildContext context, ScanState state, int columns) {
+  Widget _buildStockGrid(
+    BuildContext context,
+    ScanState state,
+    int columns,
+    Widget? observationZone,
+  ) {
     final showLimitMarkers = ref.watch(
       settingsProvider.select((s) => s.limitAlerts),
     );
@@ -620,16 +639,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       cacheExtent: 500,
       slivers: [
         // 觀察區（接近觸發）放最上面、橫跨整列（與手機版一致：頂部才看得到）
-        if (state.observationCount > 0)
-          SliverToBoxAdapter(
-            child: _buildObservationSection(
-              context,
-              state,
-              showLimitMarkers,
-              isGrid: true,
-              columns: columns,
-            ),
-          ),
+        if (observationZone != null) SliverToBoxAdapter(child: observationZone),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: padding, vertical: spacing),
           sliver: SliverGrid(
@@ -884,13 +894,14 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   /// 帶著畫面上的順序開詳情頁——觀察區在畫面「最上面」、訊號區在後
   /// （與 _buildStockListView/_buildStockGrid 的渲染順序一致；審查發現
-  /// 反過來會讓觀察區股票的鄰居對不上畫面）
+  /// 反過來會讓觀察區股票的鄰居對不上畫面）；觀察區收合著時沒有列出來，不算
   void _openStockDetail(String symbol) {
     final state = ref.read(scanProvider);
     context.push(
       AppRoutes.stockDetail(symbol),
       extra: [
-        for (final s in state.observations) s.symbol,
+        if (_observationExpanded)
+          for (final s in state.observations) s.symbol,
         for (final s in state.stocks) s.symbol,
       ],
     );

@@ -479,7 +479,6 @@ void main() {
             totalCount: 2,
             stocks: [item('2330'), item('2317')],
             observations: [item('2603'), item('1101')],
-            observationCount: 2,
           ),
         ),
       ),
@@ -498,33 +497,75 @@ void main() {
     expect(router.state.symbolsExtra, shown);
   });
 
-  testWidgets('釘選論點的卡片：帶過去的＝畫面上的順序，同一檔只算一次', (tester) async {
-    PinnedThesisEntry thesis(int id, String symbol, String status) =>
-        PinnedThesisEntry(
-          id: id,
-          symbol: symbol,
-          pinnedDate: DateTime(2026, 7),
-          referencePrice: 100,
-          mode: 'strength',
-          triggeredRules: '[]',
-          scoreShort: 20,
-          scoreLong: 30,
-          status: status,
-          createdAt: DateTime(2026, 7),
-          updatedAt: DateTime(2026, 7),
-        );
-    await pumpList(tester, const PinnedThesisSection(), [
-      pinnedThesisProvider.overrideWith(
-        () => _FakePinned(
-          PinnedThesisState(
-            active: [thesis(1, '2454', 'ACTIVE'), thesis(2, '1101', 'ACTIVE')],
-            invalidated: [
-              thesis(3, '2454', 'INVALIDATED'),
-              thesis(4, '2330', 'INVALIDATED'),
-            ],
+  testWidgets('掃描：觀察區收合著，帶過去的只有訊號區', (tester) async {
+    ScanStockItem item(String symbol) =>
+        ScanStockItem(symbol: symbol, stockName: '名$symbol', score: 50);
+    await pumpList(tester, const ScanScreen(), [
+      settingsProvider.overrideWith(_FakeSettings.new),
+      scanProvider.overrideWith(
+        () => _FakeScan(
+          ScanState(
+            dataDate: DateTime(2026, 12, 25),
+            hasMore: false,
+            totalCount: 2,
+            stocks: [item('2330'), item('2317')],
+            observations: [item('2603'), item('1101')],
           ),
         ),
       ),
+    ], size: const Size(1260, 6000));
+    expect(find.text('scan.observationZone'), findsOneWidget);
+    expect(find.text('2603'), findsNothing, reason: '前提：觀察區收合著');
+
+    await tester.tap(find.text('2330'));
+    await tester.pumpAndSettle();
+
+    expect(router.state.matchedLocation, AppRoutes.stockDetail('2330'));
+    expect(router.state.symbolsExtra, ['2330', '2317']);
+  });
+
+  PinnedThesisEntry thesis(int id, String symbol, String status) =>
+      PinnedThesisEntry(
+        id: id,
+        symbol: symbol,
+        pinnedDate: DateTime(2026, 7),
+        referencePrice: 100,
+        mode: 'strength',
+        triggeredRules: '[]',
+        scoreShort: 20,
+        scoreLong: 30,
+        status: status,
+        createdAt: DateTime(2026, 7),
+        updatedAt: DateTime(2026, 7),
+      );
+  final pinned = PinnedThesisState(
+    active: [thesis(1, '2454', 'ACTIVE'), thesis(2, '1101', 'ACTIVE')],
+    invalidated: [
+      thesis(3, '2454', 'INVALIDATED'),
+      thesis(4, '2330', 'INVALIDATED'),
+    ],
+  );
+
+  testWidgets('釘選論點的卡片（警示頁）：帶過去的只有列出來的已失效那幾檔', (tester) async {
+    await pumpList(tester, const PinnedThesisSection(invalidatedOnly: true), [
+      pinnedThesisProvider.overrideWith(() => _FakePinned(pinned)),
+    ]);
+    expect(find.textContaining('1101'), findsNothing, reason: '前提：有效的沒列');
+    final shown = topToBottom(tester, {
+      for (final s in ['2330', '2454']) s: s,
+    });
+    expect(shown, ['2454', '2330']);
+
+    await tester.tap(find.textContaining('2330'));
+    await tester.pumpAndSettle();
+
+    expect(router.state.matchedLocation, AppRoutes.stockDetail('2330'));
+    expect(router.state.symbolsExtra, shown);
+  });
+
+  testWidgets('釘選論點的卡片：帶過去的＝畫面上的順序，同一檔只算一次', (tester) async {
+    await pumpList(tester, const PinnedThesisSection(), [
+      pinnedThesisProvider.overrideWith(() => _FakePinned(pinned)),
     ]);
 
     expect(find.textContaining('2454'), findsNWidgets(2), reason: '前提：有兩張卡');
