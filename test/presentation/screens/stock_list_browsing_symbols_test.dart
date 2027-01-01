@@ -10,10 +10,10 @@ import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/extensions/router_extensions.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/dao/institutional_dao.dart';
+import 'package:daredevil/data/database/dao/margin_trading_dao.dart';
 import 'package:daredevil/data/database/dao/quarterly_report_dao.dart';
 import 'package:daredevil/data/database/dao/revenue_dao.dart';
 import 'package:daredevil/data/models/tpex/tpex_industry_eps.dart';
-import 'package:daredevil/data/models/tpex/tpex_short_sell_ranking.dart';
 import 'package:daredevil/domain/models/industry_ranking.dart';
 import 'package:daredevil/domain/services/news/heat_calculator.dart';
 import 'package:daredevil/presentation/providers/industry_eps_provider.dart';
@@ -81,9 +81,11 @@ class _FakeQuarterly extends QuarterlyReportOverviewNotifier {
 
 class _FakeShortSell extends ShortSellRankingNotifier {
   _FakeShortSell(this.rows);
-  final List<TpexShortSellRanking> rows;
+  final List<ShortSellRankingRow> rows;
   @override
-  ShortSellRankingState build() => ShortSellRankingState(rankings: rows);
+  ShortSellRankingState build() => ShortSellRankingState(
+    ranking: ShortSellRanking(date: DateTime(2026, 9, 28), rows: rows),
+  );
   @override
   Future<void> loadData() async {}
 }
@@ -400,19 +402,16 @@ void main() {
     expect(router.state.symbolsExtra, shown);
   });
 
-  testWidgets('融券賣出排行：帶過去的＝排行順序', (tester) async {
-    TpexShortSellRanking row(int rank, String symbol) => TpexShortSellRanking(
-      date: DateTime(2026, 9, 28),
-      rank: rank,
+  testWidgets('融券增加排行：帶過去的＝排行順序', (tester) async {
+    ShortSellRankingRow row(String symbol) => ShortSellRankingRow(
       symbol: symbol,
-      companyName: '名$symbol',
-      previousBalance: 100,
-      currentBalance: 200,
-      shortSell: 50,
+      name: '名$symbol',
+      balance: 200,
+      change: 100,
     );
     await pumpList(tester, const ShortSellRankingScreen(), [
       shortSellRankingProvider.overrideWith(
-        () => _FakeShortSell([row(1, '6488'), row(2, '3105'), row(3, '5347')]),
+        () => _FakeShortSell([row('6488'), row('3105'), row('5347')]),
       ),
     ]);
 

@@ -92,7 +92,7 @@ void main() {
         industryEpsProvider.overrideWith(_FakeIndustryEpsNotifier.new),
       ],
     ),
-    '融券排行': () => buildProviderTestApp(
+    '融券增加排行': () => buildProviderTestApp(
       const ShortSellRankingScreen(),
       overrides: [
         shortSellRankingProvider.overrideWith(_FakeShortSellNotifier.new),
@@ -107,15 +107,15 @@ void main() {
           ),
         ],
       ),
-      '融券排行（$error）': () => buildProviderTestApp(
-        const ShortSellRankingScreen(),
-        overrides: [
-          shortSellRankingProvider.overrideWith(
-            () => _ErrorShortSellNotifier(error),
-          ),
-        ],
-      ),
     },
+    '融券增加排行（錯誤）': () => buildProviderTestApp(
+      const ShortSellRankingScreen(),
+      overrides: [
+        shortSellRankingProvider.overrideWith(
+          () => _ErrorShortSellNotifier('Database error'),
+        ),
+      ],
+    ),
     '新聞（無資料）': () => buildProviderTestApp(
       const NewsScreen(),
       overrides: [
@@ -167,9 +167,9 @@ void main() {
       expect(_FakeIndustryEpsNotifier.loadDataCalls, greaterThan(before));
     });
 
-    testWidgets('融券排行', (tester) async {
+    testWidgets('融券增加排行', (tester) async {
       applyPhoneScenario(tester, phoneScenarios.first);
-      await tester.pumpWidget(screens['融券排行']!());
+      await tester.pumpWidget(screens['融券增加排行']!());
       await tester.pump(const Duration(seconds: 1));
       final before = _FakeShortSellNotifier.loadDataCalls;
 

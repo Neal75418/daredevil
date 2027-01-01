@@ -1632,13 +1632,13 @@
     }
   },
   "shortSell": {
-    "title": "Short Sell Ranking",
+    "title": "Short Balance Increases",
     "stock": "Stock",
     "currentBalance": "Balance (lots)",
     "previousBalance": "Prev Balance",
     "change": "Change (lots)",
     "shortSell": "Short Sell",
-    "noData": "No short sell ranking data",
+    "noData": "No short balance data",
     "viewAll": "View Full Ranking"
   },
   "industryEps": {

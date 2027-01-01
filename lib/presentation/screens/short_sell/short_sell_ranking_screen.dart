@@ -4,18 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/constants/app_routes.dart';
-import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
-import 'package:daredevil/data/models/tpex/tpex_short_sell_ranking.dart';
+import 'package:daredevil/data/database/dao/margin_trading_dao.dart';
 import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/providers/short_sell_ranking_provider.dart';
 
-/// 融券賣出排行畫面
+/// 融券增加排行畫面：上市、上櫃一起，依融券餘額比前一交易日多幾張排
 class ShortSellRankingScreen extends ConsumerStatefulWidget {
   const ShortSellRankingScreen({super.key});
 
@@ -45,7 +44,7 @@ class _ShortSellRankingScreenState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('shortSell.title'.tr()),
-            if (state.dataDate case final date?)
+            if (state.ranking?.date case final date?)
               Text(
                 DateFormat('yyyy/MM/dd').format(date),
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -55,26 +54,19 @@ class _ShortSellRankingScreenState
           ],
         ),
       ),
-      body: state.isLoading && state.rankings.isEmpty
+      body: state.isLoading && state.rows.isEmpty
           ? const GenericListShimmer(itemCount: 8)
-          : state.error != null && state.rankings.isEmpty
+          : state.error != null && state.rows.isEmpty
           ? FillRemainingScrollable(
-              child: ErrorDisplay.isNetworkError(state.error!)
-                  ? EmptyStates.networkError(
-                      onRetry: () => ref
-                          .read(shortSellRankingProvider.notifier)
-                          .loadData(),
-                    )
-                  : EmptyStates.error(
-                      message: state.error!,
-                      onRetry: () => ref
-                          .read(shortSellRankingProvider.notifier)
-                          .loadData(),
-                    ),
+              child: EmptyStates.error(
+                message: state.error!,
+                onRetry: () =>
+                    ref.read(shortSellRankingProvider.notifier).loadData(),
+              ),
             )
           : Column(
               children: [
-                if (state.error != null && state.rankings.isNotEmpty)
+                if (state.error != null && state.rows.isNotEmpty)
                   MaterialBanner(
                     content: Text(state.error!),
                     leading: const Icon(Icons.error_outline),
@@ -97,9 +89,9 @@ class _ShortSellRankingScreenState
                   child: ThemedRefreshIndicator(
                     onRefresh: () =>
                         ref.read(shortSellRankingProvider.notifier).loadData(),
-                    child: state.rankings.isEmpty
+                    child: state.rows.isEmpty
                         ? _buildEmptyState(theme)
-                        : _buildRankingList(theme, state.rankings),
+                        : _buildRankingList(theme, state.rows),
                   ),
                 ),
               ],
@@ -113,10 +105,7 @@ class _ShortSellRankingScreenState
     );
   }
 
-  Widget _buildRankingList(
-    ThemeData theme,
-    List<TpexShortSellRanking> rankings,
-  ) {
+  Widget _buildRankingList(ThemeData theme, List<ShortSellRankingRow> rows) {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
@@ -124,10 +113,10 @@ class _ShortSellRankingScreenState
         DesignTokens.spacing16,
         DesignTokens.spacing32,
       ),
-      itemCount: rankings.length + 1, // +1 for header
+      itemCount: rows.length + 1, // +1 for header
       itemBuilder: (context, index) {
         if (index == 0) return _buildTableHeader(theme);
-        return _buildRankingItem(theme, rankings[index - 1]);
+        return _buildRankingItem(theme, rows[index - 1], index);
       },
     );
   }
@@ -192,23 +181,17 @@ class _ShortSellRankingScreenState
     );
   }
 
-  Widget _buildRankingItem(ThemeData theme, TpexShortSellRanking item) {
-    final change = item.balanceChange;
-    final changeColor = change > 0
-        ? AppTheme
-              .downColor // 融券增加 = 看空 = 綠色（downColor）
-        : change < 0
-        ? AppTheme
-              .upColor // 融券減少 = 回補 = 紅色（upColor）
-        : theme.colorScheme.onSurface;
-
+  Widget _buildRankingItem(
+    ThemeData theme,
+    ShortSellRankingRow item,
+    int rank,
+  ) {
     return InkWell(
       onTap: () {
         context.push(
           AppRoutes.stockDetail(item.symbol),
           extra: [
-            for (final r in ref.read(shortSellRankingProvider).rankings)
-              r.symbol,
+            for (final r in ref.read(shortSellRankingProvider).rows) r.symbol,
           ],
         );
       },
@@ -232,19 +215,17 @@ class _ShortSellRankingScreenState
                 height: 24,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: item.rank <= 3
+                  color: rank <= 3
                       ? AppTheme.downColor.withValues(alpha: 0.1)
                       : theme.colorScheme.surfaceContainerLow,
                   borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
                 ),
                 child: Text(
-                  '${item.rank}',
+                  '$rank',
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: item.rank <= 3
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                    color: item.rank <= 3
+                    fontWeight: rank <= 3 ? FontWeight.bold : FontWeight.normal,
+                    color: rank <= 3
                         ? AppTheme.downColor
                         : theme.colorScheme.onSurface,
                   ),
@@ -264,7 +245,7 @@ class _ShortSellRankingScreenState
                     ),
                   ),
                   Text(
-                    item.companyName,
+                    item.name,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -278,10 +259,7 @@ class _ShortSellRankingScreenState
             Expanded(
               flex: 2,
               child: Text(
-                formatLotsNumber(
-                  item.currentBalance,
-                  Localizations.localeOf(context),
-                ),
+                formatLotsNumber(item.balance, Localizations.localeOf(context)),
                 textAlign: TextAlign.end,
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.w500,
@@ -293,14 +271,14 @@ class _ShortSellRankingScreenState
               flex: 2,
               child: Text(
                 formatLotsNumber(
-                  change,
+                  item.change,
                   Localizations.localeOf(context),
                   signed: true,
                 ),
                 textAlign: TextAlign.end,
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.bold,
-                  color: changeColor,
+                  color: AppTheme.downColor, // 融券增加＝看空
                 ),
               ),
             ),

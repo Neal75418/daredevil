@@ -1,76 +1,83 @@
+import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
 
-import 'package:daredevil/data/remote/tpex_client.dart';
+import 'package:daredevil/core/theme/app_theme.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/screens/short_sell/short_sell_ranking_screen.dart';
 
-import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
-
-class _MockTpexClient extends Mock implements TpexClient {}
 
 void main() {
   setUpAll(() async {
     await setupTestLocalization();
   });
 
-  /// 標題列上的文字，由上到下
-  Future<List<String>> titleTexts(
-    WidgetTester tester,
-    List<DateTime?> dates,
-  ) async {
-    final client = _MockTpexClient();
-    when(client.getShortSellRanking).thenAnswer(
-      (_) async => [
-        for (final (i, date) in dates.indexed)
-          TpexShortSellRanking(
-            date: date,
-            rank: i + 1,
-            symbol: '${6180 + i}',
-            companyName: '名$i',
-            previousBalance: 100,
-            currentBalance: 200,
-            shortSell: 100,
-          ),
-      ],
-    );
+  late AppDatabase db;
+  setUp(() => db = AppDatabase.forTesting());
+  tearDown(() => db.close());
+
+  List<String?> textsIn(WidgetTester tester, Finder area) => [
+    for (final t in tester.widgetList<Text>(
+      find.descendant(of: area, matching: find.byType(Text)),
+    ))
+      t.data,
+  ];
+
+  testWidgets('列的是融券餘額與增減，不是融資（2026/12/31 的官方數字）', (tester) async {
+    await db.upsertStocks([
+      for (final (symbol, name, market) in const [
+        ('6182', '合晶', 'TPEx'),
+        ('8299', '群聯', 'TPEx'),
+        ('8926', '台汽電', 'TWSE'),
+      ])
+        StockMasterCompanion.insert(symbol: symbol, name: name, market: market),
+    ]);
+    await db.insertMarginTradingData([
+      for (final (symbol, day, margin, short) in const [
+        ('6182', 30, 31785.0, 443.0),
+        ('6182', 31, 32984.0, 984.0),
+        ('8299', 30, 6746.0, 392.0),
+        ('8299', 31, 6703.0, 1428.0),
+        ('8926', 30, 3422.0, 1252.0),
+        ('8926', 31, 3303.0, 1830.0),
+      ])
+        MarginTradingCompanion.insert(
+          symbol: symbol,
+          date: DateTime(2026, 12, day),
+          marginBalance: Value(margin),
+          shortBalance: Value(short),
+        ),
+    ]);
+
     await tester.pumpWidget(
-      buildProviderTestApp(
-        const ShortSellRankingScreen(),
-        overrides: [tpexClientProvider.overrideWithValue(client)],
+      // buildProviderTestApp 固定用共享的空資料庫、不能再換，所以自己包
+      ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const ShortSellRankingScreen(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('6180'), findsOneWidget, reason: '前提：清單有畫出來');
-    return [
-      for (final t in tester.widgetList<Text>(
-        find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
-      ))
-        t.data!,
-    ];
-  }
 
-  testWidgets('標題下寫資料日期，不是開頁時間', (tester) async {
-    final day = DateTime(2026, 12, 31);
-    expect(await titleTexts(tester, [day, day]), [
+    expect(textsIn(tester, find.byType(AppBar)), [
       'shortSell.title',
       '2026/12/31',
     ]);
-  });
-
-  testWidgets('各列日期不一致時不寫日期', (tester) async {
+    expect(textsIn(tester, find.byType(ListView)), [
+      '#', 'shortSell.stock', 'shortSell.currentBalance', 'shortSell.change', //
+      '1', '8299', '群聯', '1.4K', '+1.0K',
+      '2', '8926', '台汽電', '1.8K', '+578',
+      '3', '6182', '合晶', '984', '+541',
+    ]);
     expect(
-      await titleTexts(tester, [
-        DateTime(2026, 12, 31),
-        DateTime(2026, 12, 30),
-      ]),
-      ['shortSell.title'],
+      tester.widget<Text>(find.text('+541')).style?.color,
+      AppTheme.downColor,
+      reason: '融券增加＝看空',
     );
-  });
-
-  testWidgets('回應沒有日期時不寫日期', (tester) async {
-    expect(await titleTexts(tester, [null, null]), ['shortSell.title']);
   });
 }

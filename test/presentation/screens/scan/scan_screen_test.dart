@@ -232,7 +232,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.more_vert));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // 融券賣出排行（trending_down）為保留的選單項目之一
+      // 融券增加排行（trending_down）為保留的選單項目之一
       expect(find.byIcon(Icons.trending_down), findsOneWidget);
       FlutterError.onError = originalOnError;
     });

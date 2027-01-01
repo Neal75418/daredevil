@@ -10,7 +10,6 @@ export 'tpex_foreign_shareholding.dart';
 export 'tpex_insider_holding.dart';
 export 'tpex_insider_transfer.dart';
 export 'tpex_shareholder_meeting.dart';
-export 'tpex_short_sell_ranking.dart';
 export 'tpex_industry_eps.dart';
 export 'tpex_institutional.dart';
 export 'tpex_institutional_amounts.dart';

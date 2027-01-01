@@ -1632,13 +1632,13 @@
     }
   },
   "shortSell": {
-    "title": "融券排行",
+    "title": "融券增加排行",
     "stock": "股票",
     "currentBalance": "當日餘額(張)",
     "previousBalance": "前日餘額",
     "change": "增減(張)",
     "shortSell": "融券賣出",
-    "noData": "暫無融券排行資料",
+    "noData": "暫無融券增加排行資料",
     "viewAll": "查看完整排行"
   },
   "industryEps": {

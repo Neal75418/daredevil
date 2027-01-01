@@ -1329,46 +1329,6 @@ class TpexClient {
     });
   }
 
-  /// 取得上櫃融券賣出排行
-  ///
-  /// 使用 TPEX OpenAPI (tpex_margin_trading_short_sell)。
-  /// 回傳融券賣出排名 Top 20，含前日餘額、當日餘額及融券賣出量。
-  Future<List<TpexShortSellRanking>> getShortSellRanking() {
-    return MarketClientMixin.executeRequest(_tag, '融券排行', () async {
-      const cacheKey = 'shortSellRanking';
-      final cached = _cache.get(cacheKey) as List<TpexShortSellRanking>?;
-      if (cached != null) return cached;
-
-      final response = await _dio.get(
-        ApiEndpoints.tpexShortSellRanking,
-        options: Options(headers: {'Accept': 'application/json'}),
-      );
-
-      if (response.statusCode != 200) {
-        throw ApiException(
-          '$_tag OpenAPI error: ${response.statusCode}',
-          response.statusCode,
-        );
-      }
-
-      final data = MarketClientMixin.requireList(response.data, _tag, '融券排行');
-
-      final results = <TpexShortSellRanking>[];
-      for (final item in data) {
-        if (item is! Map<String, dynamic>) continue;
-        final parsed = TpexShortSellRanking.tryFromJson(item);
-        if (parsed != null) results.add(parsed);
-      }
-
-      // 按排名排序
-      results.sort((a, b) => a.rank.compareTo(b.rank));
-
-      AppLogger.info(_tag, '融券排行: ${results.length} 筆');
-      _cache.put(cacheKey, results);
-      return results;
-    });
-  }
-
   /// 取得上櫃股東會日程
   ///
   /// 使用 TPEX OpenAPI (t187ap41_O)。

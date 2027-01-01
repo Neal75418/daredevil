@@ -258,11 +258,6 @@ abstract final class ApiEndpoints {
   static String tpexQuarterlyReport(String suffix) =>
       '$tpexOpenApiBaseUrl/v1/mopsfin_t187ap06_O_$suffix';
 
-  /// 上櫃融券賣出排行 - OpenAPI（免費、無限制）
-  /// 回傳融券賣出排名 Top 20
-  static const String tpexShortSellRanking =
-      '$tpexOpenApiBaseUrl/v1/tpex_margin_trading_short_sell';
-
   /// 上櫃產業別 EPS - OpenAPI（免費、無限制）
   /// 回傳各產業公司的基本每股盈餘、營收、營業利益、稅後淨利
   static const String tpexIndustryEps =

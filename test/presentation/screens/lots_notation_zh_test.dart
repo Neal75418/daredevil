@@ -4,18 +4,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:k_chart_plus/k_chart_plus.dart' show KLineEntity;
-import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/dao/institutional_dao.dart';
-import 'package:daredevil/data/remote/tpex_client.dart';
+import 'package:daredevil/data/database/dao/margin_trading_dao.dart';
 import 'package:daredevil/domain/services/chip_anomaly_service.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/providers/institutional_ranking_provider.dart';
 import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
-import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/providers/short_sell_ranking_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/comparison/widgets/comparison_table.dart';
 import 'package:daredevil/presentation/screens/institutional/institutional_ranking_screen.dart';
@@ -32,8 +31,6 @@ import 'package:daredevil/presentation/widgets/market_dashboard/margin_compact_r
 
 import '../../helpers/provider_test_helpers.dart';
 import '../../helpers/widget_test_helpers.dart';
-
-class _MockTpexClient extends Mock implements TpexClient {}
 
 final _day = DateTime(2026, 12, 31);
 final _asOf = AsOfContext(
@@ -95,6 +92,32 @@ class _FakeRanking extends InstitutionalRankingNotifier {
       foreignSell: const [],
       trustBuy: const [],
       trustSell: const [],
+    ),
+  );
+
+  @override
+  Future<void> loadData() async {}
+}
+
+class _FakeShortSell extends ShortSellRankingNotifier {
+  @override
+  ShortSellRankingState build() => ShortSellRankingState(
+    ranking: ShortSellRanking(
+      date: _day,
+      rows: const [
+        ShortSellRankingRow(
+          symbol: '6182',
+          name: '合晶',
+          balance: 33000,
+          change: 1199,
+        ),
+        ShortSellRankingRow(
+          symbol: '6187',
+          name: '萬潤',
+          balance: 9400,
+          change: 100,
+        ),
+      ],
     ),
   );
 
@@ -338,43 +361,21 @@ void main() {
     }
   });
 
-  testWidgets('融券排行：單位寫在欄名', (tester) async {
-    final client = _MockTpexClient();
-    when(client.getShortSellRanking).thenAnswer(
-      (_) async => [
-        TpexShortSellRanking(
-          date: _day,
-          rank: 1,
-          symbol: '6182',
-          companyName: '合晶',
-          previousBalance: 31801,
-          currentBalance: 33000,
-          shortSell: 100,
-        ),
-        TpexShortSellRanking(
-          date: _day,
-          rank: 2,
-          symbol: '6187',
-          companyName: '萬潤',
-          previousBalance: 9500,
-          currentBalance: 9400,
-          shortSell: 100,
-        ),
-      ],
-    );
+  testWidgets('融券增加排行：單位寫在欄名', (tester) async {
     await pump(
       tester,
       const ShortSellRankingScreen(),
-      overrides: [tpexClientProvider.overrideWithValue(client)],
+      overrides: [shortSellRankingProvider.overrideWith(_FakeShortSell.new)],
     );
 
     for (final text in [
+      '融券增加排行',
       '當日餘額(張)',
       '增減(張)',
       '3.3萬',
       '+1,199',
       '9,400',
-      '-100',
+      '+100',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }

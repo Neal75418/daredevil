@@ -69,7 +69,6 @@ void main() {
     '櫃買指數': (c) => c.getTpexIndex(),
     '上櫃月營收': (c) => c.getAllMonthlyRevenue(),
     '上櫃內部人轉讓': (c) => c.getInsiderTransfers(),
-    '融券排行': (c) => c.getShortSellRanking(),
     '股東會': (c) => c.getShareholderMeetings(),
     '產業 EPS': (c) => c.getIndustryEps(),
   };

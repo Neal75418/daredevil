@@ -166,6 +166,17 @@ abstract final class DataFreshness {
   /// 到的那天是 0，上櫃轉上市當天也只多一檔，離門檻都很遠。
   static const double institutionalArrivedMinRatio = 0.5;
 
+  /// 某市場某日的融資融券列數達到「同一天有價格的檔數 × 此比例」才算到了
+  ///
+  /// 2026-06-05～12-31 每個交易日的最低比例：上市 0.97、上櫃 0.86。
+  static const double marginArrivedMinRatio = 0.5;
+
+  /// 融券增加排行從融資融券最新那天往回找幾個日曆天
+  ///
+  /// 要找到連續兩個交易日、兩個市場都到齊的那天；春節前後兩個交易日最多相隔
+  /// 12 天。
+  static const int shortSellRankingLookbackDays = 30;
+
   // `historicalPartialSyncMonths`（早期固定 4）已於 2026-06 移除：partial 場景
   // 的 API 呼叫數實際取決於 cached 資料的月份分佈，由 estimator 動態計算，
   // 而非靠單一常數估算。詳見 `HistoricalPriceSyncer._estimateAvgMonthsNeeded`。
