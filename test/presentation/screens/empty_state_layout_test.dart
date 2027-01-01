@@ -18,8 +18,7 @@ class _FakeIndustryEpsNotifier extends IndustryEpsNotifier {
   static int loadDataCalls = 0;
 
   @override
-  IndustryEpsState build() =>
-      IndustryEpsState(fetchedAt: DateTime(2026, 9, 28));
+  IndustryEpsState build() => const IndustryEpsState();
 
   @override
   Future<void> loadData() async => loadDataCalls++;
@@ -29,8 +28,7 @@ class _FakeShortSellNotifier extends ShortSellRankingNotifier {
   static int loadDataCalls = 0;
 
   @override
-  ShortSellRankingState build() =>
-      ShortSellRankingState(fetchedAt: DateTime(2026, 9, 28));
+  ShortSellRankingState build() => const ShortSellRankingState();
 
   @override
   Future<void> loadData() async => loadDataCalls++;

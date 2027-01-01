@@ -42,29 +42,17 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('industryEps.title'.tr()),
-            if (state.fetchedAt != null)
+            if (state.dataQuarter case final q?)
               Text(
-                DateFormat('MM/dd HH:mm').format(state.fetchedAt!),
+                'quarterlyOverview.quarterLabel'.tr(
+                  namedArgs: {'year': '${q.year}', 'quarter': '${q.quarter}'},
+                ),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
           ],
         ),
-        actions: [
-          if (state.quarterLabel.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: DesignTokens.spacing16),
-              child: Center(
-                child: Text(
-                  state.quarterLabel,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
       body: state.isLoading && state.allData.isEmpty
           ? const GenericListShimmer(itemCount: 8)

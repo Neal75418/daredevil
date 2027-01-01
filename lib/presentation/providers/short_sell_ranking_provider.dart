@@ -5,7 +5,6 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/models/tpex/tpex_short_sell_ranking.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
-import 'package:daredevil/core/utils/device_time.dart';
 
 // ==================================================
 // 融券排行狀態
@@ -17,25 +16,27 @@ class ShortSellRankingState {
     this.rankings = const [],
     this.isLoading = false,
     this.error,
-    this.fetchedAt,
   });
 
   final List<TpexShortSellRanking> rankings;
   final bool isLoading;
   final String? error;
-  final DateTime? fetchedAt;
+
+  /// 排行的資料日期；各列不一致或回應沒有日期時為 null，不標
+  DateTime? get dataDate {
+    final dates = {for (final r in rankings) r.date};
+    return dates.length == 1 ? dates.single : null;
+  }
 
   ShortSellRankingState copyWith({
     List<TpexShortSellRanking>? rankings,
     bool? isLoading,
     Object? error = sentinel,
-    DateTime? fetchedAt,
   }) {
     return ShortSellRankingState(
       rankings: rankings ?? this.rankings,
       isLoading: isLoading ?? this.isLoading,
       error: identical(error, sentinel) ? this.error : error as String?,
-      fetchedAt: fetchedAt ?? this.fetchedAt,
     );
   }
 }
@@ -62,7 +63,6 @@ class ShortSellRankingNotifier extends Notifier<ShortSellRankingState> {
         rankings: rankings,
         isLoading: false,
         error: null, // 成功後清除先前的錯誤
-        fetchedAt: DeviceTime.now(),
       );
     } catch (e) {
       AppLogger.warning('ShortSellRankingNotifier', '載入融券排行失敗', e);

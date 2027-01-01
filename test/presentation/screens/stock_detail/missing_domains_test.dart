@@ -87,7 +87,7 @@ void main() {
           HoldingDistributionEntry(
             symbol: '2357',
             date: DateTime(2026, 7, 24),
-            level: '1-999',
+            level: '1-5',
           ),
         ],
       ),

@@ -8,8 +8,11 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 /// 月營收年增分佈橫幅——「這個月市場整體好嗎」的一眼答案(2026-08-14)。
 ///
 /// 動機:總覽 1,900+ 列只能逐列讀個股,缺全局視角。已申報列的年增就地
-/// 聚合成 9 桶直方圖(<-30、每 10pp 一桶、≥+40),標題帶已申報家數、
-/// 中位數與上漲家數比——體溫在標題,形狀在柱子。零新資料。
+/// 聚合成 9 桶直方圖(<-30、每 10pp 一桶、≥+40),標題帶中位數與
+/// 年增為正的比例——體溫在標題,形狀在柱子。零新資料。
+///
+/// 標題不寫家數:這裡只有算得出年增率的公司,比頁首的已公布家數少幾家
+/// (去年同月沒有營收或剛上市),並排會像兩個數字打架。
 ///
 /// 呈現取捨:
 /// - 純 flexbox 柱(FractionallySizedBox)而非 CustomPainter——柱高
@@ -87,7 +90,6 @@ class RevenueYoyHistogram extends StatelessWidget {
           Text(
             'revenueOverview.histogramCaption'.tr(
               namedArgs: {
-                'count': '${values.length}',
                 'median': '${med > 0 ? '+' : ''}${med.toStringAsFixed(1)}%',
                 'rising': risingPct.toStringAsFixed(0),
               },

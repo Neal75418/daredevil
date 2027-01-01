@@ -6,6 +6,7 @@ import 'package:daredevil/core/utils/logger.dart';
 /// 解析櫃買中心融券賣出排行 Top 20 資料，包含前日餘額、當日餘額及增減。
 class TpexShortSellRanking {
   const TpexShortSellRanking({
+    required this.date,
     required this.rank,
     required this.symbol,
     required this.companyName,
@@ -32,6 +33,7 @@ class TpexShortSellRanking {
     final shortSell = _parseIntField(json, 'Used');
 
     return TpexShortSellRanking(
+      date: TwParseUtils.parseCompactRocDate(json['Date']?.toString().trim()),
       rank: rank,
       symbol: symbol,
       companyName: json['CompanyName']?.toString().trim() ?? '',
@@ -53,6 +55,7 @@ class TpexShortSellRanking {
     }
   }
 
+  final DateTime? date; // 資料日期；沒有或看不懂時為 null
   final int rank; // 排名
   final String symbol; // 公司代號
   final String companyName; // 公司名稱

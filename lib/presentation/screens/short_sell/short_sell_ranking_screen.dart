@@ -45,9 +45,9 @@ class _ShortSellRankingScreenState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('shortSell.title'.tr()),
-            if (state.fetchedAt != null)
+            if (state.dataDate case final date?)
               Text(
-                DateFormat('MM/dd HH:mm').format(state.fetchedAt!),
+                DateFormat('yyyy/MM/dd').format(date),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

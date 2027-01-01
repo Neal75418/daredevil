@@ -8046,7 +8046,7 @@ class HoldingDistributionEntry extends i0.DataClass
   /// 報告日期
   final DateTime date;
 
-  /// 持股級距（如 "1-999"、"1000-5000"）
+  /// 持股級距，單位張（"0-1"、"400-600"、"1000以上"）
   final String level;
 
   /// 該級距股東人數——**已備料未消費**(2026-08-15 健檢)

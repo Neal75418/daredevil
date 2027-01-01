@@ -402,6 +402,7 @@ void main() {
 
   testWidgets('融券賣出排行：帶過去的＝排行順序', (tester) async {
     TpexShortSellRanking row(int rank, String symbol) => TpexShortSellRanking(
+      date: DateTime(2026, 9, 28),
       rank: rank,
       symbol: symbol,
       companyName: '名$symbol',

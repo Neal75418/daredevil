@@ -143,7 +143,7 @@ class HoldingDistribution extends Table {
   /// 報告日期
   DateTimeColumn get date => dateTime()();
 
-  /// 持股級距（如 "1-999"、"1000-5000"）
+  /// 持股級距，單位張（"0-1"、"400-600"、"1000以上"）
   TextColumn get level => text()();
 
   /// 該級距股東人數——**已備料未消費**(2026-08-15 健檢)

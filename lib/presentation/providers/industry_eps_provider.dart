@@ -9,7 +9,6 @@ import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/models/tpex/tpex_industry_eps.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
-import 'package:daredevil/core/utils/device_time.dart';
 
 // ==================================================
 // 產業 EPS 狀態
@@ -22,14 +21,12 @@ class IndustryEpsState {
     this.isLoading = false,
     this.error,
     this.selectedIndustry,
-    this.fetchedAt,
   });
 
   final List<TpexIndustryEps> allData;
   final bool isLoading;
   final String? error;
   final String? selectedIndustry;
-  final DateTime? fetchedAt;
 
   /// 所有可選的產業列表
   List<String> get industries {
@@ -50,11 +47,12 @@ class IndustryEpsState {
     return data..sort((a, b) => b.eps.compareTo(a.eps));
   }
 
-  /// 季別標示
-  String get quarterLabel {
-    if (allData.isEmpty) return '';
-    final first = allData.first;
-    return '${first.year} Q${first.quarter}';
+  /// 資料的季別；各列不一致時為 null，不標
+  ({int year, int quarter})? get dataQuarter {
+    final quarters = {
+      for (final d in allData) (year: d.year, quarter: d.quarter),
+    };
+    return quarters.length == 1 ? quarters.single : null;
   }
 
   IndustryEpsState copyWith({
@@ -62,13 +60,11 @@ class IndustryEpsState {
     bool? isLoading,
     String? error,
     Object? selectedIndustry = sentinel,
-    DateTime? fetchedAt,
   }) {
     return IndustryEpsState(
       allData: allData ?? this.allData,
       isLoading: isLoading ?? this.isLoading,
       error: error,
-      fetchedAt: fetchedAt ?? this.fetchedAt,
       selectedIndustry: selectedIndustry == sentinel
           ? this.selectedIndustry
           : selectedIndustry as String?,
@@ -129,11 +125,7 @@ class IndustryEpsNotifier extends Notifier<IndustryEpsState> {
       final data = await tpex.getIndustryEps();
       if (!_active) return; // dispose 後寫 state 會 throw
 
-      state = state.copyWith(
-        allData: data,
-        isLoading: false,
-        fetchedAt: DeviceTime.now(),
-      );
+      state = state.copyWith(allData: data, isLoading: false);
     } catch (e) {
       // 真 API 錯誤也可能落在 dispose 之後——先 guard 再碰 state,
       // 否則這裡的 warning 是假失敗(或二次 throw 逸出)

@@ -1430,6 +1430,9 @@
     "sectionMargin": "Margin Trading",
     "sectionDayTrading": "Day Trading",
     "sectionDistribution": "Holding Distribution",
+    "distributionLots": "Lots held",
+    "distributionPercent": "% held",
+    "distributionAbove": "{lots}+",
     "sectionInsider": "Insider Holding",
     "shareholdingRatio": "Shareholding %",
     "trendIncreasing": "Increasing",
@@ -1753,7 +1756,7 @@
     "revenueCol": "Revenue",
     "ytdShort": "YTD YoY",
     "lowBase": "Low base",
-    "histogramCaption": "{count} filed · median YoY {median} · {rising}% positive",
+    "histogramCaption": "Median YoY {median} · {rising}% positive",
     "entryUnfiled": "Unfiled: {names}"
   },
   "instRanking": {

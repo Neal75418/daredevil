@@ -36,7 +36,7 @@ void main() {
 
   HoldingDistributionEntry createEntry({
     String symbol = '2330',
-    String level = '1-999',
+    String level = '1-5',
     double? percent = 5.0,
     int? shareholders = 100000,
     DateTime? date,
@@ -88,15 +88,15 @@ void main() {
         DistributionSection(
           asOf: asOf,
           distribution: [
-            createEntry(level: '1-999', percent: 25.5),
-            createEntry(level: '1000-5000', percent: 30.2),
+            createEntry(level: '1-5', percent: 25.5),
+            createEntry(level: '400-600', percent: 30.2),
           ],
         ),
       );
 
-      expect(find.text('1-999'), findsOneWidget);
+      expect(find.text('1-5'), findsOneWidget);
       expect(find.text('25.5%'), findsOneWidget);
-      expect(find.text('1000-5000'), findsOneWidget);
+      expect(find.text('400-600'), findsOneWidget);
       expect(find.text('30.2%'), findsOneWidget);
     });
   });

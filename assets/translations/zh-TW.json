@@ -1430,6 +1430,9 @@
     "sectionMargin": "融資融券",
     "sectionDayTrading": "當沖交易",
     "sectionDistribution": "股權分散",
+    "distributionLots": "持有張數",
+    "distributionPercent": "比例",
+    "distributionAbove": "{lots} 以上",
     "sectionInsider": "董監持股",
     "shareholdingRatio": "持股比例",
     "trendIncreasing": "增持中",
@@ -1753,7 +1756,7 @@
     "revenueCol": "營收",
     "ytdShort": "累計年增",
     "lowBase": "低基期",
-    "histogramCaption": "已申報 {count} 家 · 年增中位 {median} · 年增為正 {rising}%",
+    "histogramCaption": "年增中位 {median} · 年增為正 {rising}%",
     "entryUnfiled": "未交卷:{names}"
   },
   "instRanking": {
