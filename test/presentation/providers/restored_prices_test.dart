@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/taiwan_calendar.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/utils/lru_cache.dart';
@@ -12,6 +13,7 @@ import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/domain/services/scan_filter_service.dart';
 import 'package:daredevil/presentation/providers/comparison_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
+import 'package:daredevil/presentation/screens/comparison/utils/comparison_calculator.dart';
 
 void main() {
   final today = DateTime(2026, 12, 9);
@@ -135,6 +137,75 @@ void main() {
     expect(state.latestPricesMap['0053']!.close, 24.7);
     expect(state.latestPricesMap['2330']!.close, 1010);
   });
+
+  for (final (name, today) in [
+    ('資料到今天', DateTime(2026, 5, 4)),
+    ('資料停在四週前', DateTime(2026, 6, 1)),
+  ]) {
+    test('比較頁近3月報酬：春節那段 90 天湊不滿 60 個交易日，照樣有數字；剛上市的沒有（$name）', () async {
+      final lastDay = DateTime(2026, 5, 4);
+      TaiwanTime.debugNowOverride = () => today;
+      // setUp 放的價格比較新，留著的話最新的資料不是 lastDay
+      await db.delete(db.dailyPrice).go();
+      final days = [
+        for (
+          var d = DateTime(2025, 12, 1);
+          !d.isAfter(lastDay);
+          d = DateTime(d.year, d.month, d.day + 1)
+        )
+          if (TaiwanCalendar.isTradingDay(d)) d,
+      ];
+      final start = days[days.length - 60];
+      expect(
+        days.where(
+          (d) => !d.isBefore(
+            DateContext.forDate(lastDay, historyDays: 90).historyStart,
+          ),
+        ),
+        hasLength(lessThan(60)),
+        reason: '前提：90 天裡不到 60 個交易日',
+      );
+      await db.upsertStocks([
+        for (final symbol in ['1101', '6599'])
+          StockMasterCompanion.insert(
+            symbol: symbol,
+            name: symbol,
+            market: 'TWSE',
+          ),
+      ]);
+      await db.insertPrices([
+        // 期間第一天與前一天沒有成交，再前一天收 100；最後一天收 110
+        for (final (i, d) in days.indexed)
+          price('1101', d, switch (i - (days.length - 60)) {
+            < -1 => 100,
+            -1 || 0 => null,
+            59 => 110,
+            _ => 105,
+          }, null),
+        for (final d in days.where((d) => d.isAfter(start)))
+          price('6599', d, 50, null),
+      ]);
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          cachedDbProvider.overrideWithValue(cachedDb),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(comparisonProvider.notifier).addStocks([
+        '1101',
+        '6599',
+      ]);
+
+      final state = container.read(comparisonProvider);
+      expect(state.error, isNull);
+      double? threeMonths(String symbol) =>
+          ComparisonCalculator.priceReturn(state.priceHistoriesMap, symbol, 60);
+      expect(threeMonths('1101'), closeTo(10, 1e-9));
+      expect(threeMonths('6599'), isNull);
+    });
+  }
 
   test('比較頁摘要：除權息當天沒有漲跌價差時，漲跌也用換算過的價格', () async {
     await db.upsertStocks([

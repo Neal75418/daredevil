@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
@@ -52,35 +50,51 @@ abstract final class ComparisonCalculator {
         (date: entry.date, close: close),
   ]..sort((a, b) => a.date.compareTo(b.date));
 
+  /// 近1月、近3月報酬各算幾個交易日；走勢圖畫的是近3月那一段
+  static const int oneMonthDays = 20;
+  static const int threeMonthDays = 60;
+
+  /// 最近 [tradingDays] 個交易日的第一天；[histories] 湊不滿這麼多天時回 null
+  /// （例如一起比的都剛上市）。
+  ///
+  /// 看 [histories] 全部的日期，不看某一檔自己的第幾筆：停牌過的筆數比較少，照
+  /// 自己的筆數會拿到更早的日子，跟一起比的不是同一段期間。每一檔都同時停牌的
+  /// 日子沒有任何資料，數不到，那時期間會往前多拿幾天。
+  static DateTime? periodStart(
+    Map<String, List<DailyPriceEntry>> histories,
+    int tradingDays,
+  ) {
+    final days = {
+      for (final history in histories.values)
+        for (final entry in history) entry.date,
+    }.toList()..sort();
+    return days.length < tradingDays ? null : days[days.length - tradingDays];
+  }
+
+  /// 期間從 [start] 開始時，拿來算漲跌幅的起點：那天或之前最後一個收盤價。
+  /// [closes] 由舊到新。都沒有回 null：那時還沒上市，或很久都沒有成交。
+  static double? closeAtStart(
+    List<({DateTime date, double close})> closes,
+    DateTime start,
+  ) => closes.where((c) => !c.date.isAfter(start)).lastOrNull?.close;
+
   /// [symbol] 最近 [tradingDays] 個交易日的報酬率（%）。[histories] 要是還原過
   /// 的價格（`ComparisonState.priceHistoriesMap`），除權息、分割、減資才不會算成
   /// 漲跌。
   ///
-  /// 期間從哪天開始看 [histories] 全部的日期，不看這一檔自己的第幾筆：停牌過的
-  /// 筆數比較少，照自己的筆數會拿到更早的日子，跟一起比的不是同一段期間。
-  /// 每一檔都同時停牌的日子沒有任何資料，數不到，那時期間會往前多拿幾天。
-  ///
-  /// 起點是期間第一天或之前最後一個收盤價；都沒有（例如剛上市）就用手上第一個。
-  /// 起點之後沒有收盤價（例如整段期間都停牌）時回 null。
+  /// 起點（[closeAtStart]）找不到、或起點之後都沒有收盤價（例如整段期間都停牌）
+  /// 時回 null，不拿比較短的期間來充數。
   static double? priceReturn(
     Map<String, List<DailyPriceEntry>> histories,
     String symbol,
     int tradingDays,
   ) {
+    final start = periodStart(histories, tradingDays);
+    if (start == null) return null;
     final closes = closesByDate(histories[symbol]);
-    if (closes.isEmpty) return null;
-
-    final days = {
-      for (final history in histories.values)
-        for (final entry in history) entry.date,
-    }.toList()..sort();
-    final start = days[max(0, days.length - tradingDays)];
-    final base = closes.lastWhere(
-      (c) => !c.date.isAfter(start),
-      orElse: () => closes.first,
-    );
-    if (base == closes.last) return null;
-    return (closes.last.close / base.close - 1) * 100;
+    final base = closeAtStart(closes, start);
+    if (base == null || !closes.last.date.isAfter(start)) return null;
+    return (closes.last.close / base - 1) * 100;
   }
 
   /// [priceReturn] 加上顯示用的文字與顏色。

@@ -385,24 +385,26 @@ void main() {
       expect(find.text('0.0%'), findsWidgets);
     });
 
-    testWidgets('近1月報酬：停牌過的那檔跟別檔算同一段期間', (tester) async {
+    DailyPriceEntry row(String symbol, int day, double close) =>
+        DailyPriceEntry(
+          symbol: symbol,
+          date: defaultDate.add(Duration(days: day)),
+          close: close,
+        );
+
+    testWidgets('近1月、近3月報酬：停牌過的那檔跟別檔算同一段期間', (tester) async {
       widenViewport(tester);
-      DailyPriceEntry row(String symbol, int day, double close) =>
-          DailyPriceEntry(
-            symbol: symbol,
-            date: defaultDate.add(Duration(days: day)),
-            close: close,
-          );
       final state = ComparisonState(
         symbols: const ['2330', '1101'],
         priceHistoriesMap: {
-          // 25 個交易日；1101 停牌 18 天，停牌前更早曾經是 50
-          '2330': [for (var i = 0; i < 25; i++) row('2330', i, 600)],
+          // 65 個交易日；1101 停牌 18 天，停牌前更早曾經是 50、再早是 20
+          '2330': [for (var i = 0; i < 65; i++) row('2330', i, 600)],
           '1101': [
-            row('1101', 0, 50),
-            for (var i = 1; i < 5; i++) row('1101', i, 100),
-            row('1101', 23, 105),
-            row('1101', 24, 110),
+            for (var i = 0; i < 5; i++) row('1101', i, 20),
+            for (var i = 5; i < 42; i++) row('1101', i, 50),
+            for (var i = 42; i < 45; i++) row('1101', i, 100),
+            row('1101', 63, 105),
+            row('1101', 64, 110),
           ],
         },
       );
@@ -413,6 +415,46 @@ void main() {
 
       expect(find.text('+10.0%'), findsOneWidget, reason: '近1月');
       expect(find.text('+120.0%'), findsOneWidget, reason: '近3月');
+    });
+
+    testWidgets('剛上市不滿期間的：近1月、近3月寫「-」，不跟別檔比誰最好', (tester) async {
+      widenViewport(tester);
+      final state = ComparisonState(
+        symbols: const ['7867', '2330', '6599'],
+        priceHistoriesMap: {
+          // 上市 30 天、每天 +1；2330 有 65 天、從頭到尾只漲 6.4%；6599 上市 3 天
+          '7867': [for (var i = 35; i < 65; i++) row('7867', i, 65.0 + i)],
+          '2330': [for (var i = 0; i < 65; i++) row('2330', i, 1000.0 + i)],
+          '6599': [for (var i = 62; i < 65; i++) row('6599', i, 2.0 * i)],
+        },
+      );
+
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          scrollable(ComparisonTable(state: state)),
+          zhTranslations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      /// [label] 那一列標成最好（粗體）的是第幾檔
+      int bestOf(String label) {
+        final row = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(Row),
+        );
+        return [
+          for (final t in tester.widgetList<Text>(
+            find.descendant(of: row.first, matching: find.byType(Text)),
+          ))
+            t.style?.fontWeight,
+        ].skip(1).toList().indexOf(FontWeight.w700);
+      }
+
+      expect(valuesOf(tester, '近1月報酬'), ['+17.3%', '+1.8%', '-']);
+      expect(bestOf('近1月報酬'), 0);
+      expect(valuesOf(tester, '近3月報酬'), ['-', '+5.9%', '-']);
+      expect(bestOf('近3月報酬'), 1);
     });
 
     testWidgets('漲跌幅跟其他頁同一種算法：除權息用平盤價、前一天沒有成交也算得出來', (tester) async {

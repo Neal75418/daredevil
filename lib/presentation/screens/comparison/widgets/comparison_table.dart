@@ -280,8 +280,16 @@ class ComparisonTable extends StatelessWidget {
           shrinkToFit: true,
         ),
         _buildPriceChangeRow(brightness),
-        _buildReturnRow('comparison.metricReturn1M'.tr(), 20, brightness),
-        _buildReturnRow('comparison.metricReturn3M'.tr(), 60, brightness),
+        _buildReturnRow(
+          'comparison.metricReturn1M'.tr(),
+          ComparisonCalculator.oneMonthDays,
+          brightness,
+        ),
+        _buildReturnRow(
+          'comparison.metricReturn3M'.tr(),
+          ComparisonCalculator.threeMonthDays,
+          brightness,
+        ),
       ],
     );
   }

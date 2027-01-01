@@ -23,7 +23,7 @@ void main() {
     ) => ComparisonCalculator.calculatePriceReturn(
       {'2330': history},
       '2330',
-      5,
+      2,
       Brightness.light,
     );
 
@@ -80,8 +80,34 @@ void main() {
       expect(shown([50, 100, null, 105, 110], 3), '+10.0%');
     });
 
-    test('期間第一天沒有成交、之前也沒有收盤價：從第一個有收盤價的那天算起', () {
-      expect(shown([null, 100, 110], 3), '+10.0%');
+    test('期間第一天以前都沒有收盤價：算不出來，不拿比較短的期間來充數', () {
+      expect(shown([null, null, 100, 110], 3), '-');
+      expect(
+        shown([null, null, 100, 110], 3, missingRows: {0, 1}),
+        '-',
+        reason: '剛上市',
+      );
+    });
+
+    test('期間第一天剛好是上市第一天：算得出來', () {
+      expect(shown([null, 100, 105, 110], 3, missingRows: {0}), '+10.0%');
+    });
+
+    test('一起比的都剛上市、湊不滿這麼多個交易日：算不出來', () {
+      final listedTwoDays = {
+        for (final symbol in ['6599', '7762'])
+          symbol: [price(100, daysAgo: 1), price(110)],
+      };
+      String shownFor(int tradingDays) =>
+          ComparisonCalculator.calculatePriceReturn(
+            listedTwoDays,
+            '6599',
+            tradingDays,
+            Brightness.light,
+          ).display;
+
+      expect(shownFor(3), '-');
+      expect(shownFor(2), '+10.0%');
     });
 
     test('停牌過：期間照大家的交易日算，不拿停牌前更早的日子來湊筆數', () {
@@ -128,7 +154,7 @@ void main() {
     });
 
     test('收盤價是 0：當成沒有成交', () {
-      expect(shown([0, 100, 110], 3), '+10.0%');
+      expect(shown([100, 0, 105, 110], 3), '+10.0%');
       expect(shown([100, 110, 0], 3), '+10.0%');
     });
 

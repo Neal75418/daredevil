@@ -154,11 +154,11 @@ class RadarComparisonChart extends StatelessWidget {
   /// 價格表現：近 1 個月報酬率對應至 0-100（線性截斷）。
   /// -30% 以下 = 0，+30% 以上 = 100，0% = 50。
   double _pricePerformanceValue(String symbol) {
-    // 20 個交易日約 1 個月，跟比較表的「近1月報酬」同一個數字
+    // 跟比較表的「近1月報酬」同一個數字
     final returnPct = ComparisonCalculator.priceReturn(
       state.priceHistoriesMap,
       symbol,
-      20,
+      ComparisonCalculator.oneMonthDays,
     );
     if (returnPct == null) return 50;
 

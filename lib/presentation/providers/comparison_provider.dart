@@ -243,6 +243,11 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
     await _loadAllData(state.symbols);
   }
 
+  /// 價格載入幾天（日曆日），從最新的資料那天往回數。近3月報酬要 60 個交易日，
+  /// 而且起點那天沒成交或停牌時要往前找收盤價；90 天碰到春節只有 54 個交易日，
+  /// 120 天最少有 74 個。
+  static const _historyDays = 120;
+
   /// 載入指定股票的所有比較資料。
   ///
   /// 使用 generation token 防止舊載入覆蓋新狀態：
@@ -257,7 +262,7 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
     try {
       // horizon 固定 short（選擇器已於 2026-06 移除）。
       const loadHorizon = Horizon.short;
-      final dateCtx = DateContext.now(historyDays: 90);
+      final dateCtx = DateContext.now();
 
       // 使用資料庫最新價格日期，確保盤前/非交易日也能顯示上次分析結果
       final latestDataDate = await _db.getLatestDataDate();
@@ -269,7 +274,10 @@ class ComparisonNotifier extends Notifier<ComparisonState> {
       final coreData = await _cachedDb.loadStockListData(
         symbols: symbols,
         analysisDate: analysisDate,
-        historyStart: dateCtx.historyStart,
+        historyStart: DateContext.forDate(
+          analysisDate,
+          historyDays: _historyDays,
+        ).historyStart,
       );
 
       // 2. Additional data in parallel

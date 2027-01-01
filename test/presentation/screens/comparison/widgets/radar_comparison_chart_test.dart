@@ -139,9 +139,9 @@ void main() {
       final state = ComparisonState(
         symbols: const ['2330', '1101', '2317'],
         priceHistoriesMap: {
-          '2330': closes('2330', [100, 109, 112]),
-          '1101': closes('1101', [100, 112, null]),
-          '2317': closes('2317', [null, null, null]),
+          '2330': closes('2330', [for (var i = 0; i < 19; i++) 100, 112]),
+          '1101': closes('1101', [for (var i = 0; i < 18; i++) 100, 112, null]),
+          '2317': closes('2317', [for (var i = 0; i < 20; i++) null]),
         },
       );
 
@@ -151,6 +151,33 @@ void main() {
       // -30%～+30% 對應 0～100：+12% 是 70；沒有收盤價可算的放中間
       expect(chart.data.dataSets.map((set) => set.dataEntries[1].value), [
         closeTo(70, 1e-6),
+        closeTo(70, 1e-6),
+        50,
+      ]);
+    });
+
+    testWidgets('價格表現：剛上市不滿一個月的放中間，不拿上市至今的漲跌來比', (tester) async {
+      widenViewport(tester);
+      List<DailyPriceEntry> closes(String symbol, List<double> values) => [
+        for (final (i, close) in values.indexed)
+          DailyPriceEntry(
+            symbol: symbol,
+            date: defaultDate.subtract(Duration(days: values.length - i)),
+            close: close,
+          ),
+      ];
+      final state = ComparisonState(
+        symbols: const ['2330', '6599'],
+        priceHistoriesMap: {
+          '2330': closes('2330', [for (var i = 0; i < 19; i++) 100, 112]),
+          '6599': closes('6599', [100, 130]),
+        },
+      );
+
+      await tester.pumpWidget(buildTestApp(RadarComparisonChart(state: state)));
+
+      final chart = tester.widget<RadarChart>(find.byType(RadarChart));
+      expect(chart.data.dataSets.map((set) => set.dataEntries[1].value), [
         closeTo(70, 1e-6),
         50,
       ]);
