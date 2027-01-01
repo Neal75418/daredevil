@@ -48,6 +48,8 @@ class ChipAnomaly {
     required this.stockName,
     required this.market,
     this.keyValue,
+    this.shares,
+    this.filings,
     this.netDirection,
   });
 
@@ -57,8 +59,16 @@ class ChipAnomaly {
   final String stockName;
   final String market;
 
-  /// 關鍵數值（如質押率、張數等）
+  /// 關鍵數值（質押率、融券倍數、持股上限的占比）；關鍵數值是股數的異動改放
+  /// [shares]
   final String? keyValue;
+
+  /// 股數，畫面換算成張：法人集中買賣是淨額（賣超為負），內部人轉讓是窗內
+  /// 所有申報人合計（0＝申報時還沒確定股數）
+  final double? shares;
+
+  /// 內部人轉讓的申報筆數。多位內部人同期申報跟一人申報意義不同，畫面寫出來
+  final int? filings;
 
   /// 買賣方向（> 0 買超、< 0 賣超）。只有帶方向的異動（法人集中買賣）有值：
   /// 畫面依它套漲跌色；其餘（質押率、融券倍數、持股上限、轉讓張數）是風險
@@ -248,7 +258,7 @@ class ChipAnomalyService {
 
   /// 內部人轉讓：近 [ChipAnomalyParams.insiderTransferLookbackDays] 天內有申報轉讓記錄
   ///
-  /// 每檔一列，股數為窗內所有內部人**合計**（多位申報時 keyValue 附註筆數）。
+  /// 每檔一列，股數為窗內所有內部人**合計**，另附申報筆數。
   Future<List<ChipAnomaly>> _detectInsiderTransfers(DateTime date) async {
     final since = date.subtract(
       const Duration(days: ChipAnomalyParams.insiderTransferLookbackDays),
@@ -284,7 +294,8 @@ class ChipAnomalyService {
         symbol: row.read<String>('symbol'),
         stockName: row.read<String>('name'),
         market: row.read<String>('market'),
-        keyValue: _formatInsiderShares(shares, filings: filings),
+        shares: shares.toDouble(),
+        filings: filings,
       );
     }).toList();
   }
@@ -436,16 +447,13 @@ class ChipAnomalyService {
     }
 
     return candidates.where((c) => isTradeable(c.symbol)).map((c) {
-      final isBuy = c.totalNet > 0;
-      // DB 以「股」為單位，除以 1000 轉換為「張」後格式化
-      final formatted = _formatSheets(c.totalNet.abs() / 1000);
       return ChipAnomaly(
         type: ChipAnomalyType.institutionalSurge,
         severity: ChipSeverity.high,
         symbol: c.symbol,
         stockName: c.name,
         market: c.market,
-        keyValue: '${isBuy ? '+' : '-'}$formatted',
+        shares: c.totalNet,
         netDirection: c.totalNet,
       );
     }).toList();
@@ -565,33 +573,3 @@ class ChipAnomalyService {
     ];
   }
 }
-
-/// 格式化張數（top-level，與 widget 層 _formatAmount 風格一致）
-String _formatSheets(double value) {
-  final absVal = value.abs();
-  if (absVal >= 10000) {
-    return '${(absVal / 10000).toStringAsFixed(1)}萬張';
-  }
-  return '${absVal.toStringAsFixed(0)}張';
-}
-
-/// 格式化內部人轉讓股數（股 → 張）
-///
-/// - shares == 0：申報尚未確定股數，使用 [kZeroInsiderTransfer] 哨兵值
-/// - shares 1–999：不足一張，顯示 `<1張`（避免四捨五入誤判為零）
-/// - shares ≥ 1000：正常換算為張數
-String _formatInsiderShares(int shares, {int filings = 1}) {
-  final base = shares == 0
-      ? kZeroInsiderTransfer
-      : shares < 1000
-      ? '<1張'
-      : '${shares ~/ 1000}張';
-  // 多位內部人同期申報 ≠ 一人申報，筆數本身就是訊號強度的一部分。
-  // 版面安全：同列的股名是 Expanded + ellipsis，值變長只擠壓股名。
-  return filings > 1 ? '$base（$filings 筆）' : base;
-}
-
-/// 內部人轉讓「股數為零」的哨兵值
-///
-/// 由 service 產生、widget 消費，集中定義避免跨層硬編碼字串比對。
-const kZeroInsiderTransfer = '0張';

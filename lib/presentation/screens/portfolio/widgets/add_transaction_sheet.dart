@@ -303,7 +303,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                   suffixIcon: const Icon(Icons.calendar_today),
                 ),
                 child: Text(switch (_date) {
-                  final date? => DateFormat('yyyy-MM-dd').format(date),
+                  final date? => DateFormat('yyyy/MM/dd').format(date),
                   null => 'portfolio.adjustDatePlaceholder'.tr(),
                 }),
               ),

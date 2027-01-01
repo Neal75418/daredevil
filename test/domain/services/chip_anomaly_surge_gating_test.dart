@@ -421,11 +421,7 @@ void main() {
 
       final rows = await insiderRows();
 
-      expect(
-        rows.single.keyValue,
-        contains('185張'),
-        reason: '顯示最大單筆等於低報 45.9%',
-      );
+      expect(rows.single.shares, 185000, reason: '顯示最大單筆等於低報 45.9%');
     });
 
     test('多筆時標示筆數（集體申報與單人申報是不同強度的訊號）', () async {
@@ -436,14 +432,16 @@ void main() {
         (who: '陳英毅', shares: 35000),
       ]);
 
-      expect((await insiderRows()).single.keyValue, '185張（3 筆）');
+      expect((await insiderRows()).single.filings, 3);
     });
 
-    test('單筆維持原格式（不得因此改動既有 4 個格式化測試的預期）', () async {
+    test('單筆申報：筆數是 1', () async {
       await addStock('8155', '博智', market: 'TPEx');
       await addTransfers('8155', [(who: '張義德', shares: 50000)]);
 
-      expect((await insiderRows()).single.keyValue, '50張');
+      final row = (await insiderRows()).single;
+      expect(row.shares, 50000);
+      expect(row.filings, 1);
     });
 
     test('🚨 跨檔排名依合計值（2 筆中量須勝過 1 筆小量）', () async {
@@ -464,17 +462,14 @@ void main() {
       );
     });
 
-    test('全部申報皆 0 股時仍走零股哨兵', () async {
+    test('全部申報皆 0 股時合計是 0，不是沒有資料', () async {
       await addStock('9003', '零股申報', market: 'TPEx');
       await addTransfers('9003', [
         (who: '甲', shares: 0),
         (who: '乙', shares: 0),
       ]);
 
-      expect(
-        (await insiderRows()).single.keyValue,
-        contains(kZeroInsiderTransfer),
-      );
+      expect((await insiderRows()).single.shares, 0);
     });
   });
 }

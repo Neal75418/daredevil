@@ -9,7 +9,7 @@ import 'package:daredevil/core/theme/color_contrast.dart';
 import 'package:daredevil/core/utils/price_limit.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
-import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_state.dart';
@@ -510,6 +510,39 @@ void main() {
       expect(find.textContaining('stockDetail.data'), findsNothing);
       expect(find.textContaining(formatLots(5678, en)), findsOneWidget);
     });
+
+    for (final (name, live, shares, shown) in [
+      ('即時報價還沒有量:不拿盤後的量頂替', (open: 100.0, lots: null), 1234000.0, '-'),
+      ('即時只有量', (open: null, lots: 5678), null, formatLots(5678, en)),
+      ('盤後只有量', null, 1234000.0, formatLots(1234, en)),
+    ]) {
+      testWidgets('成交量:$name', (tester) async {
+        await tester.pumpWidget(
+          buildTestApp(
+            StockDetailHeader(
+              data: StockHeaderData(
+                stockName: '台積電',
+                latestClose: 100,
+                priceChange: 1,
+                volumeShares: shares,
+              ),
+              symbol: '2330',
+              live: live == null
+                  ? null
+                  : StockHeaderLive(
+                      price: 103,
+                      changePercent: 3,
+                      change: 3,
+                      statusText: 'liveQuote.quoteTime',
+                      open: live.open,
+                      volumeLots: live.lots,
+                    ),
+            ),
+          ),
+        );
+        expect(find.text('stockDetail.volume $shown'), findsOneWidget);
+      });
+    }
 
     testWidgets('漲停鎖 → 徽章', (tester) async {
       await tester.pumpWidget(

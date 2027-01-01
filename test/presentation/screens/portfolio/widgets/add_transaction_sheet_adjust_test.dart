@@ -489,7 +489,7 @@ void main() {
       );
 
       expect(find.byType(SegmentedButton<TransactionType>), findsNothing);
-      expect(find.text('2026-11-02'), findsOneWidget);
+      expect(find.text('2026/11/02'), findsOneWidget);
       expect(textOf(tester, sharesLabel), '4000');
       expect(textOf(tester, refundLabel), '1000');
 
@@ -522,7 +522,7 @@ void main() {
       );
       await pickDay(tester, 16);
 
-      expect(find.text('2026-11-16'), findsOneWidget);
+      expect(find.text('2026/11/16'), findsOneWidget);
       expect(
         find.text("Held 1,000 shares before this day's trades"),
         findsOneWidget,

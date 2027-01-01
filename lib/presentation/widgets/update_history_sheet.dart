@@ -166,7 +166,7 @@ class _UpdateRunTile extends StatelessWidget {
     final status = _UpdateRunStatus.fromString(row.status);
     final duration = row.finishedAt?.difference(row.startedAt);
 
-    final dateStr = _formatRunDate(context, row.startedAt);
+    final dateStr = _formatRunDate(row.startedAt);
     final durationStr = _formatDuration(duration);
 
     final hasMessage = row.message != null && row.message!.isNotEmpty;
@@ -236,20 +236,13 @@ class _UpdateRunTile extends StatelessWidget {
   }
 }
 
-/// 跨年補年份、locale-aware 的日期格式
-///
-/// - 今年內：`MMMd HH:mm` 例 `Jun 23 15:30` / `6月23日 15:30`
-/// - 跨年：補上年份 `MMM y HH:mm`
-/// - 使用 [context.locale]（easy_localization），自動跟 app 設定一致
-String _formatRunDate(BuildContext context, DateTime startedAt) {
+/// 今年的寫 `6/23 15:30`，不是今年的補年份 `2026/06/23 15:30`
+String _formatRunDate(DateTime startedAt) {
   final local = startedAt.toLocal();
-  final now = DeviceTime.now();
-  final localeName = context.locale.toString();
-  final dateFmt = local.year == now.year
-      ? DateFormat.MMMd(localeName)
-      : DateFormat.yMMMd(localeName);
-  final timeFmt = DateFormat.Hm(localeName);
-  return '${dateFmt.format(local)} ${timeFmt.format(local)}';
+  final isThisYear = local.year == DeviceTime.now().year;
+  return DateFormat(
+    isThisYear ? 'M/d HH:mm' : 'yyyy/MM/dd HH:mm',
+  ).format(local);
 }
 
 /// 時長格式化 — 對負值（時鐘漂移）跟長值（> 60s）友善

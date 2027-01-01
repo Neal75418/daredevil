@@ -7,8 +7,10 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/insider_shares.dart';
-import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/core/utils/taiwan_date_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
+import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_as_of.dart';
@@ -228,7 +230,11 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
           child: MetricCard(
             label: 'stockDetail.insiderChange'.tr(),
             value: change != null
-                ? formatSharesChange(change, Localizations.localeOf(context))
+                ? formatSharesAsLots(
+                    change,
+                    Localizations.localeOf(context),
+                    signed: true,
+                  )
                 : '-',
             icon: _getChangeIcon(change),
             accentColor: _getChangeColor(context, change),
@@ -266,6 +272,9 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     List<InsiderHoldingEntry> holdings,
   ) {
     final theme = Theme.of(context);
+    final showROCYear = ref.watch(
+      settingsProvider.select((s) => s.showROCYear),
+    );
 
     // 取最近 N 筆（已依日期降冪排序）
     final displayData = holdings.take(_kMaxDisplayMonths).toList();
@@ -363,7 +372,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     Expanded(
                       flex: 3,
                       child: buildFigure(
-                        _formatDataMonth(holding),
+                        _formatDataMonth(holding, showROCYear: showROCYear),
                         alignment: Alignment.centerLeft,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: index == 0
@@ -453,7 +462,11 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
           borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
         ),
         child: buildFigure(
-          formatSharesChange(change, Localizations.localeOf(context)),
+          formatSharesAsLots(
+            change,
+            Localizations.localeOf(context),
+            signed: true,
+          ),
           style: TextStyle(
             fontSize: DesignTokens.fontSizeSm,
             fontWeight: isSignificant ? FontWeight.bold : FontWeight.w500,
@@ -519,8 +532,8 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                         Text(
                           'stockDetail.transferSharesLabel'.tr(
                             args: [
-                              LocalizedNumberFormat.compact(
-                                t.transferShares.toDouble(),
+                              formatSharesAsLots(
+                                t.transferShares,
                                 Localizations.localeOf(context),
                               ),
                             ],
@@ -581,9 +594,16 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
     );
   }
 
-  /// 資料月份（例 `2026/09`），不是出表日期
-  String _formatDataMonth(InsiderHoldingEntry holding) {
-    return '${holding.dataYear}/${holding.dataMonth.toString().padLeft(2, '0')}';
+  /// 資料月份（例 `115/09`，年份依「民國年顯示」設定），不是出表日期
+  String _formatDataMonth(
+    InsiderHoldingEntry holding, {
+    required bool showROCYear,
+  }) {
+    final year = TaiwanDateFormatter.displayYear(
+      holding.dataYear,
+      roc: showROCYear,
+    );
+    return '$year/${holding.dataMonth.toString().padLeft(2, '0')}';
   }
 
   String _formatFullDate(DateTime date) {

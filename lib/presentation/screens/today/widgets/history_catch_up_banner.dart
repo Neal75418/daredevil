@@ -152,7 +152,7 @@ class HistoryCatchUpBanner extends StatelessWidget {
     return switch (state.stage) {
       null => 'today.catchUp.starting'.tr(),
       HistoryCatchUpStage.prices when day != null => 'today.catchUp.prices'.tr(
-        namedArgs: {'date': '${day.year}/${day.month}/${day.day}'},
+        namedArgs: {'date': DateFormat('yyyy/MM/dd').format(day)},
       ),
       HistoryCatchUpStage.prices => 'today.catchUp.starting'.tr(),
       HistoryCatchUpStage.recentDividends ||

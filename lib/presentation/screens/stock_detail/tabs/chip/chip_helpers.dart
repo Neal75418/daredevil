@@ -1,16 +1,15 @@
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
-import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 
 export 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart'
     show buildEmptyState, buildFigure;
 
-/// 籌碼 Tab 各區塊共用的輔助 Widget 與格式化工具。
+/// 籌碼 Tab 各區塊共用的輔助 Widget。
 
-/// 法人淨額摘要卡。
+/// 法人淨額摘要卡。[value] 的單位是股。
 ///
 /// 圖示不再吃呼叫端傳入的法人分類色——法人色移除後三張卡片一律傳
 /// `CategoryColors.neutral`（`#A1A1AA`），對本卡片底色
@@ -30,7 +29,7 @@ Widget buildSummaryCard(
   IconData icon,
 ) {
   final theme = Theme.of(context);
-  // 平盤（0）著中性色，不得著漲跌方向色（與 formatNet 的「0」文字一致）。
+  // 平盤（0）著中性色，不得著漲跌方向色（與顯示的「0張」一致）。
   // 走 getPriceColor 而非自行 switch：淺色主題才拿得到較深的下跌綠與平盤灰。
   final valueColor = AppTheme.getPriceColor(value, theme.brightness);
 
@@ -62,7 +61,11 @@ Widget buildSummaryCard(
         ),
         const SizedBox(height: DesignTokens.spacing6),
         Text(
-          formatNet(value, Localizations.localeOf(context)),
+          formatSharesAsLots(
+            value,
+            Localizations.localeOf(context),
+            signed: true,
+          ),
           style: theme.textTheme.titleSmall?.copyWith(
             fontWeight: FontWeight.bold,
             color: valueColor,
@@ -139,12 +142,13 @@ Widget buildDataRow(
   );
 }
 
+/// 法人淨額。[value] 的單位是股。
 Widget buildNetValue(BuildContext context, double value) {
   // 平盤（0）著中性色，不得著漲跌方向色
   final color = AppTheme.getPriceColor(value, Theme.of(context).brightness);
 
   return Text(
-    formatNet(value, Localizations.localeOf(context)),
+    formatSharesAsLots(value, Localizations.localeOf(context), signed: true),
     textAlign: TextAlign.end,
     style: TextStyle(
       fontSize: DesignTokens.fontSizeSm,
@@ -152,43 +156,4 @@ Widget buildNetValue(BuildContext context, double value) {
       color: color,
     ),
   );
-}
-
-/// 格式化張數，依量級自動升階：中文 萬張/千張/張，其他語系走
-/// [LocalizedNumberFormat.compact]（K/M…）。
-///
-/// 核心輔助函式，供 [formatNet]、[formatBalance] 及成交量格式化使用。
-String formatLots(double lots, Locale locale) {
-  final unit = 'stockDetail.unitShares'.tr();
-  if (!LocalizedNumberFormat.usesChineseUnits(locale)) {
-    return '${LocalizedNumberFormat.compact(lots, locale)}$unit';
-  }
-  if (lots >= 10000) {
-    return '${(lots / 10000).toStringAsFixed(1)}萬$unit';
-  } else if (lots >= 1000) {
-    return '${(lots / 1000).toStringAsFixed(1)}千$unit';
-  }
-  return '${lots.toStringAsFixed(0)}$unit';
-}
-
-/// 格式化淨值，自動加正負號並轉換為張數單位。
-/// 平盤（0）不帶符號（顯示「0」而非「+0」）。
-String formatNet(double value, Locale locale) {
-  final prefix = value > 0 ? '+' : (value < 0 ? '-' : '');
-  final lots = value.abs() / 1000;
-  if (lots < 1) return '${value > 0 ? '+' : ''}${value.toStringAsFixed(0)}';
-  return '$prefix${formatLots(lots, locale)}';
-}
-
-/// 格式化餘額（已為張數單位）
-String formatBalance(double value, Locale locale) => formatLots(value, locale);
-
-/// 格式化董監持股增減。[shares] 的單位是「股」：滿 1 張（1,000 股）換算成
-/// 張、依量級升階（同 [formatLots]），不到 1 張顯示股數。平盤（0）不帶 `+`。
-String formatSharesChange(double shares, Locale locale) {
-  final sign = shares > 0 ? '+' : (shares < 0 ? '-' : '');
-  final lots = shares.abs() / 1000;
-  if (lots >= 1) return '$sign${formatLots(lots, locale)}';
-  return '$sign${shares.abs().toStringAsFixed(0)}'
-      '${'stockDetail.unitOddShares'.tr()}';
 }

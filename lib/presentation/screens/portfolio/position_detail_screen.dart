@@ -561,7 +561,7 @@ class _TransactionRow extends StatelessWidget {
               SizedBox(
                 width: 80,
                 child: Text(
-                  DateFormat('yyyy-MM-dd').format(tx.date),
+                  DateFormat('yyyy/MM/dd').format(tx.date),
                   style: theme.textTheme.bodySmall,
                 ),
               ),

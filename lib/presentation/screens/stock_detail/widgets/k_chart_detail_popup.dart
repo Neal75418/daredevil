@@ -5,7 +5,7 @@ import 'package:k_chart_plus/k_chart_plus.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
-import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 
 /// 長按 K 棒時顯示的詳情浮層。
 ///
@@ -79,10 +79,7 @@ class KChartDetailPopup extends StatelessWidget {
           _row(
             theme,
             'stockDetail.volume'.tr(),
-            LocalizedNumberFormat.compact(
-              entity.vol,
-              Localizations.localeOf(context),
-            ),
+            formatSharesAsLots(entity.vol, Localizations.localeOf(context)),
           ),
         ],
       ),

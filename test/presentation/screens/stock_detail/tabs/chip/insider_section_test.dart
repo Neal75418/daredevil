@@ -5,7 +5,7 @@ import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
-import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/insider_section.dart';
 
 import '../../../../../helpers/widget_test_helpers.dart';
@@ -149,7 +149,9 @@ void main() {
       );
 
       expect(
-        find.text(formatSharesChange(-12000, const Locale('en', 'US'))),
+        find.text(
+          formatSharesAsLots(-12000, const Locale('en', 'US'), signed: true),
+        ),
         findsOneWidget,
       );
     });
@@ -177,8 +179,14 @@ void main() {
       );
 
       const locale = Locale('en', 'US');
-      expect(find.text(formatSharesChange(3000, locale)), findsOneWidget);
-      expect(find.text(formatSharesChange(-12000, locale)), findsNothing);
+      expect(
+        find.text(formatSharesAsLots(3000, locale, signed: true)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(formatSharesAsLots(-12000, locale, signed: true)),
+        findsNothing,
+      );
     });
   });
 

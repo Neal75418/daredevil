@@ -61,8 +61,8 @@ void main() {
     expect(find.text('+500股'), findsOneWidget);
   });
 
-  testWidgets('+5,505,803 股 → +5.5千張', (tester) async {
+  testWidgets('+5,505,803 股 → +5,506張', (tester) async {
     await pumpWithChange(tester, 5505803);
-    expect(find.text('+5.5千張'), findsOneWidget);
+    expect(find.text('+5,506張'), findsOneWidget);
   });
 }

@@ -38,7 +38,7 @@ class EventRepository {
 
   final AppClock _clock;
 
-  static final _dateFormat = DateFormat('yyyy-MM-dd');
+  static final _dateFormat = DateFormat('yyyy/MM/dd');
 
   /// 每千股配股最多一位小數，整數不帶小數點（來源的精度）
   static final _sharesFormat = NumberFormat('0.#');

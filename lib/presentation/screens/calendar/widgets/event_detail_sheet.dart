@@ -189,7 +189,7 @@ class _EventDetailSheetState extends ConsumerState<EventDetailSheet> {
               const SizedBox(width: DesignTokens.spacing6),
               Text(
                 DateFormat(
-                  'yyyy-MM-dd (E)',
+                  'yyyy/MM/dd (E)',
                   context.locale.toString(),
                 ).format(event.eventDate),
                 style: theme.textTheme.bodyMedium?.copyWith(

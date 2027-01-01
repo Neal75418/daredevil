@@ -5,6 +5,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 
 /// 比較表的純計算工具。
 ///
@@ -139,12 +140,13 @@ abstract final class ComparisonCalculator {
   }
 
   /// 使用 [getNet] 存取器，彙總最近 [institutionalNetDays] 個交易日的法人買賣超，
-  /// 回傳格式化顯示值（以張為單位，即 /1000）、原始合計值（股）及對應顏色。
+  /// 回傳格式化顯示值（以張為單位、單位寫在區塊標題）、原始合計值（股）及對應顏色。
   static ({String display, double? numeric, Color? color})
   aggregateInstitutionalNet(
     List<DailyInstitutionalEntry>? entries,
     double Function(DailyInstitutionalEntry) getNet,
     Brightness brightness,
+    Locale locale,
   ) {
     if (entries == null || entries.isEmpty) {
       return (display: '-', numeric: null, color: null);
@@ -157,7 +159,7 @@ abstract final class ComparisonCalculator {
 
     final lots = (total / 1000).round();
     // 顯示以「張」為單位；配色須與捨入後張數一致（<500 股顯示 0 張即中性）
-    final display = '${lots > 0 ? "+" : ""}$lots';
+    final display = formatLotsNumber(lots, locale, signed: true);
     final color = lots == 0
         ? null
         : AppTheme.getPriceColor(lots.toDouble(), brightness);

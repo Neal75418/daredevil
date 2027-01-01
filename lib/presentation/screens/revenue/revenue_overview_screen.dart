@@ -11,9 +11,11 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/theme/breakpoints.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/core/utils/taiwan_date_formatter.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/dao/revenue_dao.dart';
 import 'package:daredevil/presentation/providers/revenue_overview_provider.dart';
+import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
@@ -52,6 +54,9 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
     );
     final theme = Theme.of(context);
     final overview = state.overview;
+    final showROCYear = ref.watch(
+      settingsProvider.select((s) => s.showROCYear),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -63,7 +68,8 @@ class _RevenueOverviewScreenState extends ConsumerState<RevenueOverviewScreen> {
               Text(
                 'revenueOverview.monthLabel'.tr(
                   namedArgs: {
-                    'year': '${overview.year}',
+                    'year':
+                        '${TaiwanDateFormatter.displayYear(overview.year, roc: showROCYear)}',
                     'month': '${overview.month}',
                   },
                 ),

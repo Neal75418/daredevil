@@ -345,68 +345,32 @@ void main() {
         );
       });
 
-      test('transferShares = 0 回傳 kZeroInsiderTransfer（"0張"）', () async {
-        await db.insertInsiderTransfers([
-          InsiderTransferCompanion.insert(
-            symbol: '2330',
-            reportDate: today,
-            identity: '董事',
-            name: '測試人',
-            transferMethod: '一般',
-            transferShares: 0,
-            currentHolding: 1000000,
-          ),
-        ]);
+      for (final shares in [0, 500, 5000]) {
+        test('申報 $shares 股：股數原樣帶出，由畫面換算成張', () async {
+          await db.insertInsiderTransfers([
+            InsiderTransferCompanion.insert(
+              symbol: '2330',
+              reportDate: today,
+              identity: '董事',
+              name: '測試人',
+              transferMethod: '一般',
+              transferShares: shares,
+              currentHolding: 1000000,
+            ),
+          ]);
 
-        final result = (await service.detectAnomaliesByMarket(today)).byMarket;
-        final anomaly = result['TWSE']!.firstWhere(
-          (a) => a.type == ChipAnomalyType.insiderTransfer,
-        );
+          final result = (await service.detectAnomaliesByMarket(
+            today,
+          )).byMarket;
+          final anomaly = result['TWSE']!.firstWhere(
+            (a) => a.type == ChipAnomalyType.insiderTransfer,
+          );
 
-        expect(anomaly.keyValue, kZeroInsiderTransfer);
-      });
-
-      test('transferShares 1–999 顯示 "<1張"（不四捨五入為零）', () async {
-        await db.insertInsiderTransfers([
-          InsiderTransferCompanion.insert(
-            symbol: '2330',
-            reportDate: today,
-            identity: '董事',
-            name: '測試人',
-            transferMethod: '一般',
-            transferShares: 500,
-            currentHolding: 1000000,
-          ),
-        ]);
-
-        final result = (await service.detectAnomaliesByMarket(today)).byMarket;
-        final anomaly = result['TWSE']!.firstWhere(
-          (a) => a.type == ChipAnomalyType.insiderTransfer,
-        );
-
-        expect(anomaly.keyValue, '<1張');
-      });
-
-      test('transferShares >= 1000 以張數顯示（股 / 1000）', () async {
-        await db.insertInsiderTransfers([
-          InsiderTransferCompanion.insert(
-            symbol: '2330',
-            reportDate: today,
-            identity: '董事',
-            name: '測試人',
-            transferMethod: '一般',
-            transferShares: 5000, // 5 張
-            currentHolding: 1000000,
-          ),
-        ]);
-
-        final result = (await service.detectAnomaliesByMarket(today)).byMarket;
-        final anomaly = result['TWSE']!.firstWhere(
-          (a) => a.type == ChipAnomalyType.insiderTransfer,
-        );
-
-        expect(anomaly.keyValue, '5張');
-      });
+          expect(anomaly.shares, shares);
+          expect(anomaly.filings, 1);
+          expect(anomaly.netDirection, isNull, reason: '轉讓沒有買賣方向');
+        });
+      }
     });
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -749,7 +713,7 @@ void main() {
           (a) => a.type == ChipAnomalyType.institutionalSurge,
         );
 
-        expect(anomaly.keyValue, startsWith('+'));
+        expect(anomaly.shares, 6000000);
         // 畫面依方向上色（買超紅、賣超綠），不依嚴重度
         expect(anomaly.netDirection, greaterThan(0));
       });
@@ -762,21 +726,8 @@ void main() {
           (a) => a.type == ChipAnomalyType.institutionalSurge,
         );
 
-        expect(anomaly.keyValue, startsWith('-'));
+        expect(anomaly.shares, -6000000);
         expect(anomaly.netDirection, lessThan(0));
-      });
-
-      test('keyValue 以張為單位（÷ 1000），非以股為單位', () async {
-        // 6,000,000 股 = 6,000 張，不應顯示 6000000
-        await insertInstitutionalData(todayNet: 6000000.0);
-
-        final result = (await service.detectAnomaliesByMarket(today)).byMarket;
-        final anomaly = result['TWSE']!.firstWhere(
-          (a) => a.type == ChipAnomalyType.institutionalSurge,
-        );
-
-        expect(anomaly.keyValue, contains('6000張'));
-        expect(anomaly.keyValue, isNot(contains('6000000')));
       });
 
       test('歷史筆數不足 10 筆時不觸發（HAVING COUNT(*) >= 10）', () async {

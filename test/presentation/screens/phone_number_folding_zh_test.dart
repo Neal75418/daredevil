@@ -6,16 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:daredevil/core/constants/market_index_names.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/domain/services/dividend_summary.dart';
+import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_tab.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/insider_tab.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/technical_tab.dart';
 import 'package:daredevil/presentation/widgets/market_dashboard/hero_index_section.dart';
+import 'package:daredevil/presentation/widgets/market_dashboard/margin_compact_row.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
 import 'package:daredevil/presentation/widgets/revenue_yoy_histogram.dart';
 
@@ -125,11 +126,11 @@ class _Page {
 final _pages = [
   const _Page('基本面', FundamentalsTab(symbol: '2330'), _ordinary, _extreme),
   const _Page('董監', InsiderTab(symbol: '2330'), [
-    '2026/11',
+    '115/11',
     '34.9%',
     '12.3%',
     '+13.6萬張',
-    '-5.0千張',
+    '-5,000張',
   ], []),
   const _Page('技術', TechnicalTab(symbol: '2330'), [
     '1M',
@@ -319,6 +320,33 @@ void main() {
     }
   }
 
+  for (final width in [320.0, 360.0]) {
+    testWidgets('大盤融資融券、寬 $width：張數不折行，單位不會被拆到下一行', (tester) async {
+      await pumpPhone(
+        tester,
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 48),
+          child: MarginCompactRow(
+            data: MarginTradingTotals(
+              marginChange: -305000,
+              marginBalance: 5819000,
+              shortChange: 3018,
+              shortBalance: 149000,
+            ),
+          ),
+        ),
+        width: width,
+      );
+
+      for (final text in ['-30.5萬張', '餘額 581.9萬張', '+3,018張', '餘額 14.9萬張']) {
+        expectOneLine(tester, text);
+      }
+      if (width >= 360) {
+        expect(shownScale(paragraphs(tester, '+3,018張').single), 1);
+      }
+    });
+  }
+
   for (final (showROCYear, years, average) in [
     (true, ['115/11', '115', '114', '113', '112', '111', '110'], '113 起 2 年平均'),
     (
@@ -394,7 +422,7 @@ void main() {
   testWidgets('董監：數字對齊各欄的標題', (tester) async {
     await pumpPhone(tester, const InsiderTab(symbol: '2330'), width: 360);
 
-    expectAligned(tester, '月份', '2026/11', left: true);
+    expectAligned(tester, '月份', '115/11', left: true);
     expectAligned(tester, '持股%', '34.9%');
     expectAligned(tester, '質押%', '12.3%');
     expectAligned(tester, '變化', '+13.6萬張', inset: 6);

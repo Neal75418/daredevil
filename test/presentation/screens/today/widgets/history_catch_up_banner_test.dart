@@ -68,7 +68,7 @@ void main() {
       tester,
       running(stage: HistoryCatchUpStage.prices, day: DateTime(2026, 3, 2)),
     );
-    expect(find.text('正在補過去的行情，補到 2026/3/2'), findsOneWidget);
+    expect(find.text('正在補過去的行情，補到 2026/03/02'), findsOneWidget);
     final minutes = _work(60).timeLeft.inMinutes;
     expect(minutes, greaterThan(1));
     expect(find.textContaining('還要約 $minutes 分鐘'), findsOneWidget);

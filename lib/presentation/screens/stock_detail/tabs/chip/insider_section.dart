@@ -6,6 +6,7 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
@@ -133,9 +134,10 @@ class InsiderSection extends StatelessWidget {
                 Text(
                   sharesChange == null
                       ? '-'
-                      : formatSharesChange(
+                      : formatSharesAsLots(
                           sharesChange,
                           Localizations.localeOf(context),
+                          signed: true,
                         ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,

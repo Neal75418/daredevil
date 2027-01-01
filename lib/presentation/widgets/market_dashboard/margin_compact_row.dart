@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/domain/services/market_reading_service.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/providers/market_overview_provider.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
-import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart'
+    show buildFigure;
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
 import 'package:daredevil/presentation/widgets/market_dashboard/market_reading_line.dart';
 
@@ -188,8 +190,13 @@ class _MarginItem extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: DesignTokens.spacing2),
-                Text(
-                  formatMarginSheets(change, Localizations.localeOf(context)),
+                buildFigure(
+                  formatLots(
+                    change,
+                    Localizations.localeOf(context),
+                    signed: true,
+                  ),
+                  alignment: Alignment.centerLeft,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: color,
                     fontWeight: FontWeight.w700,
@@ -198,8 +205,9 @@ class _MarginItem extends StatelessWidget {
                 ),
                 if (balance != 0) ...[
                   const SizedBox(height: 1),
-                  Text(
-                    '${'marketOverview.balance'.tr()} ${formatMarginBalance(balance, Localizations.localeOf(context))}',
+                  buildFigure(
+                    '${'marketOverview.balance'.tr()} ${formatLots(balance, Localizations.localeOf(context))}',
+                    alignment: Alignment.centerLeft,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                       fontSize: DesignTokens.fontSizeXs,
@@ -223,41 +231,4 @@ class _MarginItem extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 格式化增減張數：中文大數字用「萬張」，其他語系走
-/// [LocalizedNumberFormat.compact]。
-@visibleForTesting
-String formatMarginSheets(double value, Locale locale) {
-  final absVal = value.abs();
-  final sign = value > 0
-      ? '+'
-      : value < 0
-      ? '-'
-      : '';
-  if (!LocalizedNumberFormat.usesChineseUnits(locale)) {
-    return '$sign${LocalizedNumberFormat.compact(absVal, locale)}'
-        '${'stockDetail.unitShares'.tr()}';
-  }
-
-  if (absVal >= 10000) {
-    return '$sign${(absVal / 10000).toStringAsFixed(1)} 萬張';
-  }
-  return '$sign${NumberFormat('#,##0').format(absVal)} 張';
-}
-
-/// 格式化餘額：中文 萬張/億張，其他語系走 [LocalizedNumberFormat.compact]。
-@visibleForTesting
-String formatMarginBalance(double value, Locale locale) {
-  final absVal = value.abs();
-  if (!LocalizedNumberFormat.usesChineseUnits(locale)) {
-    return '${LocalizedNumberFormat.compact(absVal, locale)}'
-        '${'stockDetail.unitShares'.tr()}';
-  }
-  if (absVal >= 1e8) {
-    return '${(absVal / 1e8).toStringAsFixed(1)} 億張';
-  } else if (absVal >= 10000) {
-    return '${(absVal / 10000).toStringAsFixed(1)} 萬張';
-  }
-  return '${NumberFormat('#,##0').format(absVal)} 張';
 }

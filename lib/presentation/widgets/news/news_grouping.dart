@@ -1,3 +1,5 @@
+import 'package:easy_localization/easy_localization.dart' show DateFormat;
+
 import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -59,10 +61,7 @@ List<NewsSection> groupNewsByDay(List<NewsItemEntry> news, DateTime now) {
 
 /// 預覽的完整時間（本地時間）
 String formatNewsFullTime(DateTime publishedAt) {
-  final dt = publishedAt.toLocal();
-  return '${dt.year}/${dt.month}/${dt.day} '
-      '${dt.hour.toString().padLeft(2, '0')}:'
-      '${dt.minute.toString().padLeft(2, '0')}';
+  return DateFormat('yyyy/MM/dd HH:mm').format(publishedAt.toLocal());
 }
 
 DateTime _localDay(DateTime at) {

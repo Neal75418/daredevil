@@ -68,7 +68,7 @@ void main() {
         createTestInstitutional(
           date: DateTime(2026, 7, 10).add(Duration(days: i)),
           foreignNet: (i + 1) * 100000, // 100~1000 張
-          investmentTrustNet: -(i + 1) * 1000,
+          investmentTrustNet: -(i + 1) * 200000,
         ),
     ];
 
@@ -89,10 +89,11 @@ void main() {
 
     expect(
       flow.nestedArgs['foreign']!.namedArgs['lots'],
-      '1000',
+      '1,000',
       reason: '最後一天是 1,000 張；若為 10 日加總會是 5,500 張',
     );
     expect(flow.nestedArgs['trust']!.key, 'summary.netSell');
+    expect(flow.nestedArgs['trust']!.namedArgs['lots'], '2,000');
   });
 
   // 上市法人比收盤價晚公布：15:30 那輪之後，摘要的收盤價是今天、法人還是前一天。

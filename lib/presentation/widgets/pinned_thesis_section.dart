@@ -164,8 +164,8 @@ class _PinnedThesisSectionState extends ConsumerState<PinnedThesisSection> {
                   '${thesis.symbol}　${thesis.referencePrice.toStringAsFixed(2)}',
                 ),
                 subtitle: Text(
-                  '${_fmtDateStatic(thesis.pinnedDate)} → '
-                  '${thesis.invalidatedDate != null ? _fmtDateStatic(thesis.invalidatedDate!) : '—'}'
+                  '${_fmtDate(thesis.pinnedDate)} → '
+                  '${thesis.invalidatedDate != null ? _fmtDate(thesis.invalidatedDate!) : '—'}'
                   '　${'thesis.reasonTimeStop'.tr()}',
                 ),
                 onTap: () {
@@ -178,10 +178,9 @@ class _PinnedThesisSectionState extends ConsumerState<PinnedThesisSection> {
       },
     );
   }
-
-  static String _fmtDateStatic(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 }
+
+String _fmtDate(DateTime date) => DateFormat('yyyy/MM/dd').format(date);
 
 class _ThesisCard extends ConsumerWidget {
   const _ThesisCard({
@@ -197,9 +196,6 @@ class _ThesisCard extends ConsumerWidget {
   final List<String> listSymbols;
   final double? currentClose;
   final bool isDelisted;
-
-  String _fmtDate(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

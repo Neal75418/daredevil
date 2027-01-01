@@ -11,8 +11,8 @@ import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/presentation/widgets/themed_refresh_indicator.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
-import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/models/tpex/tpex_short_sell_ranking.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/providers/short_sell_ranking_provider.dart';
 
 /// 融券賣出排行畫面
@@ -278,8 +278,8 @@ class _ShortSellRankingScreenState
             Expanded(
               flex: 2,
               child: Text(
-                LocalizedNumberFormat.compact(
-                  item.currentBalance.toDouble(),
+                formatLotsNumber(
+                  item.currentBalance,
                   Localizations.localeOf(context),
                 ),
                 textAlign: TextAlign.end,
@@ -292,7 +292,11 @@ class _ShortSellRankingScreenState
             Expanded(
               flex: 2,
               child: Text(
-                '${change > 0 ? '+' : ''}${LocalizedNumberFormat.compact(change.toDouble(), Localizations.localeOf(context))}',
+                formatLotsNumber(
+                  change,
+                  Localizations.localeOf(context),
+                  signed: true,
+                ),
                 textAlign: TextAlign.end,
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.bold,

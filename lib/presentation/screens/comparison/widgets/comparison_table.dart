@@ -24,7 +24,10 @@ class ComparisonTable extends StatelessWidget {
 
     if (!state.hasEnoughToCompare) return const SizedBox.shrink();
 
-    final sections = _buildSections(theme.brightness);
+    final sections = _buildSections(
+      theme.brightness,
+      Localizations.localeOf(context),
+    );
 
     // 計算各股票勝出區塊數（用於綜合判定）
     final winCounts = <String, int>{};
@@ -80,10 +83,12 @@ class ComparisonTable extends StatelessWidget {
         children: [
           Icon(section.icon, size: 16, color: theme.colorScheme.primary),
           const SizedBox(width: DesignTokens.spacing6),
-          Text(
-            section.title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              section.title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -214,13 +219,16 @@ class ComparisonTable extends StatelessWidget {
   // 區段建構
   // ==================================================
 
-  List<_ComparisonSection> _buildSections(Brightness brightness) {
+  List<_ComparisonSection> _buildSections(
+    Brightness brightness,
+    Locale locale,
+  ) {
     return [
       _buildScoreTrendSection(),
       _buildPriceSection(brightness),
       _buildValuationSection(),
       _buildRevenueSection(),
-      _buildInstitutionalSection(brightness),
+      _buildInstitutionalSection(brightness, locale),
       _buildAISection(brightness),
     ];
   }
@@ -446,25 +454,31 @@ class ComparisonTable extends StatelessWidget {
     );
   }
 
-  _ComparisonSection _buildInstitutionalSection(Brightness brightness) {
+  _ComparisonSection _buildInstitutionalSection(
+    Brightness brightness,
+    Locale locale,
+  ) {
     return _ComparisonSection(
-      title: 'comparison.sectionInstitutional'.tr(),
+      title: 'comparison.sectionInstitutionalLots'.tr(),
       icon: Icons.groups,
       rows: [
         _buildInstitutionalRow(
           'comparison.metricForeign5D'.tr(),
           (entry) => entry.foreignNet ?? 0,
           brightness,
+          locale,
         ),
         _buildInstitutionalRow(
           'comparison.metricTrust5D'.tr(),
           (entry) => entry.investmentTrustNet ?? 0,
           brightness,
+          locale,
         ),
         _buildInstitutionalRow(
           'comparison.metricDealer5D'.tr(),
           (entry) => entry.dealerNet ?? 0,
           brightness,
+          locale,
         ),
       ],
     );
@@ -474,6 +488,7 @@ class ComparisonTable extends StatelessWidget {
     String label,
     double Function(DailyInstitutionalEntry entry) getNet,
     Brightness brightness,
+    Locale locale,
   ) {
     final results = state.symbols
         .map(
@@ -481,6 +496,7 @@ class ComparisonTable extends StatelessWidget {
             state.institutionalMap[s],
             getNet,
             brightness,
+            locale,
           ),
         )
         .toList();

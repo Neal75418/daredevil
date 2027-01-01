@@ -764,10 +764,12 @@ class AnalysisSummaryService {
     final lots = (net / 1000).round();
     if (lots == 0) return const LocalizableString('summary.netNeutral');
     if (lots > 0) {
-      return LocalizableString('summary.netBuy', {'lots': lots.toString()});
+      return LocalizableString('summary.netBuy', {
+        'lots': AppNumberFormat.integer(lots.toDouble()),
+      });
     }
     return LocalizableString('summary.netSell', {
-      'lots': lots.abs().toString(),
+      'lots': AppNumberFormat.integer(lots.abs().toDouble()),
     });
   }
 

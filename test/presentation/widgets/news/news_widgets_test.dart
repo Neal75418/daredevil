@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart' show DateFormat;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -70,7 +71,7 @@ void main() {
       );
       final expected = old.year == now.year
           ? '${old.month}/${old.day}'
-          : '${old.year}/${old.month}/${old.day}';
+          : DateFormat('yyyy/MM/dd').format(old);
       expect(find.text(expected), findsOneWidget);
     },
     skip: crossOld == null, // UTC 時區驗不到跨日（testWidgets 的 skip 只收 bool）

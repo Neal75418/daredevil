@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart' show DateFormat;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -213,7 +214,7 @@ class NewsListItem extends StatelessWidget {
     } else if (dt.year == now.year) {
       return '${dt.month}/${dt.day}';
     } else {
-      return '${dt.year}/${dt.month}/${dt.day}';
+      return DateFormat('yyyy/MM/dd').format(dt);
     }
   }
 }

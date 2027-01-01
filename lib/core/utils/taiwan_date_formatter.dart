@@ -13,6 +13,10 @@ class TaiwanDateFormatter {
   /// 例：2024 → 113
   static int toROCYear(int year) => year - _rocOffset;
 
+  /// 依「民國年顯示」設定寫的年份：[roc] 為 true 寫民國年，否則西元年
+  static int displayYear(int year, {required bool roc}) =>
+      roc ? toROCYear(year) : year;
+
   /// 格式化年/月（用於營收表格）
   ///
   /// 例：(2024, 1) → "113/01"

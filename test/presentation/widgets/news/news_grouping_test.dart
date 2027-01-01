@@ -59,7 +59,7 @@ void main() {
     String two(int v) => v.toString().padLeft(2, '0');
     expect(
       formatNewsFullTime(cross!.toUtc()),
-      '2026/10/6 ${two(cross.hour)}:${two(cross.minute)}',
+      '2026/10/06 ${two(cross.hour)}:${two(cross.minute)}',
     );
   }, skip: cross == null ? 'UTC 時區驗不到時差' : false);
 }

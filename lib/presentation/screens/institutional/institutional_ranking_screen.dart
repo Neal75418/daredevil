@@ -10,6 +10,7 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/data/database/dao/institutional_dao.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/providers/institutional_ranking_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
@@ -235,7 +236,10 @@ class _InstitutionalRankingScreenState
         cells: [
           _numCell(
             theme,
-            _formatShares(row.netShares),
+            formatLotsNumber(
+              row.netShares.abs() / 1000,
+              Localizations.localeOf(context),
+            ),
             color: theme.colorScheme.onSurface,
           ),
           _numCell(
@@ -289,12 +293,6 @@ class _InstitutionalRankingScreenState
         ),
       ),
     );
-  }
-
-  /// 張數(千股),千分位
-  String _formatShares(double netShares) {
-    final lots = (netShares.abs() / 1000).round();
-    return NumberFormat('#,##0').format(lots);
   }
 }
 

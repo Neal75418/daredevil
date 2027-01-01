@@ -302,24 +302,25 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: KChartWidget(
-          _kLineData,
-          const KChartStyle(),
-          chartColors,
-          isTrendLine: false,
-          mainIndicators: mainForRender,
-          secondaryIndicators: _secondariesForRender(theme.brightness),
-          volHidden: false,
-          isLine: false,
-          isTapShowInfoDialog: true,
-          hideGrid: false,
-          showNowPrice: true,
-          showInfoDialog: true,
-          materialInfoDialog: true,
-          timeFormat: TimeFormat.YEAR_MONTH_DAY,
-          mBaseHeight: widget.height - 50,
-          fixedLength: 2,
-          detailBuilder: (entity) => KChartDetailPopup(entity: entity),
+        child: LayoutBuilder(
+          builder: (context, constraints) => KChartWidget(
+            _kLineData,
+            _ChartStyle(constraints.maxWidth),
+            chartColors,
+            isTrendLine: false,
+            mainIndicators: mainForRender,
+            secondaryIndicators: _secondariesForRender(theme.brightness),
+            volHidden: false,
+            isLine: false,
+            isTapShowInfoDialog: true,
+            hideGrid: false,
+            showNowPrice: true,
+            showInfoDialog: true,
+            materialInfoDialog: true,
+            mBaseHeight: widget.height - 50,
+            fixedLength: 2,
+            detailBuilder: (entity) => KChartDetailPopup(entity: entity),
+          ),
         ),
       ),
     );
@@ -362,4 +363,19 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
       },
     );
   }
+}
+
+/// 時間軸與十字線的日期寫成 2026/12/31；不給的話套件寫成 26-12-31。
+///
+/// 套件在每條直格線下面各寫一個日期，預設 4 欄、5 個日期。年份寫四位之後，
+/// 圖窄到手機的寬度時前兩個會黏在一起，改成 3 欄
+class _ChartStyle extends KChartStyle {
+  const _ChartStyle(this._chartWidth) : super(const [yyyy, '/', mm, '/', dd]);
+
+  static const double _narrowWidth = 400;
+
+  final double _chartWidth;
+
+  @override
+  int get gridColumns => _chartWidth < _narrowWidth ? 3 : super.gridColumns;
 }

@@ -8,9 +8,10 @@ import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart'
-    show buildFigure, formatLots;
+    show buildFigure;
 
 /// 顯示對齊法人日期那一筆價格的 OHLCV（開盤、最高、最低、收盤、成交量）；不是今天的資料時，
 /// 標題寫出日期。
@@ -247,20 +248,9 @@ class OhlcvCard extends StatelessWidget {
     return pctText;
   }
 
-  /// 格式化成交量（處理 null）
-  String _formatVolumeOrDash(double? volume, Locale locale) {
-    if (volume == null) return '-';
-    return _formatVolume(volume, locale);
-  }
-
-  /// 格式化成交量為台灣習慣的「張」單位
-  ///
-  /// API 回傳單位為「股」，台灣股市習慣用「張」（1張 = 1000股）
-  String _formatVolume(double volume, Locale locale) {
-    final lots = volume / 1000;
-    if (lots < 1) return volume.toStringAsFixed(0);
-    return formatLots(lots, locale);
-  }
+  /// [volume] 的單位是股
+  String _formatVolumeOrDash(double? volume, Locale locale) =>
+      volume == null ? '-' : formatSharesAsLots(volume, locale);
 }
 
 class _PriceCell extends StatelessWidget {

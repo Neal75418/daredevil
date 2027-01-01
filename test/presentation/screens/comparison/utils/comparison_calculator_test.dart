@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show Brightness, Color;
+import 'package:flutter/material.dart' show Brightness, Color, Locale;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
@@ -191,6 +191,7 @@ void main() {
         [entry()],
         (e) => 300.0,
         Brightness.light,
+        const Locale('zh', 'TW'),
       );
       expect(r.display, '0', reason: '0 張不得帶 +');
       expect(r.color, isNull, reason: '0 張不著漲跌方向色');
@@ -217,6 +218,7 @@ void main() {
         sevenDaysAscending(),
         (e) => e.foreignNet ?? 0,
         Brightness.light,
+        const Locale('zh', 'TW'),
       );
       // 3000+4000+5000+6000+7000 = 25000 股；最舊 5 天會是 15000
       expect(r.numeric, 25000);
@@ -227,6 +229,7 @@ void main() {
         sevenDaysAscending().reversed.toList(),
         (e) => e.foreignNet ?? 0,
         Brightness.light,
+        const Locale('zh', 'TW'),
       );
       expect(r.numeric, 25000);
     });

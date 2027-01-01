@@ -8,6 +8,7 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/domain/services/chip_anomaly_service.dart'
     show ChipAnomaly, ChipAnomalyType, ChipSeverity;
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/providers/market_overview_provider.dart'
     show WarningCounts;
 
@@ -449,11 +450,25 @@ class _AnomalyItem extends StatelessWidget {
   final ChipAnomaly anomaly;
   final void Function(String symbol)? onTap;
 
+  /// 關鍵數值。法人淨額帶正負號；內部人轉讓有多筆申報時附上筆數
+  String? _valueText(Locale locale) {
+    final shares = anomaly.shares;
+    if (shares == null) return anomaly.keyValue;
+    final lots = formatSharesAsLots(
+      shares,
+      locale,
+      signed: anomaly.netDirection != null,
+    );
+    final filings = anomaly.filings ?? 1;
+    if (filings <= 1) return lots;
+    return '$lots${'marketOverview.chipAnomaly.filings'.tr(namedArgs: {'count': '$filings'})}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     // 法人買超／賣超依方向上色（同頁法人動向慣例：買超紅、賣超綠）；其餘
-    // 是風險程度，依嚴重度。原本一律依嚴重度，「-6157張」賣超也是紅的。
+    // 是風險程度，依嚴重度。
     final direction = anomaly.netDirection;
     final valueColor = direction != null
         ? context.priceColor(direction)
@@ -494,9 +509,9 @@ class _AnomalyItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (anomaly.keyValue != null)
+              if (_valueText(Localizations.localeOf(context)) case final text?)
                 Text(
-                  anomaly.keyValue!,
+                  text,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: valueColor,
                     fontWeight: FontWeight.w700,

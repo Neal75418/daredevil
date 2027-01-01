@@ -391,7 +391,7 @@ void main() {
         await expectClearOfAddButton(
           tester,
           find.ancestor(
-            of: find.text('2026-10-01'),
+            of: find.text('2026/10/01'),
             matching: find.byType(Dismissible),
           ),
         );
@@ -434,7 +434,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       // Transaction row shows date
-      expect(find.text('2026-01-15'), findsOneWidget);
+      expect(find.text('2026/01/15'), findsOneWidget);
     });
 
     testWidgets('shows dividend transaction differently', (tester) async {

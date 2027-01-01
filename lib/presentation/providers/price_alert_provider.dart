@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:daredevil/core/constants/rule_params_alert.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/alert/trailing_ma_alert_service.dart';
@@ -202,7 +203,7 @@ String getAlertDescription(PriceAlertEntry alert, AlertType type) {
       },
     ),
     AlertType.volumeAbove => 'alert.desc.volumeAbove'.tr(
-      namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},
+      namedArgs: {'value': AppNumberFormat.integer(alert.targetValue)},
     ),
     AlertType.rsiOverbought => 'alert.desc.rsiOverbought'.tr(
       namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},

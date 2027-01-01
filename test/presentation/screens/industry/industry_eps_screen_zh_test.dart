@@ -72,9 +72,9 @@ void main() {
       (year: 2026, quarter: 3),
     ]);
 
-    expect(barTexts(tester), ['產業 EPS 排名', '2026 年 Q3']);
+    expect(barTexts(tester), ['產業 EPS 排名', '115 年 Q3']);
     final title = tester.getRect(find.text('產業 EPS 排名'));
-    final quarter = tester.getRect(find.text('2026 年 Q3'));
+    final quarter = tester.getRect(find.text('115 年 Q3'));
     expect(quarter.top, greaterThanOrEqualTo(title.bottom));
     expect(quarter.left, title.left);
 

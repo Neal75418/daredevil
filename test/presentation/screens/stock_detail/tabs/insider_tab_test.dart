@@ -6,7 +6,7 @@ import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
-import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/insider_tab.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/metric_card.dart';
@@ -216,7 +216,9 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(MetricCard),
-          matching: find.text(formatSharesChange(30000, testLocale)),
+          matching: find.text(
+            formatSharesAsLots(30000, testLocale, signed: true),
+          ),
         ),
         findsOneWidget,
       );
@@ -247,8 +249,8 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      final latest = formatSharesChange(5505803, testLocale);
-      final previous = formatSharesChange(-12345678, testLocale);
+      final latest = formatSharesAsLots(5505803, testLocale, signed: true);
+      final previous = formatSharesAsLots(-12345678, testLocale, signed: true);
       expect(latest, startsWith('+5.5K'));
       expect(previous, startsWith('-12.3K'));
       expect(
@@ -292,7 +294,7 @@ void main() {
       );
       // 持股歷史表最新那一列（2026/02）的變化欄
       final latestRow = find
-          .ancestor(of: find.text('2026/02'), matching: find.byType(Row))
+          .ancestor(of: find.text('115/02'), matching: find.byType(Row))
           .first;
       expect(
         find.descendant(of: latestRow, matching: find.text('-')),
@@ -320,10 +322,10 @@ void main() {
 
       expect(find.byType(Card), findsAtLeastNWidgets(1));
       // 月份欄是資料月份，不是出表月份
-      expect(find.text('2026/02'), findsOneWidget);
-      expect(find.text('2026/01'), findsOneWidget);
-      expect(find.text('2025/12'), findsOneWidget);
-      expect(find.text('2026/03'), findsNothing);
+      expect(find.text('115/02'), findsOneWidget);
+      expect(find.text('115/01'), findsOneWidget);
+      expect(find.text('114/12'), findsOneWidget);
+      expect(find.text('115/03'), findsNothing);
     });
 
     testWidgets('表格月份用資料月份：出表 2026/03/16、資料月 2026/02', (tester) async {
@@ -341,8 +343,8 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('2026/02'), findsOneWidget);
-      expect(find.text('2026/03'), findsNothing);
+      expect(find.text('115/02'), findsOneWidget);
+      expect(find.text('115/03'), findsNothing);
     });
 
     // 最新一列 +5,000 股（指標卡顯示它），上一列是要驗的那一格
@@ -383,7 +385,9 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      final text = find.text(formatSharesChange(10000, testLocale));
+      final text = find.text(
+        formatSharesAsLots(10000, testLocale, signed: true),
+      );
       expect(tester.widget<Text>(text).style?.fontWeight, FontWeight.bold);
       expect(badgeColor(tester, text), isNot(Colors.transparent));
     });
@@ -396,7 +400,9 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      final text = find.text(formatSharesChange(-10000, testLocale));
+      final text = find.text(
+        formatSharesAsLots(-10000, testLocale, signed: true),
+      );
       expect(tester.widget<Text>(text).style?.fontWeight, FontWeight.bold);
       expect(badgeColor(tester, text), isNot(Colors.transparent));
     });
@@ -409,7 +415,9 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      final text = find.text(formatSharesChange(10000, testLocale));
+      final text = find.text(
+        formatSharesAsLots(10000, testLocale, signed: true),
+      );
       expect(
         tester.widget<Text>(text).style?.fontWeight,
         isNot(FontWeight.bold),
@@ -424,7 +432,9 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      final text = find.text(formatSharesChange(9999, testLocale));
+      final text = find.text(
+        formatSharesAsLots(9999, testLocale, signed: true),
+      );
       expect(
         tester.widget<Text>(text).style?.fontWeight,
         isNot(FontWeight.bold),
@@ -467,10 +477,10 @@ void main() {
       await tester.pumpWidget(buildTestWidget(state));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('2026/01'), findsOneWidget);
-      expect(find.text('2025/02'), findsOneWidget);
-      expect(find.text('2025/01'), findsNothing);
-      expect(find.text('2024/11'), findsNothing);
+      expect(find.text('115/01'), findsOneWidget);
+      expect(find.text('114/02'), findsOneWidget);
+      expect(find.text('114/01'), findsNothing);
+      expect(find.text('113/11'), findsNothing);
     });
   });
 

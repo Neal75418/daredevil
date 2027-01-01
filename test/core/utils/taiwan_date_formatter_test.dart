@@ -10,6 +10,11 @@ void main() {
       expect(TaiwanDateFormatter.toROCYear(1912), 1);
     });
 
+    test('displayYear follows the ROC setting', () {
+      expect(TaiwanDateFormatter.displayYear(2026, roc: true), 115);
+      expect(TaiwanDateFormatter.displayYear(2026, roc: false), 2026);
+    });
+
     test('formatYearMonth pads month', () {
       expect(TaiwanDateFormatter.formatYearMonth(2024, 1), '113/01');
       expect(TaiwanDateFormatter.formatYearMonth(2024, 12), '113/12');

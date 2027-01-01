@@ -122,7 +122,7 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
                   border: const OutlineInputBorder(),
                   suffixIcon: const Icon(Icons.calendar_today),
                 ),
-                child: Text(DateFormat('yyyy-MM-dd').format(_date)),
+                child: Text(DateFormat('yyyy/MM/dd').format(_date)),
               ),
             ),
             const SizedBox(height: DesignTokens.spacing12),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:daredevil/core/constants/chip_scoring_params.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/mini_trend_chart.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/widgets/section_header.dart';
@@ -106,7 +107,7 @@ class MarginTradingSection extends StatelessWidget {
                 ),
                 const SizedBox(height: DesignTokens.spacing6),
                 Text(
-                  formatBalance(marginBal, Localizations.localeOf(context)),
+                  formatLots(marginBal, Localizations.localeOf(context)),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -295,10 +296,7 @@ class MarginTradingSection extends StatelessWidget {
                     Expanded(
                       flex: 2,
                       child: Text(
-                        formatBalance(
-                          marginBal,
-                          Localizations.localeOf(context),
-                        ),
+                        formatLots(marginBal, Localizations.localeOf(context)),
                         textAlign: TextAlign.end,
                         style: theme.textTheme.bodySmall,
                       ),
@@ -306,10 +304,7 @@ class MarginTradingSection extends StatelessWidget {
                     Expanded(
                       flex: 2,
                       child: Text(
-                        formatBalance(
-                          shortBal,
-                          Localizations.localeOf(context),
-                        ),
+                        formatLots(shortBal, Localizations.localeOf(context)),
                         textAlign: TextAlign.end,
                         style: theme.textTheme.bodySmall,
                       ),

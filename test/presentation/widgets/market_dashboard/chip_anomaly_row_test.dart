@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
 
 import 'package:daredevil/domain/services/chip_anomaly_service.dart'
-    show ChipAnomaly, ChipAnomalyType, ChipSeverity, kZeroInsiderTransfer;
+    show ChipAnomaly, ChipAnomalyType, ChipSeverity;
 import 'package:daredevil/presentation/providers/market_overview_provider.dart'
     show WarningCounts;
 import 'package:daredevil/presentation/widgets/market_dashboard/chip_anomaly_row.dart';
@@ -22,6 +22,7 @@ ChipAnomaly _anomaly(
   ChipSeverity severity = ChipSeverity.high,
   String market = 'TWSE',
   String? keyValue = '65.5%',
+  double? shares,
   double? netDirection,
 }) {
   return ChipAnomaly(
@@ -30,7 +31,8 @@ ChipAnomaly _anomaly(
     symbol: symbol,
     stockName: name,
     market: market,
-    keyValue: keyValue,
+    keyValue: shares == null ? keyValue : null,
+    shares: shares,
     netDirection: netDirection,
   );
 }
@@ -100,12 +102,13 @@ void main() {
     });
 
     // 法人集中買賣是買超／賣超：依方向上色（買超紅、賣超綠，同頁法人動向
-    // 慣例）；原本依嚴重度一律紅色，「-6157張」賣超也是紅的
+    // 慣例）；原本依嚴重度一律紅色，賣超也是紅的
     group('數值顏色', () {
       Color? colorOf(WidgetTester tester, String text) =>
           tester.widget<Text>(find.text(text)).style?.color;
 
       testWidgets('法人集中買超 → 漲色、賣超 → 跌色', (tester) async {
+        const lots = 'stockDetail.unitShares';
         widenViewport(tester);
         await tester.pumpWidget(
           buildTestApp(
@@ -115,14 +118,14 @@ void main() {
                   '4566',
                   '時碩工業',
                   type: ChipAnomalyType.institutionalSurge,
-                  keyValue: '+2898張',
+                  shares: 2898000,
                   netDirection: 2898000,
                 ),
                 _anomaly(
                   '2342',
                   '茂矽',
                   type: ChipAnomalyType.institutionalSurge,
-                  keyValue: '-6157張',
+                  shares: -6157000,
                   netDirection: -6157000,
                 ),
               ],
@@ -130,11 +133,11 @@ void main() {
           ),
         );
         expect(
-          colorOf(tester, '+2898張'),
+          colorOf(tester, '+2.9K$lots'),
           AppTheme.getPriceColor(1, Brightness.light),
         );
         expect(
-          colorOf(tester, '-6157張'),
+          colorOf(tester, '-6.2K$lots'),
           AppTheme.getPriceColor(-1, Brightness.light),
         );
       });
@@ -180,34 +183,6 @@ void main() {
         find.textContaining('marketOverview.chipAnomaly.desc'),
         findsNothing,
       );
-    });
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // kZeroInsiderTransfer
-    // ─────────────────────────────────────────────────────────────────────────
-
-    testWidgets('insiderTransfer with kZeroInsiderTransfer 不崩潰', (
-      tester,
-    ) async {
-      widenViewport(tester);
-      await tester.pumpWidget(
-        buildTestApp(
-          ChipAnomalyRow(
-            anomalies: [
-              _anomaly(
-                '2330',
-                '台積電',
-                type: ChipAnomalyType.insiderTransfer,
-                severity: ChipSeverity.medium,
-                keyValue: kZeroInsiderTransfer,
-              ),
-            ],
-          ),
-        ),
-      );
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('2330'), findsOneWidget);
     });
 
     // ─────────────────────────────────────────────────────────────────────────

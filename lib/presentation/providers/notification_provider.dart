@@ -9,6 +9,7 @@ import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
@@ -281,7 +282,7 @@ class NotificationNotifier extends Notifier<NotificationState> {
         },
       ),
       AlertType.volumeAbove => 'notification.volumeAboveBody'.tr(
-        namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},
+        namedArgs: {'value': AppNumberFormat.integer(alert.targetValue)},
       ),
       AlertType.rsiOverbought => 'notification.rsiOverboughtBody'.tr(
         namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},

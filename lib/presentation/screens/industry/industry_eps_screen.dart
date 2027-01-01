@@ -8,11 +8,13 @@ import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
+import 'package:daredevil/core/utils/taiwan_date_formatter.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/fill_remaining_scrollable.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
 import 'package:daredevil/data/models/tpex/tpex_industry_eps.dart';
 import 'package:daredevil/presentation/providers/industry_eps_provider.dart';
+import 'package:daredevil/presentation/providers/settings_provider.dart';
 
 /// 產業別 EPS 排名畫面
 class IndustryEpsScreen extends ConsumerStatefulWidget {
@@ -35,6 +37,9 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(industryEpsProvider);
     final theme = Theme.of(context);
+    final showROCYear = ref.watch(
+      settingsProvider.select((s) => s.showROCYear),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -45,7 +50,11 @@ class _IndustryEpsScreenState extends ConsumerState<IndustryEpsScreen> {
             if (state.dataQuarter case final q?)
               Text(
                 'quarterlyOverview.quarterLabel'.tr(
-                  namedArgs: {'year': '${q.year}', 'quarter': '${q.quarter}'},
+                  namedArgs: {
+                    'year':
+                        '${TaiwanDateFormatter.displayYear(q.year, roc: showROCYear)}',
+                    'quarter': '${q.quarter}',
+                  },
                 ),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,

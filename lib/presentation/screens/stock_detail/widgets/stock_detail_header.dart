@@ -15,7 +15,7 @@ import 'package:daredevil/core/utils/price_limit.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
-import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart';
+import 'package:daredevil/presentation/mappers/lots_format.dart';
 import 'package:daredevil/presentation/widgets/live_quote_status.dart';
 import 'package:daredevil/presentation/widgets/price_flash.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
@@ -695,7 +695,7 @@ class StockDetailHeader extends StatelessWidget {
     );
   }
 
-  /// 開盤、最高、最低、成交量(張)。即時用 MIS 的張數;盤後把股數除以 1,000。
+  /// 開盤、最高、最低、成交量。即時用 MIS 的張數,盤後是股數。
   ///
   /// 自己佔一列、逐項換行:放進右側價格欄會把整列撐爆(手機寬度下左側股名欄
   /// 被擠掉),見 header 測試的手機版面情境。
@@ -704,10 +704,13 @@ class StockDetailHeader extends StatelessWidget {
     final open = l != null ? l.open : data.open;
     final high = l != null ? l.high : data.high;
     final low = l != null ? l.low : data.low;
-    final lots = l != null
-        ? l.volumeLots?.toDouble()
-        : (data.volumeShares == null ? null : data.volumeShares! / 1000);
-    if (open == null && high == null && low == null && lots == null) {
+    final volumeLots = l?.volumeLots;
+    final volumeShares = l != null ? null : data.volumeShares;
+    if (open == null &&
+        high == null &&
+        low == null &&
+        volumeLots == null &&
+        volumeShares == null) {
       return const SizedBox.shrink();
     }
     String price(double? v) => v?.toStringAsFixed(2) ?? '-';
@@ -717,6 +720,11 @@ class StockDetailHeader extends StatelessWidget {
     return Builder(
       builder: (context) {
         final locale = Localizations.localeOf(context);
+        final volume = volumeLots != null
+            ? formatLots(volumeLots, locale)
+            : volumeShares != null
+            ? formatSharesAsLots(volumeShares, locale)
+            : '-';
         return Padding(
           padding: const EdgeInsets.only(top: DesignTokens.spacing8),
           child: SizedBox(
@@ -729,11 +737,7 @@ class StockDetailHeader extends StatelessWidget {
                 Text('${'stockDetail.open'.tr()} ${price(open)}', style: style),
                 Text('${'stockDetail.high'.tr()} ${price(high)}', style: style),
                 Text('${'stockDetail.low'.tr()} ${price(low)}', style: style),
-                Text(
-                  '${'stockDetail.volume'.tr()} '
-                  '${lots == null ? '-' : formatLots(lots, locale)}',
-                  style: style,
-                ),
+                Text('${'stockDetail.volume'.tr()} $volume', style: style),
               ],
             ),
           ),

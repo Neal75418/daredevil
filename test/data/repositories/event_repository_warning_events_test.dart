@@ -308,7 +308,7 @@ void main() {
         'SHORT_SUSPENSION',
       )).single;
       expect(event.title, '3231 停券起始');
-      expect(event.description, '原因：股東會，至 2027-01-06 恢復');
+      expect(event.description, '原因：股東會，至 2027/01/06 恢復');
     });
 
     test('已經開始的停券從預告消失後仍留著；還沒開始的以預告為準', () async {
