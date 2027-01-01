@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/core/constants/transaction_types.dart';
@@ -50,6 +51,27 @@ void main() {
     expect(check.stopPrice, 92);
     expect(check.oneR, 8);
     expect(check.entryDate, tradingDay(20));
+  });
+
+  test('進場前連續幾天沒成交（列已經濾掉）不當成停牌，之前的價格不換算', () {
+    // 收 100、三天沒成交、恢復成交那天收 107，平盤價是買賣報價 107
+    final series = [...repeat(100, 18), ...repeat(107, 6)];
+    final bars = [
+      for (final (i, b) in barsFrom(
+        series,
+        highs: {for (var i = 0; i < series.length; i++) i: series[i] + 2},
+        lows: {for (var i = 0; i < series.length; i++) i: series[i] - 2},
+      ).indexed)
+        if (i < 15 || i > 17)
+          i == 18 ? b.copyWith(priceChange: const Value(0)) : b,
+    ];
+    final check = checkHolding(
+      position: position,
+      transactions: [txOn(23, TransactionTypes.buy, 1000)],
+      bars: bars,
+    )!;
+    // 19 根 TR 4，恢復成交那根 109 − 100 = 9：ATR 4.25
+    expect(check.stopPrice, closeTo(91.5, 1e-9));
   });
 
   group('時間（8 日未達 +1R）', () {

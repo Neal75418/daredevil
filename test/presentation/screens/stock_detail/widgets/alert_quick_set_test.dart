@@ -124,6 +124,97 @@ void main() {
     });
   });
 
+  group('toOhlc 把分割、減資之前的價格換算成後來的價位', () {
+    DailyPriceEntry bar(
+      DateTime date,
+      double? high,
+      double? low,
+      double? close,
+      double? change,
+    ) => DailyPriceEntry(
+      symbol: '0053',
+      date: date,
+      open: close,
+      high: high,
+      low: low,
+      close: close,
+      volume: close == null ? 0 : 1000,
+      priceChange: change,
+    );
+
+    // 0053 在 2026-12-08 一拆八，12/2～12/7 停牌、沒有列
+    final split = [
+      bar(DateTime(2026, 11, 26), 202.3, 196.8, 200.7, 5.7),
+      bar(DateTime(2026, 11, 27), 202.3, 199, 201.5, 0.8),
+      bar(DateTime(2026, 11, 30), 212.5, 205.8, 211.55, 10.05),
+      bar(DateTime(2026, 12), 218.3, 211.9, 214.75, 3.2),
+      bar(DateTime(2026, 12, 8), 26.41, 24.58, 24.96, -1.88),
+      bar(DateTime(2026, 12, 9), 24.96, 24.53, 24.7, -0.26),
+      bar(DateTime(2026, 12, 10), 25.37, 24.75, 24.88, 0.18),
+      bar(DateTime(2026, 12, 11), 24.3, 23.29, 23.4, -1.48),
+      bar(DateTime(2026, 12, 14), 24.15, 23.57, 23.6, 0.2),
+      bar(DateTime(2026, 12, 15), 23.49, 22.97, 23.04, -0.56),
+      bar(DateTime(2026, 12, 16), 23.67, 22.33, 23.63, 0.59),
+      bar(DateTime(2026, 12, 17), 24.7, 24.17, 24.69, 1.06),
+      bar(DateTime(2026, 12, 18), 25.45, 24.58, 24.68, -0.01),
+      bar(DateTime(2026, 12, 21), 25.63, 25.06, 25.6, 0.92),
+      bar(DateTime(2026, 12, 22), 25.54, 24.78, 24.88, -0.72),
+      bar(DateTime(2026, 12, 23), 24.8, 23.79, 23.81, -1.07),
+      bar(DateTime(2026, 12, 24), 24.57, 24.1, 24.42, 0.61),
+      bar(DateTime(2026, 12, 28), 24.57, 23.83, 24.4, -0.02),
+      bar(DateTime(2026, 12, 29), 25.1, 24.61, 24.98, 0.58),
+      bar(DateTime(2026, 12, 30), 25.11, 24.66, 25.08, 0.1),
+      bar(DateTime(2026, 12, 31), 25.08, 24.68, 24.96, -0.12),
+    ];
+
+    Map<AlertKind, double> prices(List<DailyPriceEntry> history) => {
+      for (final MapEntry(:key, :value) in AlertTargetCalculator.compute(
+        AlertQuickSet.toOhlc(history),
+      ).entries)
+        key: value.price,
+    };
+
+    test('🚨 分割後：月線、20 日高、守門價都在新的價位，不是 52.18、218.30、2.51', () {
+      final t = prices(split);
+      expect(t[AlertKind.breakBelowMa20], closeTo(24.7087, 1e-3));
+      expect(t[AlertKind.breakAboveMa20], closeTo(24.7087, 1e-3));
+      expect(t[AlertKind.breakAbove20DayHigh], closeTo(27.2837, 1e-3));
+      expect(t[AlertKind.stopGate], closeTo(23.1449, 1e-3));
+      // 近 10 根都在分割之後，本來就對
+      expect(t[AlertKind.breakBelowMa5], closeTo(24.768, 1e-9));
+      expect(t[AlertKind.breakBelowMa10], closeTo(24.75, 1e-9));
+    });
+
+    test('輸入順序不影響換算', () {
+      expect(prices(split.reversed.toList()), prices(split));
+    });
+
+    test('連續幾天沒成交不是停牌，之前的價格不換算', () {
+      // 沒成交的日子有列、沒有收盤價；恢復成交那天的平盤價 90 是買賣報價
+      final history = [
+        bar(DateTime(2026, 12, 21), 101, 99, 100, 0),
+        bar(DateTime(2026, 12, 22), null, null, null, null),
+        bar(DateTime(2026, 12, 23), null, null, null, null),
+        bar(DateTime(2026, 12, 24), null, null, null, null),
+        bar(DateTime(2026, 12, 28), 92, 90, 91, 1),
+      ];
+      final out = AlertQuickSet.toOhlc(history);
+      expect(out.map((b) => b.close), [100, 91]);
+      expect(out.map((b) => b.high), [101, 92]);
+    });
+
+    test('除權息不換算：守門價的倍數是用沒還原的價格回測的', () {
+      // 12/22 除息 5 元：平盤價 95、前一個收盤 100
+      final history = [
+        bar(DateTime(2026, 12, 21), 101, 99, 100, 0),
+        bar(DateTime(2026, 12, 22), 97, 94, 96, 1),
+      ];
+      final out = AlertQuickSet.toOhlc(history);
+      expect(out.map((b) => b.close), [100, 96]);
+      expect(out.map((b) => b.low), [99, 94]);
+    });
+  });
+
   group('🚨 條件已成立的種類不可設(設了會立刻觸發)', () {
     // 2026-08-07 實機(緯創 3231):現價 183.5 已在 5MA 189.4 之下、
     // 月線 166.3 之上——這兩顆若可點,設完立刻響一次就結束,是純噪音。

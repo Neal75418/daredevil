@@ -113,6 +113,9 @@ abstract final class AlertTargetCalculator {
   /// DB 價格列 → 計算用單位。**明確依日期升冪排序**,不假設 DAO 的回傳
   /// 方向:方向錯了,均線與 20 日高會用最舊的幾根算,價位會遠離現價。
   /// OHLC 任一缺值或收盤 ≤0 的列略過(停牌)。
+  ///
+  /// 這裡不還原分割與減資:收盤摘要傳進來的已經濾掉沒成交的列,還原會把那
+  /// 幾天當成停牌。要還原的在呼叫之前做(`AlertQuickSet.toOhlc`)。
   static List<Ohlc> ohlcFrom(List<DailyPriceEntry> history) {
     final sorted = [...history]..sort((a, b) => a.date.compareTo(b.date));
     return [

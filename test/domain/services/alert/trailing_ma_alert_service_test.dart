@@ -276,6 +276,91 @@ void main() {
       expect(alert.targetValue, closeTo(99.67, 0.05), reason: '目標是季線');
     });
 
+    group('分割、減資換了價位', () {
+      /// 到 2026-12-01 為止連續 57 天收 [base],之後接 [after];重算的時間是
+      /// 12/9 下午。收盤是 null 的是沒成交的日子,有列、沒有價格
+      Future<PriceAlertEntry> refreshed(
+        double base,
+        List<({int day, double? close, double? change})> after,
+      ) async {
+        await db.addToWatchlist('2330');
+        for (final (:date, :close, :change) in [
+          for (var i = 56; i >= 0; i--)
+            (date: DateTime(2026, 12, 1 - i), close: base, change: 0.0),
+          for (final a in after)
+            (date: DateTime(2026, 12, a.day), close: a.close, change: a.change),
+        ]) {
+          await db
+              .into(db.dailyPrice)
+              .insert(
+                DailyPriceCompanion.insert(
+                  symbol: '2330',
+                  date: date,
+                  close: Value(close),
+                  priceChange: Value(change),
+                  volume: Value(close == null ? 0 : 1000),
+                ),
+              );
+        }
+        final service = TrailingMaAlertService(
+          database: db,
+          clock: _FixedClock(DateTime(2026, 12, 9, 16)),
+        );
+        expect(await service.refresh(), 1);
+        return (await alertsOf('2330')).single;
+      }
+
+      test('🚨 一拆八之後,季線照新的價位算,不是混算的 191.23', () async {
+        // 收 200,12/2～12/4 停牌,12/7 恢復買賣、平盤價 25
+        final alert = await refreshed(200, [
+          (day: 7, close: 25, change: 0),
+          (day: 8, close: 25, change: 0),
+          (day: 9, close: 24, change: -1),
+        ]);
+        expect(alert.alertType, AlertParams.typeAbove);
+        // (59 × 25 + 24) ÷ 60
+        expect(alert.targetValue, closeTo(24.9833, 1e-3));
+      });
+
+      test('連續幾天沒成交不是停牌,之前的價格不換算', () async {
+        // 恢復成交那天的平盤價 90 是買賣報價,不是換了價位
+        final alert = await refreshed(100, [
+          (day: 2, close: null, change: null),
+          (day: 3, close: null, change: null),
+          (day: 4, close: null, change: null),
+          (day: 7, close: 91, change: 1),
+          (day: 8, close: 91, change: 0),
+          (day: 9, close: 91, change: 0),
+        ]);
+        expect(alert.alertType, AlertParams.typeAbove);
+        // (57 × 100 + 3 × 91) ÷ 60
+        expect(alert.targetValue, closeTo(99.55, 1e-9));
+      });
+
+      test('除權息不換算', () async {
+        // 12/7 除息 5 元:平盤價 95、前一個收盤 100
+        await db.upsertDividendDistributions([
+          DividendDistributionCompanion.insert(
+            symbol: '2330',
+            exDate: DateTime(2026, 12, 7),
+            cashDividend: 5,
+            stockSharesPerThousand: 0,
+            closeBefore: const Value(100),
+            referencePrice: const Value(95),
+          ),
+        ]);
+        final alert = await refreshed(100, [
+          (day: 2, close: 100, change: 0),
+          (day: 3, close: 100, change: 0),
+          (day: 4, close: 100, change: 0),
+          (day: 7, close: 96, change: 1),
+        ]);
+        expect(alert.alertType, AlertParams.typeAbove);
+        // (59 × 100 + 96) ÷ 60
+        expect(alert.targetValue, closeTo(99.9333, 1e-3));
+      });
+    });
+
     test('移出自選股後自動提醒被清掉(手動的仍留著)', () async {
       await db.addToWatchlist('2330');
       await seedPrices('2330', last: 100);

@@ -5,6 +5,7 @@ import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/clock.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 
 /// 均線階梯的一階：該掛什麼類型、什麼價位、備註寫什麼
@@ -28,6 +29,10 @@ typedef TrailingTier = ({String alertType, double target, String note});
 ///
 /// 越強用越近的線監控轉弱，越弱用越遠的線等待轉強。觸發即代表狀態真的變了，
 /// 而下一次重算會自動把它移到新的那一階。
+///
+/// **分割、減資**：之前的收盤價先換算成後來的價位（[PriceRestorer]）再算均線，
+/// 不然換價位之後 60 個有成交的交易日內，可能掛在兩種價位混算的線上。除權
+/// 息不換算，跟 K 線圖的均線一致。
 ///
 /// **不碰手動提醒**：只讀寫 `managed_by = TRAILING_MA` 的列。使用者特地設的
 /// 關鍵價位（`managed_by IS NULL`）一列都不動——那是 `managed_by` 欄存在的
@@ -138,11 +143,11 @@ class TrailingMaAlertService {
 
       for (final symbol in symbols) {
         // close 可為 NULL：TWSE 對「無成交」回 0.00，落庫後由
-        // `_ensureZeroPriceSanitized` 冪等 NULL 化（0 會污染均線）
-        final closes = (histories[symbol] ?? const <DailyPriceEntry>[])
-            .map((p) => p.close)
-            .whereType<double>()
-            .toList();
+        // `_ensureZeroPriceSanitized` 冪等 NULL 化（0 會污染均線）。還原要在
+        // 濾掉這些列之前做，不然沒成交的那幾天會被當成停牌
+        final closes = PriceRestorer.restore(
+          histories[symbol] ?? const <DailyPriceEntry>[],
+        ).map((p) => p.close).whereType<double>().toList();
         if (closes.isEmpty) {
           skipped++;
           continue;

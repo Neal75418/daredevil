@@ -6,6 +6,7 @@ import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/domain/services/alert/intraday_poll_schedule.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/alert/alert_target_calculator.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/presentation/widgets/alert_distance_text.dart';
 
 /// 快捷提醒鈕(2026-08-07)。
@@ -61,9 +62,15 @@ class AlertQuickSet extends StatelessWidget {
   /// 用文字內容找會抓到原始 key,改用 Key 才穩定。
   static const staleWarningKey = Key('alertQuickSet.staleDuringMarket');
 
-  /// DB 價格列 → 計算用單位(見 [AlertTargetCalculator.ohlcFrom])
-  static List<Ohlc> toOhlc(List<DailyPriceEntry> history) =>
-      AlertTargetCalculator.ohlcFrom(history);
+  /// DB 價格列 → 計算用單位。分割、減資之前的價格先換算成後來的價位
+  /// ([PriceRestorer]),不然之後 20 個有成交的交易日內,均線、20 日高與守門價會
+  /// 把兩種價位混在一起算。[history] 要含沒成交的空列,順序不拘。
+  ///
+  /// 除權息不換算:守門價的 ATR 倍數是用沒還原的價格回測的。
+  static List<Ohlc> toOhlc(List<DailyPriceEntry> history) {
+    final sorted = [...history]..sort((a, b) => a.date.compareTo(b.date));
+    return AlertTargetCalculator.ohlcFrom(PriceRestorer.restore(sorted));
+  }
 
   /// 顯示順序:由緊到鬆的支撐,再到突破,守門價殿後(它是風控不是機會)
   static const _order = [

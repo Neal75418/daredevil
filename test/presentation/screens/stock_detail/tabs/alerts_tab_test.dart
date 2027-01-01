@@ -454,6 +454,38 @@ void main() {
     });
   });
 
+  testWidgets('🚨 停牌分割過的股票，快捷鈕的價位照後來的價位算', (tester) async {
+    DailyPriceEntry row(DateTime date, double close) => DailyPriceEntry(
+      symbol: '2330',
+      date: date,
+      open: close,
+      high: close,
+      low: close,
+      close: close,
+      volume: 1000,
+      priceChange: 0,
+    );
+    widenViewport(tester);
+    await tester.pumpWidget(
+      buildTestWidget(
+        stockState: StockDetailState(
+          price: StockPriceState(
+            // 到 12/1 收 200，停牌後 12/7 起收 25（一拆八）；沒換算的月線是 173.75
+            priceHistory: [
+              for (var i = 16; i >= 0; i--) row(DateTime(2026, 12, 1 - i), 200),
+              for (final day in [7, 8, 9]) row(DateTime(2026, 12, day), 25),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      find.textContaining('alert.quickSet.breakBelowMa20 25.00'),
+      findsOneWidget,
+    );
+  });
+
   group('已下市：不給新增提醒（不會再有價格，提醒不會觸發）', () {
     StockDetailState withStock({required bool isActive}) =>
         const StockDetailState().copyWith(

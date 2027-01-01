@@ -446,7 +446,7 @@ warning，其餘失敗都 `recordError`（本輪 PARTIAL）。`RuleAccuracyServi
 
 **`TrailingMaAlertService`** — 重算均線階梯提醒。每檔自選股恰好一筆，依現價落在
 5／20／60MA 的哪一階決定提醒方向與價位，**只讀寫 `managed_by = TRAILING_MA` 的列**，
-使用者手動設的提醒一列不動。
+使用者手動設的提醒一列不動。均線先還原停牌分割與減資（`PriceRestorer`），除權息不還原。
 
 **`NewsMentionSnapshotService`** — 回補最近 N 個本地日的提及數快照，**窗內全量覆寫**
 （先刪 `[from, to]` 再寫重算結果）而非 upsert。
