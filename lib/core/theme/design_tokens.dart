@@ -113,6 +113,9 @@ abstract final class DesignTokens {
   /// 產業總覽每格最小寬度（用於計算 Grid 欄數）
   static const double industryTileMinWidth = 340.0;
 
+  /// 右下角新增按鈕佔掉的距離：按鈕 56＋邊距 16＋餘裕 16
+  static const double addButtonClearance = 88.0;
+
   /// 股票卡片水平外邊距
   static const double stockCardMarginH = 16.0;
 

@@ -242,10 +242,10 @@ void main() {
       );
     });
 
-    testWidgets('1 個區塊失敗 → 數字照顯示並附「1 區塊載入失敗」', (tester) async {
+    testWidgets('1 個區塊失敗 → 數字照顯示並附「1 個區塊載入失敗」', (tester) async {
       await pump(tester, _withData.copyWith(failedSections: {'margin'}));
       expect(find.text('加權 48,024.60 -0.28%'), findsOneWidget);
-      expect(find.text('1 區塊載入失敗'), findsOneWidget);
+      expect(find.text('1 個區塊載入失敗'), findsOneWidget);
     });
 
     // 已有資料但重新整理失敗（回前景／下拉時 loadData 拋錯）：舊數字照顯示，
@@ -373,7 +373,7 @@ void main() {
         width: 320,
       );
       expect(tester.takeException(), isNull);
-      expect(find.text('3 區塊載入失敗'), findsOneWidget);
+      expect(find.text('3 個區塊載入失敗'), findsOneWidget);
     });
   });
 

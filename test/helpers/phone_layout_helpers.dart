@@ -80,21 +80,25 @@ final normalTextPhones = [
   ),
 ];
 
-/// 套用情境到測試 view，tearDown 時還原
+/// 套用情境到測試 view，tearDown 時還原。保留區要同時設 padding 與 viewPadding：
+/// Scaffold 右下角的按鈕看的是 viewPadding，只設 padding 的話按鈕會比手機上低
 void applyPhoneScenario(WidgetTester tester, PhoneScenario s) {
+  final safeArea = FakeViewPadding(
+    top: s.paddingTop * s.dpr,
+    bottom: s.paddingBottom * s.dpr,
+  );
   tester.view
     ..devicePixelRatio = s.dpr
     ..physicalSize = s.size * s.dpr
-    ..padding = FakeViewPadding(
-      top: s.paddingTop * s.dpr,
-      bottom: s.paddingBottom * s.dpr,
-    );
+    ..padding = safeArea
+    ..viewPadding = safeArea;
   tester.platformDispatcher.textScaleFactorTestValue = s.textScale;
   addTearDown(() {
     tester.view
       ..resetDevicePixelRatio()
       ..resetPhysicalSize()
-      ..resetPadding();
+      ..resetPadding()
+      ..resetViewPadding();
     tester.platformDispatcher.clearTextScaleFactorTestValue();
   });
 }
@@ -146,6 +150,22 @@ Future<void> scrollToBottom(WidgetTester tester) async {
     await tester.pump();
   }
   expect(position.extentAfter, 0, reason: '前提：已經捲到底');
+}
+
+/// 每個直向清單都捲到底後，[target] 必須完整位於右下角新增按鈕的上方：
+/// 按鈕浮在清單上面，底下不留空間的話最後一筆永遠被蓋住
+Future<void> expectClearOfAddButton(WidgetTester tester, Finder target) async {
+  for (final scrollable
+      in tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .where((s) => s.axisDirection == AxisDirection.down)
+          .toList()) {
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+  }
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  final button = tester.getRect(find.byType(FloatingActionButton));
+  expect(tester.getRect(target).bottom, lessThanOrEqualTo(button.top));
 }
 
 /// 捲到底後，[target] 必須完整位於底部導覽列上方（沒被疊住）

@@ -210,13 +210,29 @@ void main() {
       expect(find.byType(AppBar), findsOneWidget);
     });
 
-    testWidgets('shows FAB with add icon', (tester) async {
-      widenViewport(tester);
-      await tester.pumpWidget(buildTestWidget());
+    testWidgets('新增鈕在標題列，不疊在清單右側那一排開關上', (tester) async {
+      applyPhoneScenario(tester, normalTextPhones.last);
+      await tester.pumpWidget(
+        buildTestWidget(
+          alertState: PriceAlertState(
+            alerts: [
+              for (var i = 0; i < 12; i++)
+                createAlert(id: i + 1, symbol: '${2301 + i}'),
+            ],
+          ),
+        ),
+      );
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.byType(FloatingActionButton), findsOneWidget);
-      expect(find.byIcon(Icons.add), findsOneWidget);
+      final add = find.byTooltip('alert.create');
+      expect(
+        find.descendant(of: add, matching: find.byIcon(Icons.add)),
+        findsOneWidget,
+      );
+      expect(
+        tester.getRect(add).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(ListView)).top),
+      );
     });
 
     testWidgets('shows grouped alert cards', (tester) async {
@@ -679,7 +695,7 @@ void main() {
       });
 
       // 頁面有持續的動畫，pumpAndSettle 等不到靜止：用固定時間推進
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byTooltip('alert.create'));
       await tester.pump(const Duration(seconds: 1));
       await tester.enterText(find.byType(TextField), typed);
       await tester.tap(find.text('common.next'));

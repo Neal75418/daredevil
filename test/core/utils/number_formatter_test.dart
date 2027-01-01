@@ -36,6 +36,19 @@ void main() {
     });
   });
 
+  group('AppNumberFormat.signedInteger', () {
+    test('千分位、正負號', () {
+      expect(AppNumberFormat.signedInteger(1234567), '+1,234,567');
+      expect(AppNumberFormat.signedInteger(-1249.4), '-1,249');
+    });
+
+    test('捨入後是零的不帶正負號', () {
+      expect(AppNumberFormat.signedInteger(0), '0');
+      expect(AppNumberFormat.signedInteger(0.3), '0');
+      expect(AppNumberFormat.signedInteger(-0.3), '0');
+    });
+  });
+
   group('AppNumberFormat.groupedFixed', () {
     test('千分位、補滿小數位', () {
       expect(AppNumberFormat.groupedFixed(1080), '1,080.00');

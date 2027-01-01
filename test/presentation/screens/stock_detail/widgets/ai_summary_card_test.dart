@@ -459,7 +459,7 @@ void main() {
         cardSemanticsLabel(tester),
         'summary.title, summary.sentimentBullish, '
         'Strong bullish trend detected, Score 72 of 100, '
-        '2 summary.keySignals, 1 summary.riskFactors',
+        'summary.keySignalsCount, summary.riskFactorsCount',
       );
     });
   });

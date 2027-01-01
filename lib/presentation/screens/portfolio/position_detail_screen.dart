@@ -11,6 +11,7 @@ import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
+import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/models/live_quote.dart';
 import 'package:daredevil/domain/services/live_quote/live_quote_merge.dart';
@@ -87,7 +88,13 @@ class PositionDetailScreen extends ConsumerWidget {
         child: pos == null
             ? Center(child: Text('portfolio.noPositions'.tr()))
             : ListView(
-                padding: const EdgeInsets.all(16),
+                // 底部留給新增按鈕：最後一筆交易的金額捲得到按鈕上面
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  context.addButtonClearance,
+                ),
                 children: [
                   // 持倉資訊卡片
                   _buildPositionSummary(
@@ -203,7 +210,7 @@ class PositionDetailScreen extends ConsumerWidget {
               _InfoTile(
                 label: 'portfolio.quantity'.tr(),
                 value: 'portfolio.sharesDisplay'.tr(
-                  namedArgs: {'count': pos.quantity.toStringAsFixed(0)},
+                  namedArgs: {'count': AppNumberFormat.integer(pos.quantity)},
                 ),
                 theme: theme,
               ),
@@ -247,10 +254,7 @@ class PositionDetailScreen extends ConsumerWidget {
               ),
               _InfoTile(
                 label: 'portfolio.unrealizedPnl'.tr(),
-                value: AppNumberFormat.signedFixed(
-                  pos.unrealizedPnl,
-                  decimals: 0,
-                ),
+                value: AppNumberFormat.signedInteger(pos.unrealizedPnl),
                 theme: theme,
                 valueColor: pnlColor,
               ),
@@ -268,7 +272,7 @@ class PositionDetailScreen extends ConsumerWidget {
             children: [
               _InfoTile(
                 label: 'portfolio.realizedPnl'.tr(),
-                value: pos.realizedPnl.toStringAsFixed(0),
+                value: AppNumberFormat.signedInteger(pos.realizedPnl),
                 theme: theme,
                 valueColor: roundedRealizedPnl == 0
                     ? theme.colorScheme.onSurface
@@ -466,17 +470,21 @@ class _InfoTile extends StatelessWidget {
               ),
             ),
           if (label.isNotEmpty) const SizedBox(height: 2),
-          PriceFlash(
-            flash: flash,
-            enabled: flashEnabled,
-            // 放不下時縮小、不折行（金額會從中間斷開）
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                value,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: valueColor,
+          // 跟右邊那格留空隙：左邊撐滿時，兩個金額會黏成一個數字
+          Padding(
+            padding: const EdgeInsets.only(right: DesignTokens.spacing4),
+            child: PriceFlash(
+              flash: flash,
+              enabled: flashEnabled,
+              // 放不下時縮小、不折行（金額會從中間斷開）
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: valueColor,
+                  ),
                 ),
               ),
             ),
@@ -502,13 +510,15 @@ class _TransactionRow extends StatelessWidget {
 
   String _amountText(TransactionType txType) => switch (txType) {
     TransactionType.buy || TransactionType.sell =>
-      '${tx.quantity.toStringAsFixed(0)} @ '
+      '${AppNumberFormat.integer(tx.quantity)} @ '
           '${AppNumberFormat.currency(tx.price, decimals: 2)}',
     TransactionType.dividendCash => AppNumberFormat.signedCurrency(tx.quantity),
     TransactionType.dividendStock =>
-      '+${'portfolio.sharesDisplay'.tr(namedArgs: {'count': tx.quantity.toStringAsFixed(0)})}',
+      '+${'portfolio.sharesDisplay'.tr(namedArgs: {'count': AppNumberFormat.integer(tx.quantity)})}',
     TransactionType.adjust => [
-      'portfolio.adjustRowShares'.tr(args: [tx.quantity.toStringAsFixed(0)]),
+      'portfolio.adjustRowShares'.tr(
+        args: [AppNumberFormat.integer(tx.quantity)],
+      ),
       if (tx.price > 0)
         'portfolio.adjustRowRefund'.tr(
           args: [AppNumberFormat.currency(tx.price)],

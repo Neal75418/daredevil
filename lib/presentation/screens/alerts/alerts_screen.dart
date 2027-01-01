@@ -60,6 +60,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
             tooltip: 'alert.trailingRefresh'.tr(),
             onPressed: state.isLoading ? null : _refreshTrailingAlerts,
           ),
+          // 放標題列、不用右下角的浮動按鈕：每檔的開關都在清單右側，浮在
+          // 上面的按鈕會蓋住開關
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'alert.create'.tr(),
+            onPressed: () => _showAddAlertDialog(context),
+          ),
         ],
       ),
       // 論點失效 section（出場層 Phase 2）置頂：與價格警示獨立的資料源，
@@ -94,11 +101,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
             Expanded(child: _buildAlertBody(state, theme)),
           ],
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showAddAlertDialog(context),
-        tooltip: 'alert.create'.tr(),
-        child: const Icon(Icons.add),
       ),
     );
   }
@@ -178,7 +180,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       child: EmptyState(
         icon: Icons.notifications_off_outlined,
         title: 'alert.noAlerts'.tr(),
-        subtitle: 'alert.noAlertsHint'.tr(),
+        subtitle: 'alert.noAlertsListHint'.tr(),
       ),
     );
   }
@@ -263,7 +265,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                         const SizedBox(width: 8),
                       ],
                       Text(
-                        '${symbolAlerts.length} ${'alert.title'.tr()}',
+                        'alert.countLabel'.tr(
+                          namedArgs: {'count': '${symbolAlerts.length}'},
+                        ),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

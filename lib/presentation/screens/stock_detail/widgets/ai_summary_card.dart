@@ -104,10 +104,18 @@ class _AiSummaryCardState extends ConsumerState<AiSummaryCard> {
     parts.addAll(summary.overallLines);
 
     if (summary.hasSignals) {
-      parts.add('${summary.keySignals.length} ${'summary.keySignals'.tr()}');
+      parts.add(
+        'summary.keySignalsCount'.tr(
+          namedArgs: {'count': '${summary.keySignals.length}'},
+        ),
+      );
     }
     if (summary.hasRisks) {
-      parts.add('${summary.riskFactors.length} ${'summary.riskFactors'.tr()}');
+      parts.add(
+        'summary.riskFactorsCount'.tr(
+          namedArgs: {'count': '${summary.riskFactors.length}'},
+        ),
+      );
     }
 
     return parts.join(', ');

@@ -14,14 +14,22 @@ class AppNumberFormat {
   static final _intFormat = NumberFormat('#,##0');
   static final _decFormat = NumberFormat('#,##0.0');
   static final _dec2Format = NumberFormat('#,##0.00');
+  static final _sharesFormat = NumberFormat('#,##0.##');
 
   /// 整數千分位格式（如 1,234,567）
   static String integer(double value) => _intFormat.format(value);
 
-  /// 帶正負號的千分位整數（如 +1,234 / -567）
+  /// 股數：千分位，有不足一股的小數時最多到小數第 2 位（如 1,249 / 20.3）。
+  /// 加總留下的浮點殘量捨掉，捨完是零的不帶負號
+  static String shares(double value) =>
+      _sharesFormat.format((value * 100).round() / 100);
+
+  /// 帶正負號的千分位整數（如 +1,234 / -567）：先捨入再判正負，捨入後是零的
+  /// 不帶正負號
   static String signedInteger(double value) {
-    final prefix = value > 0 ? '+' : '';
-    return '$prefix${_intFormat.format(value)}';
+    final rounded = roundForDisplay(value, 0);
+    if (rounded == 0) return '0';
+    return '${rounded > 0 ? '+' : ''}${_intFormat.format(rounded)}';
   }
 
   /// 千分位定點小數（如 1,080.00 / -0.52）：先依 [decimals] 捨入，

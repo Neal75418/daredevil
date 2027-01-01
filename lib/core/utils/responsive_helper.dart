@@ -64,6 +64,11 @@ extension ResponsiveHelper on BuildContext {
     return responsive(mobile: 8.0, tablet: 12.0, desktop: 16.0);
   }
 
+  /// 清單底部留給右下角新增按鈕的高度，捲到底時最後一筆在按鈕上面。按鈕會避開
+  /// 畫面底部的系統保留區（iPhone 的橫條），這裡跟著加
+  double get addButtonClearance =>
+      DesignTokens.addButtonClearance + MediaQuery.paddingOf(this).bottom;
+
   /// 左側導覽列（含分隔線）佔掉的寬度；沒有導覽列時是 0
   double get _navigationRailSpace {
     if (!shouldShowNavigationRail) return 0;

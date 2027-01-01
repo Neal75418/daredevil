@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import 'package:daredevil/core/theme/breakpoints.dart';
+import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
@@ -54,10 +56,6 @@ const double _narrowErrorBannerAllowance = 64;
 /// 極矮 fallback(固定件+最小格高都塞不下)整頁轉捲動時,日事件區的
 /// 固定高度。
 const double _narrowScrollFallbackDayBodyHeight = 240;
-
-/// FAB 迴避間距(FAB 直徑 56+邊距 16+餘裕):清單底部與 chips 列尾端
-/// 共用,改 FAB 尺寸/位置時三處同步。
-const double _fabClearance = 88;
 
 /// 當月在「週一起算」月曆上實際佔的週列數（4~6）。
 ///
@@ -327,7 +325,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
     }
     return ListView(
       // 底部留 FAB 迴避空間
-      padding: const EdgeInsets.only(bottom: _fabClearance),
+      padding: EdgeInsets.only(bottom: context.addButtonClearance),
       children: [
         upcomingBlock,
         const Divider(height: 17),
@@ -585,7 +583,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
     return _buildDayEventsPlaceholder(theme, state) ??
         ListView.builder(
           // 底部留 FAB 迴避空間，最後一張卡不被 + 鈕壓住
-          padding: const EdgeInsets.only(top: 8, bottom: _fabClearance),
+          padding: EdgeInsets.only(top: 8, bottom: context.addButtonClearance),
           itemCount: state.selectedDayEvents.length,
           itemBuilder: (context, index) {
             final event = state.selectedDayEvents[index];
@@ -606,8 +604,9 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
         );
   }
 
-  /// [fabClearance] 窄版短視窗下 FAB 會壓住列尾最後一顆 chip，留 [_fabClearance]
-  /// 尾距讓它能捲出來；寬版 chips 在左欄、離 FAB 遠，不加（避免置中偏移）
+  /// [fabClearance] 窄版短視窗下 FAB 會壓住列尾最後一顆 chip，留
+  /// [DesignTokens.addButtonClearance] 尾距讓它能捲出來；寬版 chips 在左欄、
+  /// 離 FAB 遠，不加（避免置中偏移）
   Widget _buildEventTypeFilterChips(
     EventCalendarState state, {
     bool fabClearance = false,
@@ -620,7 +619,7 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
         left: 12,
         top: 6,
         bottom: 6,
-        right: fabClearance ? _fabClearance : 12,
+        right: fabClearance ? DesignTokens.addButtonClearance : 12,
       ),
       child: Row(
         children: EventType.values.map((type) {

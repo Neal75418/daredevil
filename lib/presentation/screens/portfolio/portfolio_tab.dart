@@ -14,6 +14,7 @@ import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/live_quote_status.dart';
 import 'package:daredevil/core/constants/app_routes.dart';
 import 'package:daredevil/core/utils/error_display.dart';
+import 'package:daredevil/core/utils/responsive_helper.dart';
 import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
@@ -294,12 +295,9 @@ class _PortfolioTabState extends ConsumerState<PortfolioTab> {
                     ),
                   ),
 
-                // 最底下留給新增按鈕：最後一張卡捲得到按鈕上面。按鈕會避開
-                // 畫面底部的系統保留區，這裡跟著加
+                // 最底下留給新增按鈕：最後一張卡捲得到按鈕上面
                 SliverPadding(
-                  padding: EdgeInsets.only(
-                    bottom: 80 + MediaQuery.paddingOf(context).bottom,
-                  ),
+                  padding: EdgeInsets.only(bottom: context.addButtonClearance),
                 ),
               ],
             ),

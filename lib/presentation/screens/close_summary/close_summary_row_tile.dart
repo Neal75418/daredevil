@@ -223,7 +223,7 @@ List<String> _holdingLines(HoldingCheck holding) {
       namedArgs: {
         'cost': holding.avgCost.toStringAsFixed(2),
         'quantity': AppNumberFormat.integer(holding.quantity),
-        'pnl': _signedWhole(holding.unrealizedPnl),
+        'pnl': AppNumberFormat.signedInteger(holding.unrealizedPnl),
         'pct': AppNumberFormat.signedPercent(holding.unrealizedPct),
       },
     ),
@@ -266,12 +266,6 @@ List<String> _holdingLines(HoldingCheck holding) {
 }
 
 String _partSeparator() => 'closeSummary.partSeparator'.tr();
-
-/// 帶正負號的整數：先捨入再決定正負號，捨入成 0 時不寫「-0」
-String _signedWhole(double value) {
-  final rounded = AppNumberFormat.roundForDisplay(value, 0);
-  return AppNumberFormat.signedInteger(rounded == 0 ? 0 : rounded);
-}
 
 /// 買賣超（股）換成張數：先捨入再決定正負號；不到半張但不是 0 時留一位小數，
 /// 不寫成「+0」「-0」

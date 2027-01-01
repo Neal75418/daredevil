@@ -242,7 +242,7 @@ void main() {
 
     await pickDay(tester, 1);
     expect(
-      find.text("Held 1000 shares before this day's trades"),
+      find.text("Held 1,000 shares before this day's trades"),
       findsOneWidget,
     );
   });
@@ -524,12 +524,12 @@ void main() {
 
       expect(find.text('2026-11-16'), findsOneWidget);
       expect(
-        find.text("Held 1000 shares before this day's trades"),
+        find.text("Held 1,000 shares before this day's trades"),
         findsOneWidget,
       );
     });
 
-    testWidgets('有零股：提示到小數第 2 位，浮點殘量不露出來', (tester) async {
+    testWidgets('有不足一股的小數：提示到小數第 2 位，浮點殘量不露出來', (tester) async {
       // 10.1 + 10.2 是 20.299999999999997
       await openSheet(
         tester,
@@ -538,6 +538,18 @@ void main() {
       );
       expect(
         find.text("Held 20.3 shares before this day's trades"),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('有小數又上千：千分位與小數都在', (tester) async {
+      await openSheet(
+        tester,
+        existingTx: adjust(),
+        transactions: [tx(3, 'BUY', 1010.1), tx(4, 'BUY', 10.2)],
+      );
+      expect(
+        find.text("Held 1,020.3 shares before this day's trades"),
         findsOneWidget,
       );
     });

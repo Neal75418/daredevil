@@ -219,7 +219,7 @@ class _PnlItem extends StatelessWidget {
         ),
         const SizedBox(height: DesignTokens.spacing2),
         Text(
-          rounded == 0 ? '0' : AppNumberFormat.signedInteger(value),
+          AppNumberFormat.signedInteger(value),
           style: theme.textTheme.bodySmall?.copyWith(
             color: color,
             fontWeight: FontWeight.w600,

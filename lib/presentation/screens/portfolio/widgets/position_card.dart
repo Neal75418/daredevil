@@ -130,7 +130,11 @@ class PositionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${AppNumberFormat.integer(position.quantity)} ${'portfolio.quantity'.tr()}',
+                  'portfolio.sharesDisplay'.tr(
+                    namedArgs: {
+                      'count': AppNumberFormat.integer(position.quantity),
+                    },
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

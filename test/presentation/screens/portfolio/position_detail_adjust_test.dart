@@ -151,10 +151,10 @@ void main() {
   });
 
   for (final (type, text) in [
-    ('BUY', '1000 @ NT\$23.45'),
-    ('SELL', '1000 @ NT\$23.45'),
+    ('BUY', '1,000 @ NT\$23.45'),
+    ('SELL', '1,000 @ NT\$23.45'),
     ('DIVIDEND_CASH', '+NT\$1,000'),
-    ('DIVIDEND_STOCK', '+1000 shares'),
+    ('DIVIDEND_STOCK', '+1,000 shares'),
   ]) {
     testWidgets('$type 列的內容是「$text」', (tester) async {
       await openPage(tester, [
@@ -170,17 +170,23 @@ void main() {
     });
   }
 
+  testWidgets('持股數那格：千分位加單位', (tester) async {
+    await openPage(tester, []);
+
+    expect(find.text('4,000 shares'), findsOneWidget);
+  });
+
   testWidgets('股數調整列：類型、調整後股數；沒有退款就不寫', (tester) async {
     await openPage(tester, [adjust()]);
 
     expect(find.text('Share Adjustment'), findsOneWidget);
-    expect(find.text('→ 4000 sh'), findsOneWidget);
+    expect(find.text('→ 4,000 sh'), findsOneWidget);
   });
 
   testWidgets('股數調整列：有退款時接在後面', (tester) async {
     await openPage(tester, [adjust(refund: 1000)]);
 
-    expect(find.text('→ 4000 sh · refund NT\$1,000'), findsOneWidget);
+    expect(find.text('→ 4,000 sh · refund NT\$1,000'), findsOneWidget);
   });
 
   testWidgets('股數調整列用主色，買進列不用', (tester) async {
@@ -191,7 +197,7 @@ void main() {
     final primary = Theme.of(
       tester.element(find.byType(PositionDetailScreen)),
     ).colorScheme.primary;
-    expect(colorOf('→ 4000 sh'), primary);
+    expect(colorOf('→ 4,000 sh'), primary);
     expect(colorOf(' @ '), isNot(primary));
   });
 

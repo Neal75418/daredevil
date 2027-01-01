@@ -11,6 +11,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/portfolio_provider.dart';
 import 'package:daredevil/presentation/screens/portfolio/position_detail_screen.dart';
 
+import '../../../helpers/phone_layout_helpers.dart';
 import '../../../helpers/portfolio_data_builders.dart';
 import '../../../helpers/provider_test_helpers.dart';
 import '../../../helpers/widget_test_helpers.dart';
@@ -158,10 +159,16 @@ void main() {
       final oneLine = tester.getSize(find.text('0')).height;
       for (final text in [
         'NT\$1,234.56', 'NT\$1,860.00', 'NT\$37,200,000', // 均價、現價、市值
-        '+12508800', '+NT\$1,234,567', // 未實現損益、股利
+        '+12,508,800', '+NT\$1,234,567', // 未實現損益、股利
       ]) {
         expect(tester.getSize(find.text(text)).height, oneLine, reason: text);
       }
+      // 左邊的金額撐滿自己那格時，跟右邊的金額之間仍有空隙，不會看成同一個數字
+      expect(
+        tester.getRect(find.text('+12,508,800')).left -
+            tester.getRect(find.text('NT\$37,200,000')).right,
+        greaterThanOrEqualTo(4),
+      );
     });
 
     testWidgets('shows AppBar with symbol when no position', (tester) async {
@@ -307,7 +314,7 @@ void main() {
           )
           .first;
       final valueText = tester.widget<Text>(
-        find.descendant(of: tile, matching: find.text('50000')),
+        find.descendant(of: tile, matching: find.text('+50,000')),
       );
       expect(valueText.style?.color, AppTheme.upColor);
     });
@@ -327,7 +334,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       // Negative PnL value present
-      expect(find.textContaining('-100000'), findsAtLeastNWidgets(1));
+      expect(find.text('-100,000'), findsOneWidget);
     });
 
     testWidgets('shows transaction list', (tester) async {
@@ -362,6 +369,34 @@ void main() {
       // Should show Dismissible rows for each transaction
       expect(find.byType(Dismissible), findsNWidgets(2));
     });
+
+    for (final phone in normalTextPhones) {
+      testWidgets('$phone：捲到底，最後一筆交易的金額不被新增按鈕蓋住', (tester) async {
+        applyPhoneScenario(tester, phone);
+        await tester.pumpWidget(
+          buildTestWidget(
+            portfolioState: PortfolioState(positions: [createPosition()]),
+            txList: [
+              for (var day = 1; day <= 20; day++)
+                createTestPortfolioTransaction(
+                  id: day,
+                  date: DateTime(2026, 10, day),
+                ),
+            ],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        // 新的在上面，最舊的一筆在最底下
+        await expectClearOfAddButton(
+          tester,
+          find.ancestor(
+            of: find.text('2026-10-01'),
+            matching: find.byType(Dismissible),
+          ),
+        );
+      });
+    }
 
     testWidgets('shows empty transaction message', (tester) async {
       widenViewport(tester);
@@ -450,7 +485,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       // Shows realized PnL value
-      expect(find.text('50000'), findsOneWidget);
+      expect(find.text('+50,000'), findsOneWidget);
     });
   });
 
@@ -497,7 +532,7 @@ void main() {
       ]);
       expect(find.textContaining('612'), findsWidgets);
       expect(
-        find.text('+112000'),
+        find.text('+112,000'),
         findsOneWidget,
         reason: '(612 − 500) × 1000',
       );

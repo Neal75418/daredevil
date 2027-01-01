@@ -8,6 +8,7 @@ import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/repositories/portfolio_repository.dart';
 import 'package:daredevil/data/repositories/portfolio_transaction_order.dart';
@@ -553,9 +554,8 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       date,
       excludeId: widget.existingTx?.id,
     );
-    // 股數最多到小數第 2 位，多的是加總留下的浮點殘量
     return 'portfolio.adjustSharesBefore'.tr(
-      args: [_plainNumber((shares * 100).round() / 100)],
+      args: [AppNumberFormat.shares(shares)],
     );
   }
 
