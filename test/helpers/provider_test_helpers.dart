@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/theme/app_theme.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/presentation/providers/connectivity_provider.dart';
 import 'package:daredevil/presentation/providers/live_quote_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -26,6 +27,8 @@ final _testDb = AppDatabase.forTesting();
 /// 適用於依賴 Provider 的 Widget 測試（如 Screen 子元件）。
 /// [overrides] 傳入 mock provider override 列表。
 /// 預設覆寫 [databaseProvider] 為共享 in-memory DB。
+///
+/// 網路預設為連線中：測試裡沒有平台外掛，真的去聽會丟 MissingPluginException。
 ///
 /// 報價中心預設為 [InertLiveQuoteCenter];要即時資料時傳 `liveQuoteCenter:`,
 /// 不要放進 [overrides](會重複 override)。
@@ -140,6 +143,7 @@ Widget _buildProviderApp(
   return ProviderScope(
     overrides: [
       databaseProvider.overrideWithValue(_testDb),
+      connectivityProvider.overrideWith((_) => Stream.value(true)),
       liveQuoteCenterProvider.overrideWith(
         liveQuoteCenter ?? InertLiveQuoteCenter.new,
       ),

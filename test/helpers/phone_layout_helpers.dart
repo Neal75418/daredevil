@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:daredevil/presentation/widgets/app_shell.dart';
 
 /// 真實手機版面情境。App 鎖定直放（lib/main.dart 的
 /// `setPreferredOrientations`、iOS Info.plist），不測橫放；字級上限依
@@ -64,6 +67,19 @@ const phoneScenarios = [
   ),
 ];
 
+/// 一般字級：沒有、有底部橫條的手機各一種
+final normalTextPhones = [
+  phoneScenarios.first,
+  const PhoneScenario(
+    '390×844、字級 1.0',
+    Size(390, 844),
+    dpr: 3,
+    textScale: 1.0,
+    paddingTop: 47,
+    paddingBottom: 34,
+  ),
+];
+
 /// 套用情境到測試 view，tearDown 時還原
 void applyPhoneScenario(WidgetTester tester, PhoneScenario s) {
   tester.view
@@ -83,17 +99,54 @@ void applyPhoneScenario(WidgetTester tester, PhoneScenario s) {
   });
 }
 
-/// 比照 AppShell 的手機版面：底部導覽列以 extendBody 疊在分頁內容上
-Widget inPhoneShell(Widget tab) => Scaffold(
-  extendBody: true,
-  body: tab,
-  bottomNavigationBar: NavigationBar(
-    destinations: const [
-      NavigationDestination(icon: Icon(Icons.home), label: 'a'),
-      NavigationDestination(icon: Icon(Icons.list), label: 'b'),
+/// 把分頁放進真的 [AppShell]：不到 600 寬是底部導覽列，以上是側邊導覽列
+Widget inPhoneShell(Widget tab) => _PhoneShell(tab);
+
+class _PhoneShell extends StatefulWidget {
+  const _PhoneShell(this.tab);
+
+  final Widget tab;
+
+  @override
+  State<_PhoneShell> createState() => _PhoneShellState();
+}
+
+class _PhoneShellState extends State<_PhoneShell> {
+  late final _router = GoRouter(
+    routes: [
+      StatefulShellRoute.indexedStack(
+        builder: (_, _, shell) => AppShell(navigationShell: shell),
+        branches: [
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/', builder: (_, _) => widget.tab)],
+          ),
+        ],
+      ),
     ],
-  ),
-);
+  );
+
+  @override
+  void dispose() {
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Router.withConfig(config: _router);
+}
+
+/// 把頁面的直向清單捲到最底。還沒建出來的列會讓總長一路變，要捲到不再變
+Future<void> scrollToBottom(WidgetTester tester) async {
+  final position = tester
+      .stateList<ScrollableState>(find.byType(Scrollable))
+      .firstWhere((s) => s.axisDirection == AxisDirection.down)
+      .position;
+  for (var i = 0; i < 50 && position.extentAfter > 0; i++) {
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+  }
+  expect(position.extentAfter, 0, reason: '前提：已經捲到底');
+}
 
 /// 捲到底後，[target] 必須完整位於底部導覽列上方（沒被疊住）
 Future<void> expectAboveNavBar(WidgetTester tester, Finder target) async {

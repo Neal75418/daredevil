@@ -179,7 +179,7 @@ void main() {
     expect(find.byType(HistoryCatchUpBanner), findsOneWidget);
     expect(find.textContaining('正在補過去的行情'), findsOneWidget);
     expect(header, findsOneWidget);
-    // 底部導覽列約 80pt 會蓋住內容（測試裡沒有 Shell）
+    // 測試裡沒有 Shell，底部留 80 給導覽列
     expect(tester.getBottomLeft(header).dy, lessThanOrEqualTo(844 - 80));
     // 族群卡片進場動畫計時器推完（載入翻譯會晚一個 frame 才開始）
     await tester.pump(const Duration(seconds: 2));

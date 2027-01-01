@@ -123,31 +123,27 @@ void main() {
     expect(refreshed, 1);
   });
 
-  testWidgets('底部讓出 MediaQuery.padding.bottom（疊在上方的導覽列）', (tester) async {
-    // 高 500：置中在整個 600 高 body 會壓到導覽列；讓出導覽列後才放得下
-    const tall = SizedBox(key: Key('block'), width: 100, height: 500);
+  testWidgets('底部讓出 MediaQuery.padding.bottom（iPhone 底部橫條）', (tester) async {
+    // 高 550：在整個 600 高置中會壓到底部橫條（566 起）；讓出後才放得下
+    const tall = SizedBox(key: Key('block'), width: 100, height: 550);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          extendBody: true,
-          body: const FillRemainingScrollable(child: tall),
-          bottomNavigationBar: NavigationBar(
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home), label: 'a'),
-              NavigationDestination(icon: Icon(Icons.list), label: 'b'),
-            ],
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: Size(800, 600),
+            padding: EdgeInsets.only(bottom: 34),
           ),
+          child: Scaffold(body: FillRemainingScrollable(child: tall)),
         ),
       ),
     );
 
-    final nav = tester.getRect(find.byType(NavigationBar));
     final box = tester.getRect(find.byKey(const Key('block')));
-    expect(box.bottom, lessThanOrEqualTo(nav.top));
-    expect(box.center.dy, closeTo(nav.top / 2, 0.5), reason: '在導覽列上方的空間置中');
+    expect(box.bottom, lessThanOrEqualTo(566));
+    expect(box.center.dy, closeTo(283, 0.5), reason: '在底部橫條上方的空間置中');
   });
 
-  testWidgets('頂部讓出 MediaQuery.padding.top（無 AppBar 頁的狀態列）', (tester) async {
+  testWidgets('頂部讓出 MediaQuery.padding.top（沒有被外層讓掉時）', (tester) async {
     // 內容高於可用空間時從頂端排起，不得被狀態列蓋住
     await tester.pumpWidget(
       const MaterialApp(

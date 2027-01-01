@@ -51,7 +51,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     final body = shouldShowRail
         ? _buildRailLayout(context, shell)
-        : _buildBottomNavLayout(shell);
+        : _buildBottomNavLayout(context, shell);
 
     if (isOnline) return body;
 
@@ -64,14 +64,24 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   /// 手機佈局：底部導覽列
-  Widget _buildBottomNavLayout(Widget shell) {
+  Widget _buildBottomNavLayout(BuildContext context, Widget shell) {
     return Scaffold(
-      extendBody: true,
       body: shell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: widget.navigationShell.currentIndex,
-        onDestinationSelected: _onDestinationSelected,
-        destinations: _buildNavigationDestinations(),
+      // 導覽列跟卡片（深色）、頁面（淺色）同色，要有線才看得出清單到哪裡為止
+      bottomNavigationBar: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+        ),
+        child: NavigationBar(
+          selectedIndex: widget.navigationShell.currentIndex,
+          onDestinationSelected: _onDestinationSelected,
+          destinations: _buildNavigationDestinations(),
+        ),
       ),
     );
   }
@@ -115,7 +125,15 @@ class _AppShellState extends ConsumerState<AppShell> {
             width: Breakpoints.navigationRailDividerWidth,
             color: theme.colorScheme.outlineVariant,
           ),
-          Expanded(child: shell),
+          // 沒有底部導覽列替內容擋住平板底部的系統橫條，在這裡統一讓出來
+          Expanded(
+            child: SafeArea(
+              left: false,
+              top: false,
+              right: false,
+              child: shell,
+            ),
+          ),
         ],
       ),
     );

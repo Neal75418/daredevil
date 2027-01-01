@@ -2083,6 +2083,18 @@ void main() {
     });
   });
 
+  for (final scenario in phoneScenarios) {
+    testWidgets('🚨 $scenario 捲到底，最後的免責聲明不被導覽列蓋住', (tester) async {
+      applyPhoneScenario(tester, scenario);
+      await tester.pumpWidget(buildTestWidget(wrap: inPhoneShell));
+      await tester.pump(const Duration(seconds: 1));
+      await scrollToBottom(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await expectAboveNavBar(tester, find.text('disclaimer.short'));
+    });
+  }
+
   group('頂層錯誤在手機上（含底部導覽列）', () {
     final states = {
       '一般錯誤': const TodayState(error: 'Database error'),

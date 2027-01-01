@@ -830,6 +830,35 @@ void main() {
     }
   });
 
+  // 🚨 分組檢視是 CustomScrollView，不像 ListView 會自己留底部的空間
+  group('有股票時在手機上捲到底', () {
+    for (final group in WatchlistGroup.values) {
+      for (final scenario in normalTextPhones) {
+        testWidgets('🚨 ${group.name}：$scenario 最後一檔不被導覽列蓋住', (tester) async {
+          applyPhoneScenario(tester, scenario);
+          await tester.pumpWidget(
+            buildTestWidget(
+              watchlistState: WatchlistState(
+                group: group,
+                items: [
+                  for (var i = 0; i < 12; i++)
+                    createItem(symbol: '${1101 + i}'),
+                ],
+              ),
+              wrap: inPhoneShell,
+            ),
+          );
+          await tester.pump(const Duration(seconds: 1));
+          await scrollToBottom(tester);
+          await tester.pump(const Duration(seconds: 1));
+
+          expect(find.text('1112'), findsOneWidget, reason: '前提：最後一檔有畫出來');
+          await expectAboveNavBar(tester, find.byType(StockCard).last);
+        });
+      }
+    }
+  });
+
   group('盤中即時報價', () {
     final morning = DateTime(2026, 10, 6, 10, 15);
 

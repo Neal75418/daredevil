@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/responsive_helper.dart';
-import 'package:daredevil/presentation/providers/connectivity_provider.dart';
 import 'package:daredevil/presentation/widgets/app_shell.dart';
 
 import '../../helpers/provider_test_helpers.dart';
@@ -69,9 +68,6 @@ void main() {
         router: router,
         // key 字串比中文標籤長，也會把導覽列撐開
         zhTranslations: true,
-        overrides: [
-          connectivityProvider.overrideWith((_) => Stream.value(true)),
-        ],
       ),
     );
     await tester.pumpAndSettle();

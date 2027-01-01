@@ -44,15 +44,14 @@ void main() {
     expect(find.text('sheet'), findsOneWidget);
     expect(innerKey.currentState!.canPop(), isFalse);
     expect(rootKey.currentState!.canPop(), isTrue);
-    // 遮罩延伸到畫面最底（此簡化版面下，開在內層導覽器時只到導覽列上方；
-    // 實際 AppShell 用 extendBody，兩者都到底，由下一個測試驗使用者症狀）
+    // 遮罩延伸到畫面最底（開在內層導覽器時只到導覽列上方）
     final screenHeight =
         tester.view.physicalSize.height / tester.view.devicePixelRatio;
     final barrier = tester.getRect(find.byType(ModalBarrier).last);
     expect(barrier.bottom, screenHeight);
   });
 
-  // 與 AppShell 相同結構（go_router 分頁殼層＋extendBody）：面板開著時點
+  // 與 AppShell 相同結構（go_router 分頁殼層）：面板開著時點
   // 導覽列不會切分頁（遮罩吃掉點擊、只關面板）。開在分頁導覽器時會切走，
   // 切回來面板還開著——這就是要消除的症狀
   testWidgets('分頁殼層下，面板開著時點導覽列不切分頁、只關面板', (tester) async {
@@ -62,7 +61,6 @@ void main() {
       routes: [
         StatefulShellRoute.indexedStack(
           builder: (context, state, shell) => Scaffold(
-            extendBody: true,
             body: shell,
             bottomNavigationBar: NavigationBar(
               selectedIndex: shell.currentIndex,

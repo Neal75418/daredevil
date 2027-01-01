@@ -190,7 +190,7 @@ class AppTheme {
 
       // 底部導航
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: _surfaceDark.withValues(alpha: 0.85),
+        backgroundColor: _surfaceDark,
         indicatorColor: primaryColor.withValues(alpha: 0.2),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 70,
@@ -384,7 +384,7 @@ class AppTheme {
 
       // 底部導航
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: _backgroundLight.withValues(alpha: 0.95),
+        backgroundColor: _backgroundLight,
         indicatorColor: primaryColor.withValues(alpha: 0.15),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 70,

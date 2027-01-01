@@ -5,9 +5,8 @@ import 'package:flutter/material.dart';
 /// 整理。空狀態所需高度隨字級與螢幕尺寸變動，不可用固定高度或裸放在
 /// Expanded／Center 裡。
 ///
-/// - 上下讓出 `MediaQuery.padding`：主分頁的底部導覽列以 `extendBody`
-///   疊在內容上，Scaffold 會把導覽列高度併入 bottom；沒有 AppBar 的頁面
-///   （今日）top 是狀態列高度，有 AppBar 時為 0。
+/// - 上下讓出 `MediaQuery.padding`：外層還沒讓出底部的頁面，bottom 是系統
+///   橫條的高度；top 平常是 0，市場狀態列已經讓出來了。
 /// - physics 明寫 AlwaysScrollable：未指定 controller 的垂直 ScrollView
 ///   本就預設如此，但傳入 [controller]（例如 DraggableScrollableSheet
 ///   的 controller）後不再套用該預設，內容未滿版時就無法拖動或下拉。

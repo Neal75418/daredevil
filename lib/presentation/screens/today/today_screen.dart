@@ -1155,7 +1155,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         ),
 
         // 底部間距
-        const SliverToBoxAdapter(child: SizedBox(height: 80)),
+        const SliverToBoxAdapter(
+          child: SizedBox(height: DesignTokens.spacing16),
+        ),
       ],
     );
   }
