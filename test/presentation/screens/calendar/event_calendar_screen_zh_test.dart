@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart' show Intl;
 
 import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
@@ -155,6 +156,47 @@ void main() {
       );
     });
   }
+
+  Future<void> pumpOnChineseMac(
+    WidgetTester tester, {
+    required bool english,
+  }) async {
+    final original = Intl.defaultLocale;
+    addTearDown(() => Intl.defaultLocale = original);
+    Intl.defaultLocale = 'zh_Hant_TW';
+
+    applyPhoneScenario(tester, phoneScenarios.first);
+    await tester.pumpWidget(
+      buildProviderTestApp(
+        EventCalendarScreen(initialFocusedDay: DateTime(2026, 9, 18)),
+        overrides: [
+          eventCalendarProvider.overrideWith(
+            () => _FakeEventCalendarNotifier(EventCalendarState()),
+          ),
+        ],
+        zhTranslations: !english,
+        enTranslations: english,
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('系統語系是 zh_Hant_TW：星期寫「週一」，不退成簡體的「周一」', (tester) async {
+    await pumpOnChineseMac(tester, english: false);
+
+    for (final day in ['週一', '週二', '週三', '週四', '週五', '週六', '週日']) {
+      expect(find.text(day), findsOneWidget);
+    }
+  });
+
+  testWidgets('系統語系是 zh_Hant_TW、App 是英文：月曆寫英文', (tester) async {
+    await pumpOnChineseMac(tester, english: true);
+
+    expect(find.text('Mon'), findsOneWidget);
+    expect(find.text('September 2026'), findsOneWidget);
+    expect(find.bySemanticsLabel('Friday, September 18, 2026'), findsOneWidget);
+  });
 
   testWidgets('整頁捲動退路：錯誤頁以自然高度排入，不再包一層捲動區', (tester) async {
     await pumpCalendar(tester, phoneScenarios.first, 'Database error');

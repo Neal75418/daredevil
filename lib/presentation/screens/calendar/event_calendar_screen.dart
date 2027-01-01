@@ -407,6 +407,9 @@ class _EventCalendarScreenState extends ConsumerState<EventCalendarScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         TableCalendar<StockEventEntry>(
+          // 沒給時套件用系統語系：macOS 是 zh_Hant_TW，日期資料沒有這一份，
+          // 會退成簡體的 zh（「周一」）
+          locale: Localizations.localeOf(context).toString(),
           firstDay: DateTime(2000),
           lastDay: DateTime(2100),
           focusedDay: _focusedDay,
