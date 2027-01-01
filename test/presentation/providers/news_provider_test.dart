@@ -515,6 +515,50 @@ void main() {
       expect(state.isLoading, isFalse);
     });
 
+    test('彩券開獎新聞不列出，也不算進各來源的則數', () async {
+      when(
+        () => mockNewsRepo.getRecentNews(days: any(named: 'days')),
+      ).thenAnswer(
+        (_) async => [
+          createNewsEntry(id: '1', title: '威力彩第115104期開獎', source: '中央社'),
+          createNewsEntry(id: '2', title: '央行理監事會議登場', source: '中央社'),
+        ],
+      );
+      when(
+        () => mockDb.getNewsStockMappingsBatch(any()),
+      ).thenAnswer((_) async => {});
+
+      await container.read(newsProvider.notifier).loadData();
+
+      final state = container.read(newsProvider);
+      expect(state.filteredNews.map((n) => n.id), ['2']);
+      expect(state.sourceCounts[NewsSource.all], 1);
+      expect(state.sourceCounts[NewsSource.cna], 1);
+    });
+
+    test('對得到股票的新聞，寫到開獎也照列', () async {
+      when(
+        () => mockNewsRepo.getRecentNews(days: any(named: 'days')),
+      ).thenAnswer(
+        (_) async => [
+          createNewsEntry(id: 'name', title: '甲乙發行的威力彩頭獎上看10億 業績看旺'),
+          createNewsEntry(id: 'code', title: '威力彩頭獎上看10億 發行商(9902)業績看旺'),
+        ],
+      );
+      when(() => mockDb.getNewsStockMappingsBatch(any())).thenAnswer(
+        (_) async => {
+          'code': ['9902'],
+        },
+      );
+
+      await container.read(newsProvider.notifier).loadData();
+
+      final state = container.read(newsProvider);
+      expect(state.relatedStocksOf('name'), ['9901']);
+      expect(state.relatedStocksOf('code'), ['9902']);
+      expect(state.filteredNews.map((n) => n.id), ['name', 'code']);
+    });
+
     test('loadData sets empty when no news', () async {
       when(
         () => mockNewsRepo.getRecentNews(days: any(named: 'days')),

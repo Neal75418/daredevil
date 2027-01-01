@@ -6,6 +6,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/search_text.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/services/news/lottery_draw_news.dart';
 import 'package:daredevil/domain/services/news/news_dedup.dart';
 import 'package:daredevil/domain/services/news/news_stock_links.dart';
 import 'package:daredevil/presentation/providers/news_fetch_provider.dart';
@@ -259,7 +260,12 @@ class NewsNotifier extends Notifier<NewsState> {
       if (generation != _loadGeneration) return;
 
       state = state.copyWith(
-        allNews: news,
+        allNews: [
+          for (final n in news)
+            // 對得到股票的一律列出
+            if (related.containsKey(n.id) || !LotteryDrawNews.matches(n.title))
+              n,
+        ],
         relatedStocksByNewsId: related,
         mySymbols: mine,
         isLoading: false,
