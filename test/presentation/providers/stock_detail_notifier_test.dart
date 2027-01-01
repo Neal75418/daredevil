@@ -13,6 +13,8 @@ import 'package:daredevil/data/remote/twse_client.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/core/constants/chip_strength.dart';
 import 'package:daredevil/core/constants/market_index_names.dart';
+import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
 import 'package:daredevil/domain/services/chip_analysis_service.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
@@ -23,6 +25,8 @@ import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/stock_detail_header.dart';
+
+import '../../helpers/split_price_data.dart';
 
 // ==========================================
 // Mocks
@@ -615,6 +619,98 @@ void main() {
       final state = container.read(stockDetailProvider(_testSymbol));
       expect(state.hasDataMismatch, isTrue);
       expect(state.dataDate, equals(DateTime(2026, 2, 12)));
+    });
+
+    group('停牌分割過的股票：支撐、壓力', () {
+      final history = [
+        for (final p in swingPrices(ratio: 8, last: _defaultDate))
+          p.copyWith(symbol: _testSymbol),
+      ];
+      final beforeSplit = history[49];
+
+      // 存下的是分割前的低點 170，收盤 23 上下
+      Future<StockDetailState> load({DailyPriceEntry? shownPrice}) async {
+        setupLoadDataMocks(
+          priceHistory: history,
+          recentPrices: [history.last, history[history.length - 2]],
+          analysis: _analysisWithLevels(
+            _defaultDate,
+          ).copyWith(supportLevel: const Value(170)),
+        );
+        if (shownPrice != null) {
+          final inst = [createInstitutional(date: shownPrice.date)];
+          when(
+            () => mockDataSyncService.synchronizeDataDates(any(), any()),
+          ).thenReturn((
+            latestPrice: shownPrice,
+            institutionalHistory: inst,
+            dataDate: shownPrice.date,
+            hasDataMismatch: true,
+          ));
+        }
+        await container
+            .read(stockDetailProvider(_testSymbol).notifier)
+            .loadData();
+        return container.read(stockDetailProvider(_testSymbol));
+      }
+
+      test('🚨 頁頭與摘要都用還原後重找的，不是存下的 170', () async {
+        final state = await load();
+
+        expect(state.price.analysis!.supportLevel, closeTo(21.1, 1e-9));
+        expect(state.price.analysis!.resistanceLevel, closeTo(24.9, 1e-9));
+        expect(state.price.levelScale, 1);
+        expect(
+          state.aiSummary!.overallLines,
+          containsAll(['summary.overallSupport', 'summary.overallResistance']),
+          reason: '存下的 170 會寫成已跌破',
+        );
+      });
+
+      test('🚨 法人未到、資料庫的價格退回分割前那天：另記那天的價位是分析日的幾倍', () async {
+        final state = await load(shownPrice: beforeSplit);
+
+        expect(state.price.latestPrice, beforeSplit);
+        expect(state.price.levelScale, closeTo(8, 1e-9));
+        expect(state.price.analysis!.supportLevel, closeTo(21.1, 1e-9));
+        expect(state.price.analysis!.resistanceLevel, closeTo(24.9, 1e-9));
+
+        // 下一輪法人到了，價格回到分析日
+        final reloaded = await load();
+        expect(reloaded.price.levelScale, 1);
+        expect(
+          state.aiSummary!.overallLines,
+          containsAll(['summary.overallSupport', 'summary.overallResistance']),
+        );
+      });
+
+      test('營收、估值載入後重產的摘要也用重找的', () async {
+        stubFundamentalsReads();
+        final loaded = (await load()).aiSummary;
+        await container
+            .read(stockDetailProvider(_testSymbol).notifier)
+            .loadFundamentals();
+
+        final summary = container
+            .read(stockDetailProvider(_testSymbol))
+            .aiSummary!;
+        expect(summary, isNot(same(loaded)));
+        expect(summary.overallLines, contains('summary.overallSupport'));
+      });
+
+      test('重找用的行情跟評分讀同一段：分析日往前 historyRequiredDays 天', () async {
+        await load();
+
+        verify(
+          () => mockDb.getPriceHistory(
+            _testSymbol,
+            startDate: _defaultDate.subtract(
+              const Duration(days: RuleParams.historyRequiredDays),
+            ),
+            endDate: _defaultDate,
+          ),
+        ).called(1);
+      });
     });
 
     test('with empty reasons', () async {
@@ -2611,6 +2707,29 @@ void main() {
       for (final MapEntry(key: name, value: load) in loads.entries) {
         await expectLater(load, completes, reason: name);
       }
+    });
+
+    test('讀分析的途中頁面關掉：不記「載入失敗」', () async {
+      stubBefore();
+      final analysis = Completer<DailyAnalysisEntry?>();
+      when(
+        () => mockDb.getAnalysis(_testSymbol, any()),
+      ).thenAnswer((_) => analysis.future);
+      final warnings = <String>[];
+      AppLogger.setSentryDelegates(
+        breadcrumb: (message, _, _, _) => warnings.add(message),
+      );
+      addTearDown(AppLogger.setSentryDelegates);
+      final load = container
+          .read(stockDetailProvider(_testSymbol).notifier)
+          .loadData();
+      await pumpEventQueue();
+
+      container.dispose();
+      analysis.complete(_analysisWithLevels(_defaultDate));
+      await load;
+
+      expect(warnings, isEmpty);
     });
   });
 

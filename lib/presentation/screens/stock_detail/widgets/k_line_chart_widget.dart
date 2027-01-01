@@ -60,7 +60,7 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
   List<KLineEntity> _kLineData = [];
 
   /// 畫出來的第一根收盤，停牌分割、減資過的換算成最後一天的價位
-  /// （[PriceRestorer]）；圖上仍是原始價格，只有摘要的期間漲跌用它
+  /// （[PriceRestorer]）；K 棒仍是原始價格，只有摘要的期間漲跌用它
   double _firstRestoredClose = 0;
 
   @override
@@ -99,7 +99,7 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
       ..sort((a, b) => a.date.compareTo(b.date));
 
     final kLineData = <KLineEntity>[];
-    final priceChanges = <double?>[];
+    final rawEntries = <DailyPriceEntry>[];
     final restored = PriceRestorer.restore(sortedHistory);
     final restoredCloses = <double>[];
     for (final (i, entry) in sortedHistory.indexed) {
@@ -107,19 +107,33 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
           entry.high != null &&
           entry.low != null &&
           entry.close != null) {
+        final bar = restored[i];
         kLineData.add(
           KLineEntity.fromCustom(
-            time: entry.date.millisecondsSinceEpoch,
-            open: entry.open!,
-            high: entry.high!,
-            low: entry.low!,
-            close: entry.close!,
-            vol: entry.volume ?? 0,
+            time: bar.date.millisecondsSinceEpoch,
+            open: bar.open!,
+            high: bar.high!,
+            low: bar.low!,
+            close: bar.close!,
+            vol: bar.volume ?? 0,
           ),
         );
-        priceChanges.add(entry.priceChange);
-        restoredCloses.add(restored[i].close!);
+        rawEntries.add(entry);
+        restoredCloses.add(bar.close!);
       }
+    }
+
+    // 指標在**完整歷史**上計算（值存進每個 entity）再截尾顯示——
+    // 1M/3M 視圖的每根 K 都帶完整歷史算出的 MA60;且一律算全部指標
+    // (見 didUpdateWidget 註解)。
+    //
+    // 停牌分割、減資過的先用還原後的價格算，指標才不會拿兩種價位一起算；再把畫在
+    // K 棒上的換回那根當天的價位，K 棒仍是原始價格。
+    if (kLineData.isNotEmpty) {
+      DataUtil.calculateAll(kLineData, _allMainIndicators, _allSecondaries);
+    }
+    for (final (i, raw) in rawEntries.indexed) {
+      _toRawPrices(kLineData[i], raw);
     }
 
     // 漲跌欄位=跟前一天比(2026-08-05 複審 Medium #7):套件的
@@ -132,18 +146,12 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
     for (var i = 0; i < kLineData.length; i++) {
       final close = kLineData[i].close;
       final change =
-          priceChanges[i] ?? (i == 0 ? null : close - kLineData[i - 1].close);
+          rawEntries[i].priceChange ??
+          (i == 0 ? null : close - kLineData[i - 1].close);
       if (change == null) continue;
       final reference = close - change;
       kLineData[i].change = change;
       kLineData[i].ratio = reference <= 0 ? null : change / reference * 100;
-    }
-
-    // 指標在**完整歷史**上計算（值存進每個 entity）再截尾顯示——
-    // 1M/3M 視圖的每根 K 都帶完整歷史算出的 MA60;且一律算全部指標
-    // (見 didUpdateWidget 註解)。
-    if (kLineData.isNotEmpty) {
-      DataUtil.calculateAll(kLineData, _allMainIndicators, _allSecondaries);
     }
 
     final visible = widget.visibleCount;
@@ -157,6 +165,32 @@ class _KLineChartWidgetState extends State<KLineChartWidget> {
           ? 0
           : restoredCloses[kLineData.length - shown.length];
     });
+  }
+
+  /// 把 [k] 從還原後的價位換回 [raw] 當天的價位：開高低收照原始值，畫在 K 棒上的
+  /// 均線、布林、SAR 乘上比例。
+  ///
+  /// MACD 不換回去：副圖有自己的刻度，換了會讓分割前後的柱子差好幾倍、後面的扁成
+  /// 一條線。RSI、KDJ、威廉、CCI 是比率，換價位不影響
+  static void _toRawPrices(KLineEntity k, DailyPriceEntry raw) {
+    final scale = k.close > 0 ? raw.close! / k.close : 1.0;
+    double? scaled(double? value) => value == null ? null : value * scale;
+    k
+      ..open = raw.open!
+      ..high = raw.high!
+      ..low = raw.low!
+      ..close = raw.close!
+      ..maValueList = [
+        for (final v in k.maValueList ?? const <double>[]) v * scale,
+      ]
+      ..sar = scaled(k.sar);
+    final boll = k.boll;
+    if (boll == null) return;
+    boll
+      ..up = scaled(boll.up)
+      ..mid = scaled(boll.mid)
+      ..dn = scaled(boll.dn)
+      ..BOLLMA = scaled(boll.BOLLMA);
   }
 
   /// 計算用:一律全部指標(樣式不影響計算值)

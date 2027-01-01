@@ -35,6 +35,7 @@ class StockHeaderData {
     this.trendState,
     this.support,
     this.resistance,
+    this.levelScale = 1,
     this.reasons = const [],
     this.dataDate,
     this.hasDataMismatch = false,
@@ -51,8 +52,13 @@ class StockHeaderData {
   final double? latestClose;
   final double? priceChange;
   final String? trendState;
+
+  /// 支撐、壓力，分析日的價位
   final double? support;
   final double? resistance;
+
+  /// [latestClose] 那天的價位是分析日的幾倍，見 `StockPriceState.levelScale`
+  final double levelScale;
   final List<String> reasons;
   final DateTime? dataDate;
   final bool hasDataMismatch;
@@ -78,6 +84,7 @@ class StockHeaderData {
     trendState: s.price.analysis?.trendState,
     support: s.price.analysis?.supportLevel,
     resistance: s.price.analysis?.resistanceLevel,
+    levelScale: s.price.levelScale,
     reasons: s.reasons.map((r) => r.reasonType).toList(),
     dataDate: s.dataDate,
     hasDataMismatch: s.hasDataMismatch,
@@ -138,6 +145,7 @@ class StockHeaderData {
           trendState == other.trendState &&
           support == other.support &&
           resistance == other.resistance &&
+          levelScale == other.levelScale &&
           listEquals(reasons, other.reasons) &&
           dataDate == other.dataDate &&
           hasDataMismatch == other.hasDataMismatch &&
@@ -261,6 +269,11 @@ class StockDetailHeader extends StatelessWidget {
   final PriceLimitStatus limitStatus;
 
   double? get _close => live?.price ?? data.latestClose;
+
+  /// 支撐、壓力換成跟 [_close] 同一個價位：盤後資料可能退回分割、減資之前的那
+  /// 一天；即時報價是今天的，不會比分析日早，不用換回去
+  double _levelBesideClose(double level) =>
+      live == null ? level * data.levelScale : level;
 
   double? get _changePercent {
     final l = live;
@@ -669,13 +682,13 @@ class StockDetailHeader extends StatelessWidget {
         if (data.support case final supportLevel?)
           _LevelChip(
             label: 'stockDetail.support'.tr(),
-            value: supportLevel,
+            value: _levelBesideClose(supportLevel),
             color: AppTheme.downColor,
           ),
         if (data.resistance case final resistanceLevel?)
           _LevelChip(
             label: 'stockDetail.resistance'.tr(),
-            value: resistanceLevel,
+            value: _levelBesideClose(resistanceLevel),
             color: AppTheme.upColor,
           ),
       ],

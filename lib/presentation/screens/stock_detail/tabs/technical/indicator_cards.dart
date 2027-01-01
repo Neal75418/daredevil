@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/chart_indicators.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/ohlcv_data.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/cards/rsi_card.dart';
@@ -21,9 +22,12 @@ import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/cards
 /// volumes 保留、卻被 prices/highs/lows 排除，兩者長度不一致，導致
 /// calculateOBV 的長度守衛回傳 []、OBV 卡片永久空白。統一單一 filter 條件
 /// 從源頭讓四個陣列必然等長。
+///
+/// 停牌分割、減資之前的價格先換算成後來的價位（[PriceRestorer]），六張卡才不會
+/// 拿兩種價位一起算；沒換過價位的一個數字都不變。
 class _ExtractedPrices {
   _ExtractedPrices(List<DailyPriceEntry> history)
-    : _ohlcv = history.extractOhlcv();
+    : _ohlcv = PriceRestorer.restore(history).extractOhlcv();
 
   final OhlcvData _ohlcv;
 

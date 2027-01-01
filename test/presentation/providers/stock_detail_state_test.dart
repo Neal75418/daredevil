@@ -170,6 +170,13 @@ void main() {
       expect(state.latestClose, 600.0);
     });
 
+    test('levelScale：只傳它也會更新，沒傳沿用', () {
+      final state = const StockDetailState().copyWith(levelScale: 8);
+
+      expect(state.price.levelScale, 8);
+      expect(state.copyWith(latestPrice: null).price.levelScale, 8);
+    });
+
     test('latestClose returns null when no latestPrice', () {
       const state = StockDetailState();
       expect(state.latestClose, isNull);

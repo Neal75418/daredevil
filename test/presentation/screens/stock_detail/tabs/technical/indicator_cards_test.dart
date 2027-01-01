@@ -6,6 +6,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/technical/indicator_cards.dart';
 
+import '../../../../../helpers/split_price_data.dart';
 import '../../../../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -172,5 +173,77 @@ void main() {
         expect(find.text('OBV'), findsOneWidget);
       },
     );
+
+    group('停牌分割、減資過的股票', () {
+      Future<List<String>> cardTexts(
+        WidgetTester tester,
+        List<DailyPriceEntry> history,
+      ) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestApp(
+            IndicatorCardsSection(
+              priceHistory: history,
+              secondaryIndicators: ChartSecondaryIndicator.values.toSet(),
+              mainIndicators: ChartMainIndicator.values.toSet(),
+              indicatorService: indicatorService,
+            ),
+          ),
+        );
+        return [
+          for (final t in tester.widgetList<Text>(find.byType(Text))) t.data!,
+        ];
+      }
+
+      // 沒還原時：上軌 184.24、中軌 52.18、下軌 -79.89、ATR 9.84（39.44%）、RSI 8.8
+      testWidgets('🚨 0053 一拆八：布林、ATR、RSI 都在新的價位', (tester) async {
+        final texts = await cardTexts(tester, split0053);
+
+        expect(texts, containsAllInOrder(['26.54', '24.71', '22.87']));
+        expect(texts, containsAllInOrder(['0.87', '3.47%']));
+        expect(texts, contains('50.3'));
+      });
+
+      testWidgets('連續幾天沒成交不是停牌：之前的價格不換算', (tester) async {
+        final history = swingPricesWithNoTradeDays(
+          last: DateTime(2026, 12, 31),
+        );
+        final closes = [for (final p in history) ?p.close];
+        final ma20 =
+            closes.sublist(closes.length - 20).reduce((a, b) => a + b) / 20;
+
+        expect(
+          await cardTexts(tester, history),
+          contains(ma20.toStringAsFixed(2)),
+        );
+      });
+
+      for (final (name, ratio) in [('一拆八', 8.0), ('減資', 0.8)]) {
+        // 只換價格；真的分割後成交股數也會變，那部分沒有模擬
+        testWidgets('$name：只換價格時，六張卡都跟沒換過價位的一樣', (tester) async {
+          final last = DateTime(2026, 12, 31);
+          final expected = await cardTexts(
+            tester,
+            swingPrices(ratio: 1, last: last),
+          );
+          expect(
+            expected,
+            containsAll([
+              'RSI(14)',
+              'KDJ(9,3,3)',
+              'MACD(12,26,9)',
+              'BOLL(20,2)',
+              'OBV',
+              'ATR(14)',
+            ]),
+          );
+
+          expect(
+            await cardTexts(tester, swingPrices(ratio: ratio, last: last)),
+            expected,
+          );
+        });
+      }
+    });
   });
 }

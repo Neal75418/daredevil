@@ -191,6 +191,59 @@ void main() {
       expect(find.text('stockDetail.resistance 27.85'), findsOneWidget);
     });
 
+    group('分割前那天的價位是分析日的 8 倍', () {
+      const live = StockHeaderLive(
+        price: 24.96,
+        changePercent: -7,
+        change: -1.88,
+        statusText: 'liveQuote.closed',
+      );
+
+      for (final (name, quote, support, resistance) in [
+        ('沒有即時報價、價格是分割前那天的：換成那天的價位', null, '180.00', '220.00'),
+        ('🚨 有今天的即時報價：已經是新價位，不換', live, '22.50', '27.50'),
+      ]) {
+        testWidgets(name, (tester) async {
+          widenViewport(tester);
+          final state = StockDetailState(
+            price: StockPriceState(
+              latestPrice: createPrice(close: 214.75),
+              analysis: createAnalysis(
+                supportLevel: 22.5,
+                resistanceLevel: 27.5,
+              ),
+              levelScale: 8,
+            ),
+          );
+
+          await tester.pumpWidget(
+            buildTestApp(
+              StockDetailHeader(
+                data: StockHeaderData.fromState(state),
+                symbol: '0053',
+                live: quote,
+              ),
+            ),
+          );
+
+          expect(find.text(quote == null ? '214.75' : '24.96'), findsOneWidget);
+          expect(find.text('stockDetail.support $support'), findsOneWidget);
+          expect(
+            find.text('stockDetail.resistance $resistance'),
+            findsOneWidget,
+          );
+        });
+      }
+
+      test('只有價位倍數變了，頁頭也要重畫', () {
+        StockHeaderData header(double scale) => StockHeaderData.fromState(
+          StockDetailState(price: StockPriceState(levelScale: scale)),
+        );
+
+        expect(header(8), isNot(header(1)));
+      });
+    });
+
     testWidgets('renders in dark mode', (tester) async {
       widenViewport(tester);
       final state = createHeaderData();

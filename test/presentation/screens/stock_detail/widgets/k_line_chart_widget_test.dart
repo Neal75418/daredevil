@@ -5,6 +5,7 @@ import 'package:k_chart_plus/k_chart_plus.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/screens/stock_detail/widgets/k_line_chart_widget.dart';
 
+import '../../../../helpers/split_price_data.dart';
 import '../../../../helpers/widget_test_helpers.dart';
 
 void main() {
@@ -138,6 +139,119 @@ void main() {
 
         expect(entities[1].ratio, isNull);
       });
+    });
+
+    group('停牌分割、減資過的股票', () {
+      final last = DateTime(2026, 12, 31);
+
+      Future<List<KLineEntity>> entitiesOf(
+        WidgetTester tester,
+        List<DailyPriceEntry> history,
+      ) async {
+        widenViewport(tester);
+        await tester.pumpWidget(
+          buildTestApp(KLineChartWidget(priceHistory: history)),
+        );
+        return tester
+            .widget<KChartWidget>(find.byType(KChartWidget))
+            .datas!
+            .cast<KLineEntity>();
+      }
+
+      /// 畫在 K 棒上、跟價格同單位的數字
+      List<double?> priceValues(KLineEntity k) => [
+        ...k.maValueList!,
+        k.boll!.up,
+        k.boll!.mid,
+        k.boll!.dn,
+        k.boll!.BOLLMA,
+        k.sar,
+      ];
+
+      /// 畫在副圖的數字：MACD 整張圖都是最後一天的價位，其餘跟價格高低無關
+      List<double?> plainValues(KLineEntity k) => [
+        k.dif,
+        k.dea,
+        k.macd,
+        k.k,
+        k.d,
+        k.j,
+        k.rsi,
+        k.r,
+        k.cci,
+        k.MA5Volume,
+        k.MA10Volume,
+      ];
+
+      // 沒還原時：中軌 52.18、下軌 -83.32
+      testWidgets('🚨 0053 一拆八：最後一根的月線與布林都在新的價位', (tester) async {
+        final k = (await entitiesOf(tester, split0053)).last;
+
+        expect(k.maValueList![2], closeTo(24.7087, 1e-4));
+        expect(k.boll!.up, closeTo(26.5913, 1e-4));
+        expect(k.boll!.mid, closeTo(24.7087, 1e-4));
+        expect(k.boll!.dn, closeTo(22.8261, 1e-4));
+      });
+
+      testWidgets('連續幾天沒成交不是停牌：之前的價格不換算', (tester) async {
+        final history = swingPricesWithNoTradeDays(last: last);
+        final closes = [for (final p in history) ?p.close];
+        final k = (await entitiesOf(tester, history)).last;
+
+        expect(
+          k.maValueList![2],
+          closeTo(
+            closes.sublist(closes.length - 20).reduce((a, b) => a + b) / 20,
+            1e-9,
+          ),
+        );
+      });
+
+      for (final (name, ratio) in [('一拆八', 8.0), ('減資', 0.8)]) {
+        testWidgets('$name：K 棒上的線照當天的價位，副圖不受換價位影響', (tester) async {
+          final plain = await entitiesOf(
+            tester,
+            swingPrices(ratio: 1, last: last),
+          );
+          final history = swingPrices(ratio: ratio, last: last);
+          final split = await entitiesOf(tester, history);
+
+          expect(split.length, history.length);
+          for (final (i, k) in split.indexed) {
+            final scale = i < 50 ? ratio : 1.0;
+            final raw = history[i];
+            // K 棒仍是交易所的原始價格
+            expect(
+              [k.open, k.high, k.low, k.close, k.vol, k.change],
+              [
+                raw.open,
+                raw.high,
+                raw.low,
+                raw.close,
+                raw.volume,
+                raw.priceChange,
+              ],
+              reason: '第 $i 根',
+            );
+            for (final (j, v) in priceValues(plain[i]).indexed) {
+              expect(
+                priceValues(k)[j],
+                v == null ? isNull : closeTo(v * scale, 1e-6),
+                reason: '第 $i 根、畫在 K 棒上的第 $j 個',
+              );
+            }
+            for (final (j, v) in plainValues(plain[i]).indexed) {
+              expect(
+                plainValues(k)[j],
+                v == null ? isNull : closeTo(v, 1e-6),
+                reason: '第 $i 根、畫在副圖的第 $j 個',
+              );
+            }
+          }
+          expect(priceValues(split.last), everyElement(isNotNull));
+          expect(plainValues(split.last), everyElement(isNotNull));
+        });
+      }
     });
   });
 }

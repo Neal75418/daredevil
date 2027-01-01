@@ -19,6 +19,7 @@ import 'package:daredevil/data/repositories/market_data_repository.dart';
 import 'package:daredevil/domain/models/market_overview_models.dart';
 import 'package:daredevil/domain/models/stock_summary.dart';
 import 'package:daredevil/domain/services/data_sync_service.dart';
+import 'package:daredevil/domain/services/analysis/display_levels.dart';
 import 'package:daredevil/domain/services/analysis_summary_service.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 import 'package:daredevil/presentation/mappers/summary_localizer.dart';
@@ -223,6 +224,25 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
     }
   }
 
+  /// [day] 那天的分析，和重找支撐壓力用的行情（跟評分讀同一段，見
+  /// [DisplayLevels]）；沒有分析就不讀行情
+  Future<(DailyAnalysisEntry?, List<DailyPriceEntry>)> _loadAnalysis(
+    DateTime day,
+  ) async {
+    // 等第一段讀取時頁面可能已經關掉，之後不能再碰 ref
+    final db = _db;
+    final analysis = await db.getAnalysis(_symbol, day);
+    if (analysis == null) return (null, const <DailyPriceEntry>[]);
+    final history = await db.getPriceHistory(
+      _symbol,
+      startDate: day.subtract(
+        const Duration(days: RuleParams.historyRequiredDays),
+      ),
+      endDate: day,
+    );
+    return (analysis, history);
+  }
+
   /// 載入股票詳情資料。
   ///
   /// 回傳的 Future 在最新一輪完成時才完成：被較新一輪取代時改等較新那輪，
@@ -272,7 +292,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         stock,
         priceHistory,
         recentPrices,
-        analysis,
+        (storedAnalysis, levelHistory),
         reasons,
         dbInstHistory,
         instMarketDates,
@@ -286,7 +306,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
           endDate: normalizedToday,
         ),
         _db.getRecentPrices(_symbol, count: 2),
-        _db.getAnalysis(_symbol, analysisDate),
+        _loadAnalysis(analysisDate),
         _db.getReasons(_symbol, analysisDate),
         _db.getInstitutionalHistory(
           _symbol,
@@ -348,6 +368,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
       // （見 [_summaryPricesAsOf]）
       final summaryPrices = _summaryPricesAsOf(priceHistory, analysisDate);
       final summaryPrice = summaryPrices.lastOrNull ?? displayPrice;
+      final analysis = DisplayLevels.of(storedAnalysis, levelHistory);
       final _SummaryInputs summaryInputs = (
         analysis: analysis,
         reasons: reasons,
@@ -373,6 +394,7 @@ class StockDetailNotifier extends Notifier<StockDetailState> {
         latestPrice: displayPrice,
         priceHistory: priceHistory,
         analysis: analysis,
+        levelScale: DisplayLevels.scaleOn(levelHistory, displayPrice?.date),
         reasons: reasons,
         institutionalHistory: syncedInstHistory,
         aiSummary: summary,

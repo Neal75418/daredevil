@@ -16,12 +16,20 @@ class StockPriceState {
     this.latestPrice,
     this.priceHistory = const [],
     this.analysis,
+    this.levelScale = 1,
   });
 
   final StockMasterEntry? stock;
   final DailyPriceEntry? latestPrice;
   final List<DailyPriceEntry> priceHistory;
+
+  /// 支撐、壓力是分析日的價位（`DisplayLevels`），停牌分割、減資過的跟資料庫存的
+  /// 不同
   final DailyAnalysisEntry? analysis;
+
+  /// [latestPrice] 那天的價位是分析日的幾倍。上市法人未到時 [latestPrice] 退回前
+  /// 一個交易日，可能還在分割、減資之前；平常都是 1
+  final double levelScale;
 
   /// 漲跌幅百分比
   ///
@@ -37,6 +45,7 @@ class StockPriceState {
     Object? latestPrice = sentinel,
     List<DailyPriceEntry>? priceHistory,
     Object? analysis = sentinel,
+    double? levelScale,
   }) {
     return StockPriceState(
       stock: stock == sentinel ? this.stock : stock as StockMasterEntry?,
@@ -47,6 +56,7 @@ class StockPriceState {
       analysis: analysis == sentinel
           ? this.analysis
           : analysis as DailyAnalysisEntry?,
+      levelScale: levelScale ?? this.levelScale,
     );
   }
 }
@@ -265,6 +275,7 @@ class StockDetailState {
     Object? latestPrice = sentinel,
     List<DailyPriceEntry>? priceHistory,
     Object? analysis = sentinel,
+    double? levelScale,
     // 基本面欄位
     List<MonthlyRevenueEntry>? revenueHistory,
     Object? dividendSummary = sentinel,
@@ -305,7 +316,8 @@ class StockDetailState {
         stock != sentinel ||
         latestPrice != sentinel ||
         priceHistory != null ||
-        analysis != sentinel;
+        analysis != sentinel ||
+        levelScale != null;
 
     final needsFundamentalsUpdate =
         revenueHistory != null ||
@@ -340,6 +352,7 @@ class StockDetailState {
               latestPrice: latestPrice,
               priceHistory: priceHistory,
               analysis: analysis,
+              levelScale: levelScale,
             )
           : price,
       fundamentals: needsFundamentalsUpdate
