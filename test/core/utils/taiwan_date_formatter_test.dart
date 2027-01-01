@@ -19,10 +19,5 @@ void main() {
       expect(TaiwanDateFormatter.formatQuarter(2024, 1), '113 Q1');
       expect(TaiwanDateFormatter.formatQuarter(2024, 4), '113 Q4');
     });
-
-    test('formatDualYear shows both calendars', () {
-      expect(TaiwanDateFormatter.formatDualYear(2024), '2024 (民113)');
-      expect(TaiwanDateFormatter.formatDualYear(2025), '2025 (民114)');
-    });
   });
 }

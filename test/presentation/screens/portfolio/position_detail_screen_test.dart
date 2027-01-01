@@ -135,6 +135,35 @@ void main() {
   }
 
   group('PositionDetailScreen', () {
+    testWidgets('手機寬度：大金額在一行，放不下時縮小', (tester) async {
+      tester.view.physicalSize = const Size(360, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildTestWidget(
+          portfolioState: PortfolioState(
+            positions: [
+              createPosition(
+                quantity: 20000,
+                avgCost: 1234.56,
+                currentPrice: 1860,
+                totalDividendReceived: 1234567,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final oneLine = tester.getSize(find.text('0')).height;
+      for (final text in [
+        'NT\$1,234.56', 'NT\$1,860.00', 'NT\$37,200,000', // 均價、現價、市值
+        '+12508800', '+NT\$1,234,567', // 未實現損益、股利
+      ]) {
+        expect(tester.getSize(find.text(text)).height, oneLine, reason: text);
+      }
+    });
+
     testWidgets('shows AppBar with symbol when no position', (tester) async {
       widenViewport(tester);
       await tester.pumpWidget(buildTestWidget());

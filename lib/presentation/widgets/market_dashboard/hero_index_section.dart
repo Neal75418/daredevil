@@ -101,35 +101,41 @@ class HeroIndexSection extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        index.name == MarketIndexNames.tpexIndex
-                            ? 'marketOverview.tpexIndex'.tr()
-                            : 'marketOverview.taiex'.tr(),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        children: [
+                          Text(
+                            index.name == MarketIndexNames.tpexIndex
+                                ? 'marketOverview.tpexIndex'.tr()
+                                : 'marketOverview.taiex'.tr(),
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          // 非即時角標(靜默稽核 #3):API 掛掉回退 DB 昨收時,
+                          // 不得與即時值同貌——帶資料日期讓「多舊」可見
+                          if (isStale) ...[
+                            const SizedBox(width: DesignTokens.spacing4),
+                            Text(
+                              'marketOverview.indexStale'.tr(
+                                namedArgs: {
+                                  'date':
+                                      '${index.date.month}/${index.date.day}',
+                                },
+                              ),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.brightness == Brightness.light
+                                    ? WarningColors.warningOnLight
+                                    : WarningColors.warning,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      // 非即時角標(靜默稽核 #3):API 掛掉回退 DB 昨收時,
-                      // 不得與即時值同貌——帶資料日期讓「多舊」可見
-                      if (isStale) ...[
-                        const SizedBox(width: DesignTokens.spacing4),
-                        Text(
-                          'marketOverview.indexStale'.tr(
-                            namedArgs: {
-                              'date': '${index.date.month}/${index.date.day}',
-                            },
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.brightness == Brightness.light
-                                ? WarningColors.warningOnLight
-                                : WarningColors.warning,
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                   // 漲跌幅 badge
                   Container(
@@ -159,35 +165,39 @@ class HeroIndexSection extends StatelessWidget {
               ),
               const SizedBox(height: DesignTokens.spacing8),
 
-              // 大數字 + 漲跌
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  PriceFlash(
-                    // 以指數名稱為 key:手機版切換上市/上櫃時沿用同一個位置,
-                    // 沒有 key 會把另一個指數的閃色事件當成變動重播
-                    key: ValueKey(index.name),
-                    flash: flash,
-                    enabled: flashEnabled,
-                    child: Text(
-                      formatter.format(index.close),
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
+              // 大數字 + 漲跌。窄手機放不下時兩個一起縮小
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    PriceFlash(
+                      // 以指數名稱為 key:手機版切換上市/上櫃時沿用同一個位置,
+                      // 沒有 key 會把另一個指數的閃色事件當成變動重播
+                      key: ValueKey(index.name),
+                      flash: flash,
+                      enabled: flashEnabled,
+                      child: Text(
+                        formatter.format(index.close),
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.w900,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: DesignTokens.spacing12),
+                    Text(
+                      '$sign${formatter.format(index.change)}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                  ),
-                  const SizedBox(width: DesignTokens.spacing12),
-                  Text(
-                    '$sign${formatter.format(index.change)}',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: color,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
 
               if (statusText case final status?)

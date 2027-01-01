@@ -223,11 +223,93 @@ void main() {
         moreOrLessEquals(tester.getSize(find.text('23.45')).height),
         reason: '放得下時是原本的大小，不放大',
       );
-      expect(
-        find.byType(FittedBox),
-        findsNWidgets(6),
-        reason: '只有收盤、趨勢、反轉三列會縮；英文的情緒標籤靠空白折行',
+    });
+
+    testWidgets('手機寬度比較 4 檔：每一列的數字都在一行，放不下時縮小', (tester) async {
+      tester.view.physicalSize = const Size(360, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const symbols = ['1', '2', '3', '4'];
+      Map<String, T> each<T>(T Function(String s) of) => {
+        for (final s in symbols) s: of(s),
+      };
+      final state = ComparisonState(
+        symbols: symbols,
+        latestPricesMap: each((s) => createPrice(s, 1210)),
+        // 65 個交易日；最後一天、近 1 月、近 3 月的漲幅各不相同
+        priceHistoriesMap: each(
+          (s) => [
+            for (var i = 0; i < 65; i++)
+              createPrice(s, switch (i) {
+                64 => 1210,
+                63 => 1100,
+                >= 30 => 600,
+                _ => 500,
+              }, date: defaultDate.subtract(Duration(days: 64 - i))),
+          ],
+        ),
+        valuationsMap: each(
+          (s) =>
+              createValuation(s, per: 1234.5, pbr: 123.45, dividendYield: 12.3),
+        ),
+        revenueMap: each(
+          (s) => [
+            MonthlyRevenueEntry(
+              symbol: s,
+              date: defaultDate,
+              revenueYear: 2026,
+              revenueMonth: 1,
+              revenue: 1000,
+              momGrowth: -120.8,
+              yoyGrowth: 1163.5,
+            ),
+          ],
+        ),
+        epsMap: each(
+          (s) => [
+            FinancialDataEntry(
+              symbol: s,
+              date: defaultDate,
+              statementType: 'INCOME',
+              dataType: 'EPS',
+              value: -129.43,
+            ),
+          ],
+        ),
+        institutionalMap: each(
+          (s) => [
+            DailyInstitutionalEntry(
+              symbol: s,
+              date: defaultDate,
+              foreignNet: -28460000,
+              investmentTrustNet: 112846000,
+              dealerNet: -12345000,
+            ),
+          ],
+        ),
       );
+
+      await tester.pumpWidget(
+        buildProviderTestApp(
+          scrollable(ComparisonTable(state: state)),
+          zhTranslations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final oneLine = tester.getSize(find.text('-').first).height;
+      for (final text in [
+        '1210.00', '+10.0%', '+101.7%', '+142.0%', // 收盤、漲跌幅、近1月、近3月
+        '1234.5', '123.45', '12.3%', // 本益比、淨值比、殖利率
+        '-120.8%', '1163.5%', '-129.43', // 月增、年增、EPS
+        '-28460', '+112846', '-12345', // 外資、投信、自營
+      ]) {
+        final cells = find.text(text);
+        expect(cells, findsNWidgets(4), reason: text);
+        for (var i = 0; i < cells.evaluate().length; i++) {
+          expect(tester.getSize(cells.at(i)).height, oneLine, reason: text);
+        }
+      }
     });
 
     testWidgets('手機寬度比較 4 檔：收盤放不下時縮小，不從數字中間折行', (tester) async {
@@ -306,13 +388,29 @@ void main() {
       expect(valuesOf(tester, '反轉狀態'), ['弱轉強', '強轉弱', '無', '-']);
     });
 
-    testWidgets('手機寬度比較 4 檔的英文：趨勢與反轉縮小，不從單字中間折行', (tester) async {
+    testWidgets('手機寬度比較 4 檔的英文：只有一個單字的不折行，有空白的可以折', (tester) async {
       tester.view.physicalSize = const Size(360, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         buildProviderTestApp(
-          scrollable(ComparisonTable(state: trends)),
+          scrollable(
+            ComparisonTable(
+              state: trends.copyWith(
+                summariesMap: {
+                  for (final (i, sentiment) in const [
+                    SummarySentiment.neutral,
+                    SummarySentiment.bearish,
+                    SummarySentiment.strongBullish,
+                  ].indexed)
+                    '${i + 1}': StockSummary(
+                      overallLines: const [],
+                      sentiment: sentiment,
+                    ),
+                },
+              ),
+            ),
+          ),
           enTranslations: true,
         ),
       );
@@ -325,9 +423,22 @@ void main() {
       ]) {
         expect(valuesOf(tester, label), values);
         for (final text in values.take(3)) {
-          expect(tester.getSize(find.text(text)).height, oneLine, reason: text);
+          for (final e in find.text(text).evaluate()) {
+            expect(e.size!.height, oneLine, reason: text);
+          }
         }
       }
+      expect(valuesOf(tester, 'Sentiment'), [
+        'Neutral',
+        'Bearish',
+        'Strong Bull Bias',
+        '-',
+      ]);
+      expect(tester.getSize(find.text('Neutral')).height, oneLine);
+      expect(
+        tester.getSize(find.text('Strong Bull Bias')).height,
+        greaterThan(oneLine),
+      );
     });
 
     testWidgets('renders in dark mode', (tester) async {

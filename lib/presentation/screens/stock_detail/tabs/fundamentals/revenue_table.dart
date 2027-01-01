@@ -19,6 +19,12 @@ class RevenueTable extends StatelessWidget {
   final List<MonthlyRevenueEntry> revenues;
   final bool showROCYear;
 
+  // 各欄的比例照 360 寬手機上需要的寬度分（表格只剩 264）：年月「2026/11」
+  // 52、營收「9999.9萬」57、三位數成長率連標章 70
+  static const _monthFlex = 9;
+  static const _amountFlex = 10;
+  static const _growthFlex = 12;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -46,16 +52,17 @@ class RevenueTable extends StatelessWidget {
           children: [
             if (avg3m != null) ...[
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'stockDetail.revenueYoY3mAvg'.tr(),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  Expanded(
+                    child: Text(
+                      'stockDetail.revenueYoY3mAvg'.tr(),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                   // 沿用表格同款 growth badge（round-then-sign／平盤中性色）
-                  buildGrowthBadge(context, avg3m),
+                  Expanded(child: buildGrowthBadge(context, avg3m)),
                 ],
               ),
               const SizedBox(height: DesignTokens.spacing8),
@@ -64,22 +71,24 @@ class RevenueTable extends StatelessWidget {
               buildHeaderCell(
                 context,
                 'stockDetail.revenueMonth'.tr(),
-                flex: 3,
+                flex: _monthFlex,
               ),
               buildHeaderCell(
                 context,
                 'stockDetail.revenueAmount'.tr(),
-                flex: 3,
+                flex: _amountFlex,
                 textAlign: TextAlign.end,
               ),
               buildHeaderCell(
                 context,
                 'stockDetail.revenueMoM'.tr(),
+                flex: _growthFlex,
                 textAlign: TextAlign.end,
               ),
               buildHeaderCell(
                 context,
                 'stockDetail.revenueYoY'.tr(),
+                flex: _growthFlex,
                 textAlign: TextAlign.end,
               ),
             ]),
@@ -90,14 +99,15 @@ class RevenueTable extends StatelessWidget {
 
               return buildTableDataRow(context, index, [
                 Expanded(
-                  flex: 3,
-                  child: Text(
+                  flex: _monthFlex,
+                  child: buildFigure(
                     showROCYear
                         ? TaiwanDateFormatter.formatYearMonth(
                             rev.revenueYear,
                             rev.revenueMonth,
                           )
                         : '${rev.revenueYear}/${rev.revenueMonth.toString().padLeft(2, '0')}',
+                    alignment: Alignment.centerLeft,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: index == 0
                           ? FontWeight.bold
@@ -106,24 +116,23 @@ class RevenueTable extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  flex: 3,
-                  child: Text(
+                  flex: _amountFlex,
+                  child: buildFigure(
                     formatRevenueThousands(
                       rev.revenue,
                       Localizations.localeOf(context),
                     ),
-                    textAlign: TextAlign.end,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
                 Expanded(
-                  flex: 2,
+                  flex: _growthFlex,
                   child: buildGrowthBadge(context, rev.momGrowth),
                 ),
                 Expanded(
-                  flex: 2,
+                  flex: _growthFlex,
                   child: buildGrowthBadge(context, rev.yoyGrowth),
                 ),
               ]);

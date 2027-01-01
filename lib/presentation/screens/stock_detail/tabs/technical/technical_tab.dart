@@ -110,11 +110,13 @@ class _TechnicalTabState extends ConsumerState<TechnicalTab> {
           .map(
             (range) => ButtonSegment<ChartTimeRange>(
               value: range,
-              label: Text(range.label),
+              label: FittedBox(fit: BoxFit.scaleDown, child: Text(range.label)),
             ),
           )
           .toList(),
       selected: {_timeRange},
+      // 打勾圖示佔掉的寬度會讓窄手機的「3M」放不下、字變小；選中的那格有底色
+      showSelectedIcon: false,
       onSelectionChanged: (Set<ChartTimeRange> selection) {
         _setTimeRange(selection.first);
       },

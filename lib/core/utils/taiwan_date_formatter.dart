@@ -26,11 +26,4 @@ class TaiwanDateFormatter {
   static String formatQuarter(int year, int quarter) {
     return '${toROCYear(year)} Q$quarter';
   }
-
-  /// 同時顯示西元年與民國年
-  ///
-  /// 例：2024 → "2024 (民113)"
-  static String formatDualYear(int year) {
-    return '$year (民${toROCYear(year)})';
-  }
 }

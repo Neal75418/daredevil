@@ -6,6 +6,18 @@ import 'package:daredevil/core/utils/number_formatter.dart';
 
 /// 基本面區塊共用的輔助 Widget。
 
+/// 表格裡的一個數字或年月；欄位放不下時縮小、不折行（折行會把它從中間拆成
+/// 兩段）
+Widget buildFigure(
+  String text, {
+  TextStyle? style,
+  Alignment alignment = Alignment.centerRight,
+}) => FittedBox(
+  fit: BoxFit.scaleDown,
+  alignment: alignment,
+  child: Text(text, style: style),
+);
+
 /// 建立成長率標章，以顏色區分漲跌。
 ///
 /// 依 [AppTheme.getPriceColor] round-then-sign 解析漲跌平（淺色主題自動
@@ -41,7 +53,7 @@ Widget buildGrowthBadge(BuildContext context, double? growth) {
             : Colors.transparent,
         borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
       ),
-      child: Text(
+      child: buildFigure(
         AppNumberFormat.signedPercent(growth, decimals: 1),
         style: TextStyle(
           fontSize: DesignTokens.fontSizeSm,

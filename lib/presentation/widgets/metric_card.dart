@@ -19,6 +19,8 @@ class MetricCard extends StatelessWidget {
   });
 
   final String label;
+
+  /// 數字或很短的字；放不下時縮小、不折行
   final String value;
   final IconData icon;
   final String? subtitle;
@@ -52,11 +54,14 @@ class MetricCard extends StatelessWidget {
             child: Icon(icon, size: 18, color: accentColor),
           ),
           const SizedBox(height: DesignTokens.spacing8),
-          Text(
-            value,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: isWarning ? AppTheme.errorColor : null,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: isWarning ? AppTheme.errorColor : null,
+              ),
             ),
           ),
           const SizedBox(height: DesignTokens.spacing4),

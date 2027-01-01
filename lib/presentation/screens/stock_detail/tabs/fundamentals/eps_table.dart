@@ -76,9 +76,8 @@ class EpsTable extends StatelessWidget {
                 ),
                 Expanded(
                   flex: 2,
-                  child: Text(
+                  child: buildFigure(
                     epsValue != null ? epsValue.toStringAsFixed(2) : '-',
-                    textAlign: TextAlign.end,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: FontWeight.w600,
                       // 負 EPS 走 canonical 下跌色（淺色主題取較深綠）

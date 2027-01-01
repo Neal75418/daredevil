@@ -29,9 +29,12 @@ void main() {
     required DateTime priceDate,
     required DateTime now,
     bool showRocYear = false,
+    double width = 1200,
   }) async {
-    tester.view.physicalSize = const Size(4000, 3000);
-    addTearDown(() => tester.view.resetPhysicalSize());
+    tester.view
+      ..physicalSize = Size(width, 3000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       buildProviderTestApp(
         OhlcvCard(
@@ -74,4 +77,28 @@ void main() {
     );
     expect(find.text('115/12/31 交易'), findsOneWidget);
   });
+
+  /// 標題與漲跌的位置：[sameLine]＝漲跌在標題右邊、貼齊卡片內緣
+  for (final (width, sameLine) in [(1200.0, true), (360.0, false)]) {
+    testWidgets('寬 $width：漲跌${sameLine ? '在標題右邊' : '換到標題下一行'}', (tester) async {
+      await pumpCard(
+        tester,
+        priceDate: DateTime(2026, 12, 31),
+        now: DateTime(2027, 1, 4, 10),
+        showRocYear: true,
+        width: width,
+      );
+
+      final title = tester.getRect(find.text('115/12/31 交易'));
+      final change = tester.getRect(find.textContaining('(+1.20%)'));
+      final volume = tester.getRect(find.text('2.5萬張'));
+      if (sameLine) {
+        expect(change.center.dy, closeTo(title.center.dy, 1));
+        // 標章的左右內距 8
+        expect(change.right + 8, closeTo(volume.right, 0.5));
+      } else {
+        expect(change.top, greaterThan(title.bottom));
+      }
+    });
+  }
 }

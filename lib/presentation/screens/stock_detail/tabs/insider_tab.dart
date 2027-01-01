@@ -298,7 +298,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     ),
                   ),
                   Expanded(
-                    flex: 2,
+                    flex: 3,
                     child: Text(
                       'stockDetail.insiderRatioShort'.tr(),
                       textAlign: TextAlign.end,
@@ -309,7 +309,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     ),
                   ),
                   Expanded(
-                    flex: 2,
+                    flex: 3,
                     child: Text(
                       'stockDetail.pledgeRatioShort'.tr(),
                       textAlign: TextAlign.end,
@@ -320,7 +320,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                     ),
                   ),
                   Expanded(
-                    flex: 2,
+                    flex: 4,
                     child: Text(
                       'stockDetail.insiderChangeShort'.tr(),
                       textAlign: TextAlign.end,
@@ -362,8 +362,9 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                   children: [
                     Expanded(
                       flex: 3,
-                      child: Text(
+                      child: buildFigure(
                         _formatDataMonth(holding),
+                        alignment: Alignment.centerLeft,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: index == 0
                               ? FontWeight.bold
@@ -372,24 +373,22 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       ),
                     ),
                     Expanded(
-                      flex: 2,
-                      child: Text(
+                      flex: 3,
+                      child: buildFigure(
                         holding.insiderRatio != null
                             ? '${holding.insiderRatio!.toStringAsFixed(1)}%'
                             : '-',
-                        textAlign: TextAlign.end,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
                     Expanded(
-                      flex: 2,
-                      child: Text(
+                      flex: 3,
+                      child: buildFigure(
                         holding.pledgeRatio != null
                             ? '${holding.pledgeRatio!.toStringAsFixed(1)}%'
                             : '-',
-                        textAlign: TextAlign.end,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w500,
                           color: isHighPledge ? AppTheme.errorColor : null,
@@ -397,7 +396,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
                       ),
                     ),
                     Expanded(
-                      flex: 2,
+                      flex: 4,
                       child: _buildChangeBadge(context, holding),
                     ),
                   ],
@@ -453,7 +452,7 @@ class _InsiderTabState extends ConsumerState<InsiderTab> {
               : Colors.transparent,
           borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
         ),
-        child: Text(
+        child: buildFigure(
           formatSharesChange(change, Localizations.localeOf(context)),
           style: TextStyle(
             fontSize: DesignTokens.fontSizeSm,

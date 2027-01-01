@@ -87,10 +87,9 @@ class DividendSummaryTable extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          showROCYear
-              ? TaiwanDateFormatter.formatDualYear(row.year)
-              : '${row.year}',
+        buildFigure(
+          _yearText(row.year),
+          alignment: Alignment.centerLeft,
           style: theme.textTheme.bodySmall?.copyWith(
             fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
           ),
@@ -109,6 +108,9 @@ class DividendSummaryTable extends StatelessWidget {
       ],
     );
   }
+
+  String _yearText(int year) =>
+      '${showROCYear ? TaiwanDateFormatter.toROCYear(year) : year}';
 
   /// 次要文字（截至、次數、狀態）的顏色。一般列用 onSurfaceVariant；今年那列
   /// （第 0 列）底下有 primary 的半透明疊色，onSurfaceVariant 疊上去在兩個
@@ -166,7 +168,10 @@ class DividendSummaryTable extends StatelessWidget {
                       namedArgs: {'years': '$years'},
                     )
                   : 'stockDetail.dividendAverageSince'.tr(
-                      namedArgs: {'year': '$fromYear', 'years': '$years'},
+                      namedArgs: {
+                        'year': _yearText(fromYear),
+                        'years': '$years',
+                      },
                     ),
               style: labelStyle,
             ),
@@ -218,15 +223,17 @@ class DividendSummaryTable extends StatelessWidget {
     final theme = Theme.of(context);
     final stockYuan = summary.stockYuan(stockShares);
     final total = summary.totalYuan(cash, stockShares);
+    final stockStyle = theme.textTheme.bodySmall?.copyWith(
+      fontWeight: FontWeight.w500,
+    );
     return [
       Expanded(
         flex: 2,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(
+            buildFigure(
               cash > 0 ? AppNumberFormat.currency(cash, decimals: 2) : '-',
-              textAlign: TextAlign.end,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w500,
                 // 品牌藍（AppTheme.dividendColor）只對深色底校準過，淺色底
@@ -246,29 +253,29 @@ class DividendSummaryTable extends StatelessWidget {
       ),
       Expanded(
         flex: 2,
-        child: Text(
-          stockShares <= 0
-              ? '-'
-              : stockYuan != null
-              ? AppNumberFormat.currency(stockYuan, decimals: 2)
-              : 'stockDetail.dividendSharesPerThousand'.tr(
+        child: stockShares <= 0
+            ? buildFigure('-', style: stockStyle)
+            : stockYuan != null
+            ? buildFigure(
+                AppNumberFormat.currency(stockYuan, decimals: 2),
+                style: stockStyle,
+              )
+            : Text(
+                'stockDetail.dividendSharesPerThousand'.tr(
                   namedArgs: {'shares': _sharesFormat.format(stockShares)},
                 ),
-          textAlign: TextAlign.end,
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontWeight: FontWeight.w500,
-          ),
-        ),
+                textAlign: TextAlign.end,
+                style: stockStyle,
+              ),
       ),
       Expanded(
         flex: 2,
-        child: Text(
+        child: buildFigure(
           total == null
               ? '—'
               : total > 0
               ? AppNumberFormat.currency(total, decimals: 2)
               : '-',
-          textAlign: TextAlign.end,
           style: theme.textTheme.bodySmall?.copyWith(
             fontWeight: FontWeight.bold,
             color: theme.colorScheme.primary,

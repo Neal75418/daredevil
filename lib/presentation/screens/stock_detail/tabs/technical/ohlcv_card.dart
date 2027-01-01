@@ -10,7 +10,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/presentation/widgets/data_as_of_label.dart';
 import 'package:daredevil/presentation/screens/stock_detail/tabs/chip/chip_helpers.dart'
-    show formatLots;
+    show buildFigure, formatLots;
 
 /// 顯示對齊法人日期那一筆價格的 OHLCV（開盤、最高、最低、收盤、成交量）；不是今天的資料時，
 /// 標題寫出日期。
@@ -114,14 +114,16 @@ class OhlcvCard extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  _formatVolumeOrDash(
-                    latestPrice?.volume,
-                    Localizations.localeOf(context),
-                  ),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                const SizedBox(width: DesignTokens.spacing8),
+                Expanded(
+                  child: buildFigure(
+                    _formatVolumeOrDash(
+                      latestPrice?.volume,
+                      Localizations.localeOf(context),
+                    ),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -154,58 +156,75 @@ class OhlcvCard extends StatelessWidget {
     final IconData arrow = change > 0
         ? Icons.trending_up
         : (change < 0 ? Icons.trending_down : Icons.trending_flat);
-    return Row(
-      children: [
-        Icon(
-          Icons.candlestick_chart,
-          size: 20,
-          color: theme.colorScheme.primary,
-        ),
-        const SizedBox(width: DesignTokens.spacing8),
-        Text(
-          _title(),
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const Spacer(),
-        if (priceChange != null)
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: DesignTokens.spacing8,
-              vertical: DesignTokens.spacing4,
-            ),
-            decoration: BoxDecoration(
-              color: priceColor.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  arrow,
-                  size: 14,
-                  color: PriceColors.onTintOf(
-                    priceColor,
-                    Theme.of(context).brightness,
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing4),
-                Text(
-                  _formatChangeBadge(),
-                  style: TextStyle(
-                    fontSize: DesignTokens.fontSizeSm,
+    // 標題帶年份時（跨年後看去年的價格），窄手機放不下兩個並排，漲跌換到下一行
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: DesignTokens.spacing8,
+        runSpacing: DesignTokens.spacing8,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.candlestick_chart,
+                size: 20,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: DesignTokens.spacing8),
+              Flexible(
+                child: Text(
+                  _title(),
+                  style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: PriceColors.onTintOf(
-                      priceColor,
-                      Theme.of(context).brightness,
-                    ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-      ],
+          if (priceChange != null)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DesignTokens.spacing8,
+                  vertical: DesignTokens.spacing4,
+                ),
+                decoration: BoxDecoration(
+                  color: priceColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(DesignTokens.radiusXs),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      arrow,
+                      size: 14,
+                      color: PriceColors.onTintOf(
+                        priceColor,
+                        Theme.of(context).brightness,
+                      ),
+                    ),
+                    const SizedBox(width: DesignTokens.spacing4),
+                    Text(
+                      _formatChangeBadge(),
+                      style: TextStyle(
+                        fontSize: DesignTokens.fontSizeSm,
+                        fontWeight: FontWeight.bold,
+                        color: PriceColors.onTintOf(
+                          priceColor,
+                          Theme.of(context).brightness,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -270,8 +289,9 @@ class _PriceCell extends StatelessWidget {
           ),
         ),
         const SizedBox(height: DesignTokens.spacing4),
-        Text(
+        buildFigure(
           value?.toStringAsFixed(2) ?? '-',
+          alignment: Alignment.center,
           style: theme.textTheme.titleMedium?.copyWith(
             fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
             color: valueColor,

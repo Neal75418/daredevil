@@ -134,7 +134,6 @@ class ComparisonTable extends StatelessWidget {
                   borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
                 ),
                 child: _buildValue(
-                  row,
                   Text(
                     row.values[i],
                     textAlign: TextAlign.center,
@@ -153,8 +152,11 @@ class ComparisonTable extends StatelessWidget {
     );
   }
 
-  Widget _buildValue(_MetricRow row, Text text) =>
-      row.shrinkToFit ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
+  /// 放不下時等比縮小：多檔並排的手機寬度下，數字與英文單字會從中間折斷。
+  /// 有空白的（英文的情緒標籤）改用折行，縮成一行會小到看不清楚
+  Widget _buildValue(Text text) => text.data!.contains(' ')
+      ? text
+      : FittedBox(fit: BoxFit.scaleDown, child: text);
 
   Widget _buildVerdict(ThemeData theme, Map<String, int> winCounts) {
     // 找出整體優勝者
@@ -248,7 +250,6 @@ class ComparisonTable extends StatelessWidget {
                 ? 'comparison.trendValue.${trend.trendKey}'.tr()
                 : '-';
           }).toList(),
-          shrinkToFit: true,
         ),
         _MetricRow(
           label: 'comparison.metricReversal'.tr(),
@@ -260,7 +261,6 @@ class ComparisonTable extends StatelessWidget {
               _ => 'comparison.reversalValue.none'.tr(),
             };
           }).toList(),
-          shrinkToFit: true,
         ),
       ],
     );
@@ -277,7 +277,6 @@ class ComparisonTable extends StatelessWidget {
             final close = state.latestPricesMap[s]?.close;
             return close != null ? close.toStringAsFixed(2) : '-';
           }).toList(),
-          shrinkToFit: true,
         ),
         _buildPriceChangeRow(brightness),
         _buildReturnRow(
@@ -596,7 +595,6 @@ class _MetricRow {
     this.numericValues = const [],
     this.higherIsBetter,
     this.valueColors,
-    this.shrinkToFit = false,
   });
 
   final String label;
@@ -604,8 +602,4 @@ class _MetricRow {
   final List<double?> numericValues;
   final bool? higherIsBetter;
   final List<Color?>? valueColors;
-
-  /// 放不下時等比縮小、不折行：多檔並排的手機寬度下，股價會從數字中間、
-  /// 英文的趨勢會從單字中間折斷。有空白的文字（英文的情緒標籤）靠折行，不要開
-  final bool shrinkToFit;
 }

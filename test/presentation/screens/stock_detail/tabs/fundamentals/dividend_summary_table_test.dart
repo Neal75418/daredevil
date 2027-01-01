@@ -217,7 +217,8 @@ void main() {
 
   testWidgets('民國年', (tester) async {
     await pump(tester, _summary(), showROCYear: true);
-    expect(find.text('2026 (民115)'), findsOneWidget);
+    expect(find.text('115'), findsOneWidget);
+    expect(find.textContaining('2026'), findsNothing);
   });
 
   for (final brightness in Brightness.values) {

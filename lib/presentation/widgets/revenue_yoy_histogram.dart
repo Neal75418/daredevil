@@ -129,16 +129,20 @@ class RevenueYoyHistogram extends StatelessWidget {
               for (var i = 0; i < counts.length; i++) ...[
                 if (i > 0) const SizedBox(width: DesignTokens.spacing2),
                 Expanded(
-                  child: Text(
-                    edgeLabel(i) ?? '',
-                    textAlign: i == 0
-                        ? TextAlign.left
+                  // 放不下時縮小、不折行
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: i == 0
+                        ? Alignment.centerLeft
                         : i == counts.length - 1
-                        ? TextAlign.right
-                        : TextAlign.center,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: DesignTokens.fontSizeXs,
+                        ? Alignment.centerRight
+                        : Alignment.center,
+                    child: Text(
+                      edgeLabel(i) ?? '',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontSize: DesignTokens.fontSizeXs,
+                      ),
                     ),
                   ),
                 ),

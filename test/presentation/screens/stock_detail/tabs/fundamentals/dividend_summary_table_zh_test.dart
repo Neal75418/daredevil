@@ -80,7 +80,7 @@ void main() {
     expect(find.text('4 次'), findsOneWidget);
     expect(find.text('每千股 3,157.03 股'), findsOneWidget);
     expect(find.text('每千股 10 股'), findsOneWidget); // 平均列
-    expect(find.text('2023 起 3 年平均'), findsOneWidget);
+    expect(find.text('112 起 3 年平均'), findsOneWidget);
     expect(find.text('無除權息紀錄'), findsNWidgets(2));
   });
 }

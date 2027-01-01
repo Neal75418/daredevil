@@ -6,7 +6,7 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 
 export 'package:daredevil/presentation/screens/stock_detail/tabs/fundamentals/fundamentals_helpers.dart'
-    show buildEmptyState;
+    show buildEmptyState, buildFigure;
 
 /// 籌碼 Tab 各區塊共用的輔助 Widget 與格式化工具。
 

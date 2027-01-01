@@ -469,11 +469,15 @@ class _InfoTile extends StatelessWidget {
           PriceFlash(
             flash: flash,
             enabled: flashEnabled,
-            child: Text(
-              value,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: valueColor,
+            // 放不下時縮小、不折行（金額會從中間斷開）
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: valueColor,
+                ),
               ),
             ),
           ),
