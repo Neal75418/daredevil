@@ -101,6 +101,7 @@ class ScanState {
   /// 訊號還不完整。沒有任何分析時為空集合
   final Set<String> institutionalPendingMarkets;
 
+  /// 讀取失敗（整頁、切換條件、載入更多）的說明
   final String? error;
 
   ScanState copyWith({
@@ -229,7 +230,8 @@ class ScanNotifier extends Notifier<ScanState> {
       loadData();
     });
 
-    return const ScanState();
+    // 載入由掃描頁在第一格畫完後才開始：那一格也算載入中，不然會先畫成沒有資料
+    return const ScanState(isLoading: true);
   }
 
   AppDatabase get _db => ref.read(databaseProvider);
@@ -473,7 +475,7 @@ class ScanNotifier extends Notifier<ScanState> {
         isLoading: _isReadingData,
         isFiltering: false,
         isLoadingMore: false,
-        error: _isReadingData ? state.error : ErrorDisplay.message(e),
+        error: _isReadingData ? null : ErrorDisplay.message(e),
       );
     }
   }
@@ -508,7 +510,7 @@ class ScanNotifier extends Notifier<ScanState> {
       // 整頁載入在途中開始的話，同 [_showFirstPage]：由那次收尾
       state = state.copyWith(
         isLoadingMore: false,
-        error: _isReadingData ? state.error : ErrorDisplay.message(e),
+        error: _isReadingData ? null : ErrorDisplay.message(e),
       );
     }
   }
@@ -628,39 +630,36 @@ class ScanNotifier extends Notifier<ScanState> {
   }
 
   /// Toggle watchlist for a stock — 透過 watchlistProvider 同步全域狀態
+  ///
+  /// 失敗時丟 [StateError]，訊息可以直接給使用者看。不寫進 [ScanState.error]：
+  /// 那是讀取的錯誤，混在一起的話，下一次按成功會把還沒解決的讀取錯誤清掉。
   Future<void> toggleWatchlist(String symbol) async {
     final isInWatchlist = _watchlistSymbols.contains(symbol);
     final watchlistNotifier = ref.read(watchlistProvider.notifier);
 
-    try {
-      if (isInWatchlist) {
-        final success = await watchlistNotifier.removeStock(symbol);
-        if (!success) {
-          final msg =
-              ref.read(watchlistProvider).error ?? S.watchlistRemoveFailed;
-          throw StateError(msg);
-        }
-        _watchlistSymbols.remove(symbol);
-      } else {
-        final success = await watchlistNotifier.addStock(symbol);
-        if (!success) {
-          final msg = ref.read(watchlistProvider).error ?? S.watchlistAddFailed;
-          throw StateError(msg);
-        }
-        _watchlistSymbols.add(symbol);
+    if (isInWatchlist) {
+      final success = await watchlistNotifier.removeStock(symbol);
+      if (!success) {
+        final msg =
+            ref.read(watchlistProvider).error ?? S.watchlistRemoveFailed;
+        throw StateError(msg);
       }
-
-      _watchlistRevision++;
-
-      state = state.copyWith(
-        stocks: _withStars(state.stocks),
-        observations: _withStars(state.observations),
-        error: null,
-      );
-    } catch (e) {
-      AppLogger.warning('ScanNotifier', '切換自選股失敗: $symbol', e);
-      state = state.copyWith(error: ErrorDisplay.message(e));
+      _watchlistSymbols.remove(symbol);
+    } else {
+      final success = await watchlistNotifier.addStock(symbol);
+      if (!success) {
+        final msg = ref.read(watchlistProvider).error ?? S.watchlistAddFailed;
+        throw StateError(msg);
+      }
+      _watchlistSymbols.add(symbol);
     }
+
+    _watchlistRevision++;
+
+    state = state.copyWith(
+      stocks: _withStars(state.stocks),
+      observations: _withStars(state.observations),
+    );
   }
 }
 

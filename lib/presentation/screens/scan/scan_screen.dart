@@ -436,11 +436,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       listWidget = _buildStockListView(context, state, observationZone);
     }
 
-    // 有資料但 refresh/loadMore 失敗時，顯示 MaterialBanner
-    if (state.error != null) {
-      return Expanded(
-        child: Column(
-          children: [
+    // 有沒有錯誤都用同一個 Column：只在有錯誤時才多包一層的話，錯誤列一出現或
+    // 一關掉，整個清單會重建、跳回最上面
+    return Expanded(
+      child: Column(
+        children: [
+          // 有資料但 refresh/loadMore 失敗
+          if (state.error != null)
             MaterialBanner(
               content: Text(state.error!),
               leading: Icon(
@@ -458,13 +460,10 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 ),
               ],
             ),
-            Expanded(child: listWidget),
-          ],
-        ),
-      );
-    }
-
-    return Expanded(child: listWidget);
+          Expanded(child: listWidget),
+        ],
+      ),
+    );
   }
 
   /// 手機佈局：ListView
@@ -730,16 +729,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                     isInWatchlist: stock.isInWatchlist,
                   ),
                   onViewDetails: () => _openStockDetail(stock.symbol),
-                  onToggleWatchlist: () {
-                    ref
-                        .read(scanProvider.notifier)
-                        .toggleWatchlist(stock.symbol);
-                  },
+                  onToggleWatchlist: () => _toggleWatchlist(stock.symbol),
                 );
               },
         onWatchlistTap: () {
           HapticFeedback.lightImpact();
-          ref.read(scanProvider.notifier).toggleWatchlist(stock.symbol);
+          _toggleWatchlist(stock.symbol);
         },
       ),
     );
@@ -797,7 +792,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               SlidableAction(
                 onPressed: (_) {
                   HapticFeedback.lightImpact();
-                  ref.read(scanProvider.notifier).toggleWatchlist(stock.symbol);
+                  _toggleWatchlist(stock.symbol);
                 },
                 backgroundColor: stock.isInWatchlist
                     ? AppTheme.errorColor
@@ -856,6 +851,20 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       }
     }
     return card;
+  }
+
+  /// 加入／移除自選；失敗時跳訊息，清單本身沒有問題、不顯示錯誤列
+  Future<void> _toggleWatchlist(String symbol) async {
+    try {
+      await ref.read(scanProvider.notifier).toggleWatchlist(symbol);
+    } catch (e) {
+      if (!mounted) return;
+      final message = e is StateError ? e.message : ErrorDisplay.message(e);
+      // 連按都失敗時換掉前一則，不排隊
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   /// 釘選/取消釘選論點（掃描頁入口；mode 由 dominant 規則推斷）
@@ -922,9 +931,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         isInWatchlist: stock.isInWatchlist,
       ),
       onViewDetails: () => _openStockDetail(stock.symbol),
-      onToggleWatchlist: () {
-        ref.read(scanProvider.notifier).toggleWatchlist(stock.symbol);
-      },
+      onToggleWatchlist: () => _toggleWatchlist(stock.symbol),
     );
   }
 }

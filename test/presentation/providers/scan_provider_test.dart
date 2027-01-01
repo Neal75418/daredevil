@@ -29,7 +29,6 @@ class MockDataSyncService extends Mock implements DataSyncService {}
 
 class FakeWatchlistNotifier extends WatchlistNotifier {
   WatchlistState initialState = WatchlistState();
-  bool addStockResult = true;
   bool removeStockResult = true;
   String? lastAddedSymbol;
   String? lastRemovedSymbol;
@@ -55,7 +54,7 @@ class FakeWatchlistNotifier extends WatchlistNotifier {
   @override
   Future<bool> addStock(String symbol) async {
     lastAddedSymbol = symbol;
-    return addStockResult;
+    return true;
   }
 
   @override
@@ -293,10 +292,10 @@ void main() {
   });
 
   group('ScanNotifier', () {
-    test('initial state has default values', () {
+    test('還沒開始載入 → 就是載入中，不是「沒有資料」', () {
       final state = container.read(scanProvider);
 
-      expect(state.isLoading, isFalse);
+      expect(state.isLoading, isTrue);
       expect(state.stocks, isEmpty);
       expect(state.error, isNull);
     });
@@ -506,25 +505,6 @@ void main() {
       await notifier.toggleWatchlist('2330');
 
       expect(fakeWatchlistNotifier.lastAddedSymbol, '2330');
-    });
-
-    test('toggleWatchlist clears stale error on success', () async {
-      setupLoadDataDefaults(
-        analyses: [createAnalysis(symbol: '2330', score: 85)],
-      );
-
-      final notifier = container.read(scanProvider.notifier);
-      await notifier.loadData();
-
-      // 先製造一次失敗 → state.error 被設定
-      fakeWatchlistNotifier.addStockResult = false;
-      await notifier.toggleWatchlist('2330');
-      expect(container.read(scanProvider).error, isNotNull);
-
-      // 恢復成功 → 舊 error 應被清除
-      fakeWatchlistNotifier.addStockResult = true;
-      await notifier.toggleWatchlist('2330');
-      expect(container.read(scanProvider).error, isNull);
     });
 
     test('loadMore does nothing when no more data', () async {

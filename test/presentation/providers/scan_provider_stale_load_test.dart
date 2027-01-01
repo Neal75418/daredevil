@@ -6,6 +6,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/calibrated_scores/horizon.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
 import 'package:daredevil/data/repositories/analysis_repository.dart';
@@ -24,7 +25,13 @@ class _MockSync extends Mock implements DataSyncService {}
 
 class _FakeWatchlist extends WatchlistNotifier {
   final calls = <String>[];
-  var addFails = false;
+  var fails = false;
+
+  /// 失敗時寫進自選狀態的原因（寫入資料庫失敗時有；股票不在名冊時沒有）
+  String? failure;
+
+  /// 寫入停在這裡
+  Completer<void>? held;
 
   @override
   WatchlistState build() => WatchlistState();
@@ -32,13 +39,19 @@ class _FakeWatchlist extends WatchlistNotifier {
   @override
   Future<bool> addStock(String symbol) async {
     calls.add('add $symbol');
-    return !addFails;
+    await held?.future;
+    return _finish();
   }
 
   @override
   Future<bool> removeStock(String symbol) async {
     calls.add('remove $symbol');
-    return true;
+    return _finish();
+  }
+
+  bool _finish() {
+    if (fails) state = state.copyWith(error: failure);
+    return !fails;
   }
 
   /// 在別的畫面改了自選
@@ -868,33 +881,85 @@ void main() {
       expect(starred('7001'), isTrue);
     });
 
-    for (final (what, start) in [
-      ('載入更多', (ScanNotifier n) => unawaited(n.loadMore())),
-      ('切換排序', (ScanNotifier n) => n.setSort(ScanSort.scoreAsc)),
+    for (final (what, step, start) in [
+      ('載入更多', 'list', (ScanNotifier n) => n.loadMore()),
+      ('切換條件', 'reasons', (ScanNotifier n) => n.setFilter(_filter)),
+      ('重新載入', 'universe', (ScanNotifier n) => n.loadData()),
     ]) {
-      test('整頁重新載入途中按星號失敗、接著$what也失敗 → 留著星號的錯誤', () async {
+      test('$what失敗之後按星號成功 → 那個錯誤還在', () async {
         await loadFirst();
-        failing.add('list');
-        final started = hold('list');
-        start(notifier());
-        await pumpEventQueue();
-        failing.clear();
-        letNextPass('list');
-        hold('universe');
-        unawaited(notifier().loadData());
-        await pumpEventQueue();
-        watchlist.addFails = true;
+        failing.add(step);
+        await start(notifier());
+        final error = state().error;
+        expect(error, isNotNull, reason: '前提');
+
         await notifier().toggleWatchlist('1000');
-        final starError = state().error;
-        expect(starError, isNotNull);
 
-        await letGo('list', started);
-        expect(state().error, starError);
+        expect(watchlist.calls, ['add 1000']);
+        expect(state().error, error);
+      });
 
-        await letGo('universe');
-        expect(state().error, starError);
-        expect(state().isLoading, isFalse);
-        expect(shown(), hasLength(50));
+      test('星號還沒寫完時$what失敗 → 寫完之後那個錯誤還在', () async {
+        await loadFirst();
+        final held = watchlist.held = Completer<void>();
+        final toggle = notifier().toggleWatchlist('1000');
+        failing.add(step);
+        await start(notifier());
+        final error = state().error;
+        expect(error, isNotNull, reason: '前提');
+
+        held.complete();
+        await toggle;
+
+        expect(state().error, error);
+      });
+    }
+
+    for (final (action, message) in [
+      ('加入', S.watchlistAddFailed),
+      ('移除', S.watchlistRemoveFailed),
+    ]) {
+      for (final hasError in [false, true]) {
+        test('$action失敗、${hasError ? '已經有' : '沒有'}讀取的錯誤 → '
+            '丟出說得出原因的例外，讀取的錯誤與星號都不變', () async {
+          await loadFirst();
+          if (action == '移除') await notifier().toggleWatchlist('1000');
+          if (hasError) {
+            failing.add('list');
+            await notifier().loadMore();
+          }
+          final error = state().error;
+          expect(error, hasError ? isNotNull : isNull, reason: '前提');
+          final wasStarred = starred('1000');
+          expect(wasStarred, action == '移除', reason: '前提');
+
+          watchlist.fails = true;
+          await expectLater(
+            notifier().toggleWatchlist('1000'),
+            throwsA(
+              isA<StateError>().having((e) => e.message, 'message', message),
+            ),
+          );
+
+          expect(state().error, error);
+          expect(starred('1000'), wasStarred);
+        });
+      }
+
+      test('$action失敗、自選寫了原因 → 例外的訊息就是那個原因', () async {
+        await loadFirst();
+        if (action == '移除') await notifier().toggleWatchlist('1000');
+
+        watchlist
+          ..fails = true
+          ..failure = '資料庫忙碌';
+        await expectLater(
+          notifier().toggleWatchlist('1000'),
+          throwsA(
+            isA<StateError>().having((e) => e.message, 'message', '資料庫忙碌'),
+          ),
+        );
+        expect(starred('1000'), action == '移除');
       });
     }
 
