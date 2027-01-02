@@ -91,7 +91,7 @@ void main() {
       );
 
       final label = labelOf(q3);
-      final title = find.text('stockDetail.profitability');
+      final title = find.text('stockDetail.quarterlyProfitability');
       expect(label, findsOneWidget);
       expect(
         tester.getCenter(label).dy,

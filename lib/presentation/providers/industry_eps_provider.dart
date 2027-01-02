@@ -18,12 +18,16 @@ import 'package:daredevil/presentation/providers/providers.dart';
 class IndustryEpsState {
   const IndustryEpsState({
     this.allData = const [],
+    this.stockNames = const {},
     this.isLoading = false,
     this.error,
     this.selectedIndustry,
   });
 
   final List<TpexIndustryEps> allData;
+
+  /// 代號 → 簡稱；官方這份只有公司全名，這裡沒有的才寫全名
+  final Map<String, String> stockNames;
   final bool isLoading;
   final String? error;
   final String? selectedIndustry;
@@ -57,12 +61,14 @@ class IndustryEpsState {
 
   IndustryEpsState copyWith({
     List<TpexIndustryEps>? allData,
+    Map<String, String>? stockNames,
     bool? isLoading,
     String? error,
     Object? selectedIndustry = sentinel,
   }) {
     return IndustryEpsState(
       allData: allData ?? this.allData,
+      stockNames: stockNames ?? this.stockNames,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       selectedIndustry: selectedIndustry == sentinel
@@ -123,15 +129,33 @@ class IndustryEpsNotifier extends Notifier<IndustryEpsState> {
     try {
       final tpex = ref.read(tpexClientProvider);
       final data = await tpex.getIndustryEps();
-      if (!_active) return; // dispose 後寫 state 會 throw
+      if (!_active) return; // dispose 後讀 ref、寫 state 會 throw
+      final names = await _loadStockNames([for (final d in data) d.symbol]);
+      if (!_active) return;
 
-      state = state.copyWith(allData: data, isLoading: false);
+      state = state.copyWith(
+        allData: data,
+        stockNames: names,
+        isLoading: false,
+      );
     } catch (e) {
       // 真 API 錯誤也可能落在 dispose 之後——先 guard 再碰 state,
       // 否則這裡的 warning 是假失敗(或二次 throw 逸出)
       if (!_active) return;
       AppLogger.warning('IndustryEpsNotifier', '載入產業 EPS 失敗', e);
       state = state.copyWith(error: ErrorDisplay.message(e), isLoading: false);
+    }
+  }
+
+  /// 簡稱只供顯示：讀不到時回傳 null，排名照樣列出、用上次的簡稱，沒有就寫
+  /// 公司全名
+  Future<Map<String, String>?> _loadStockNames(List<String> symbols) async {
+    try {
+      final stocks = await ref.read(databaseProvider).getStocksBatch(symbols);
+      return {for (final s in stocks.values) s.symbol: s.name};
+    } catch (e) {
+      AppLogger.warning('IndustryEpsNotifier', '讀取股票簡稱失敗', e);
+      return null;
     }
   }
 

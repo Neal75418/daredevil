@@ -150,7 +150,7 @@ const _tables = [
     QuarterlyReportOverviewScreen(),
     '1590 亞德客-KY',
     ['轉盈'],
-    {'EPS': '16.45', '年增': '+22.15', '淨利': '15.9億', '淨利率': '44.6%'},
+    {'累計 EPS': '16.45', '年增': '+22.15', '淨利': '15.9億', '淨利率': '44.6%'},
     wideColumnPitch: 74,
   ),
 ];
@@ -201,12 +201,15 @@ void main() {
         find.descendant(of: inTable(text), matching: find.byType(RichText)),
       );
 
-  /// 畫出來的字（不是文字框）的右緣與行數
+  /// 畫出來的字（不是文字框）的右緣與行數。折行處的空白會超出右緣，不算
   ({double right, int lines}) ink(WidgetTester tester, String text) {
     final p = paragraph(tester, text);
-    final boxes = p.getBoxesForSelection(
-      TextSelection(baseOffset: 0, extentOffset: text.length),
-    );
+    final boxes = [
+      for (final word in RegExp(r'\S+').allMatches(text))
+        ...p.getBoxesForSelection(
+          TextSelection(baseOffset: word.start, extentOffset: word.end),
+        ),
+    ];
     return (
       right: boxes
           .map((b) => p.localToGlobal(Offset(b.right, b.top)).dx)

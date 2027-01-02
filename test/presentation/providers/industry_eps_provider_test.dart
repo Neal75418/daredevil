@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/core/constants/api_config.dart';
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/industry_eps_provider.dart';
@@ -14,6 +15,10 @@ import 'package:daredevil/presentation/providers/providers.dart';
 class _MockTpexClient extends Mock implements TpexClient {}
 
 void main() {
+  late AppDatabase db;
+  setUp(() => db = AppDatabase.forTesting());
+  tearDown(() => db.close());
+
   testWidgets('🚨 幽靈 reload:畫面關閉且 keepAlive 窗過期後,epoch bump 不得再打 API', (
     tester,
   ) async {
@@ -28,7 +33,10 @@ void main() {
     final watching = ValueNotifier(true);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [tpexClientProvider.overrideWithValue(mock)],
+        overrides: [
+          tpexClientProvider.overrideWithValue(mock),
+          databaseProvider.overrideWithValue(db),
+        ],
         child: MaterialApp(
           home: ValueListenableBuilder<bool>(
             valueListenable: watching,
@@ -86,7 +94,10 @@ void main() {
       final watching = ValueNotifier(true);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [tpexClientProvider.overrideWithValue(mock)],
+          overrides: [
+            tpexClientProvider.overrideWithValue(mock),
+            databaseProvider.overrideWithValue(db),
+          ],
           child: MaterialApp(
             home: ValueListenableBuilder<bool>(
               valueListenable: watching,
@@ -107,7 +118,13 @@ void main() {
       );
 
       // 啟動 loadData(卡在 gate 上),隨即離頁並讓 keepAlive 窗過期
-      final pending = container.read(industryEpsProvider.notifier).loadData();
+      final logs = <String>[];
+      final pending = runZoned(
+        () => container.read(industryEpsProvider.notifier).loadData(),
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => logs.add(line),
+        ),
+      );
       watching.value = false;
       await tester.pump();
       await tester.pump(
@@ -124,6 +141,7 @@ void main() {
         isNull,
         reason: 'dispose 後的 state 寫入必須早退,不得逸出 UnmountedRefException',
       );
+      expect(logs.where((l) => l.contains('失敗')), isEmpty);
     },
   );
 
@@ -132,9 +150,6 @@ void main() {
   ) async {
     // 對稱情境:真 API 錯誤落在 dispose 之後——catch 若不 guard,會記
     // 一筆與畫面無關的失敗、且 state 寫入照樣 throw 逸出。
-    // (catch 的 guard 同時是成功路徑的兜底:post-await guard 被移除時
-    // UnmountedRefException 會被這裡吸收——該突變因此行為等價存活,
-    // post-await guard 的價值是不拿例外當控制流,非唯一防線)
     final mock = _MockTpexClient();
     final gate = Completer<List<TpexIndustryEps>>();
     when(() => mock.getIndustryEps()).thenAnswer((_) => gate.future);
@@ -142,7 +157,10 @@ void main() {
     final watching = ValueNotifier(true);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [tpexClientProvider.overrideWithValue(mock)],
+        overrides: [
+          tpexClientProvider.overrideWithValue(mock),
+          databaseProvider.overrideWithValue(db),
+        ],
         child: MaterialApp(
           home: ValueListenableBuilder<bool>(
             valueListenable: watching,
@@ -162,7 +180,13 @@ void main() {
       tester.element(find.byType(MaterialApp)),
     );
 
-    final pending = container.read(industryEpsProvider.notifier).loadData();
+    final logs = <String>[];
+    final pending = runZoned(
+      () => container.read(industryEpsProvider.notifier).loadData(),
+      zoneSpecification: ZoneSpecification(
+        print: (_, _, _, line) => logs.add(line),
+      ),
+    );
     watching.value = false;
     await tester.pump();
     await tester.pump(
@@ -174,6 +198,7 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
+    expect(logs.where((l) => l.contains('失敗')), isEmpty);
   });
 
   testWidgets('keepAlive 窗內返回畫面沿用快取,不重打 API', (tester) async {
@@ -196,7 +221,10 @@ void main() {
     final watching = ValueNotifier(true);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [tpexClientProvider.overrideWithValue(mock)],
+        overrides: [
+          tpexClientProvider.overrideWithValue(mock),
+          databaseProvider.overrideWithValue(db),
+        ],
         child: MaterialApp(
           home: ValueListenableBuilder<bool>(
             valueListenable: watching,
@@ -230,5 +258,51 @@ void main() {
       reason: '3 分鐘 keepAlive 窗內返回應沿用快取(與 stock_detail 同一樣板)',
     );
     verify(() => mock.getIndustryEps()).called(1);
+  });
+
+  test('重新載入時簡稱跟著更新；那次讀不到股票清單就留著上次的', () async {
+    final mock = _MockTpexClient();
+    when(() => mock.getIndustryEps()).thenAnswer(
+      (_) async => const [
+        TpexIndustryEps(
+          symbol: '3105',
+          companyName: '穩懋半導體股份有限公司',
+          industry: '半導體業',
+          eps: 3.56,
+          year: 2026,
+          quarter: 3,
+          revenue: 0,
+          operatingProfit: 0,
+          netIncome: 0,
+        ),
+      ],
+    );
+    final container = ProviderContainer(
+      overrides: [
+        tpexClientProvider.overrideWithValue(mock),
+        databaseProvider.overrideWithValue(db),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(industryEpsProvider, (_, _) {});
+
+    Future<Map<String, String>> reload() async {
+      await container.read(industryEpsProvider.notifier).loadData();
+      expect(container.read(industryEpsProvider).error, isNull);
+      expect(container.read(industryEpsProvider).allData, hasLength(1));
+      return container.read(industryEpsProvider).stockNames;
+    }
+
+    Future<void> setName(String name) => db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '3105', name: name, market: 'TPEx'),
+    ]);
+
+    await setName('穩懋');
+    expect(await reload(), {'3105': '穩懋'});
+    await setName('新穩懋');
+    expect(await reload(), {'3105': '新穩懋'});
+    await setName('沒讀到的名字');
+    await db.customStatement('ALTER TABLE stock_master RENAME TO gone');
+    expect(await reload(), {'3105': '新穩懋'});
   });
 }

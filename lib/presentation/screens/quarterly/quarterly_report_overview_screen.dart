@@ -11,12 +11,11 @@ import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/theme/semantic_colors.dart';
 import 'package:daredevil/core/utils/localized_number_format.dart';
 import 'package:daredevil/core/utils/quarterly_filing_calendar.dart';
-import 'package:daredevil/core/utils/taiwan_date_formatter.dart';
 import 'package:daredevil/core/utils/taiwan_time.dart';
 import 'package:daredevil/data/database/dao/quarterly_report_dao.dart';
 import 'package:daredevil/presentation/providers/quarterly_report_overview_provider.dart';
-import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/presentation/providers/watchlist_provider.dart';
+import 'package:daredevil/presentation/widgets/cumulative_quarter_label.dart';
 import 'package:daredevil/presentation/widgets/empty_state.dart';
 import 'package:daredevil/presentation/widgets/growth_bar_cell.dart';
 import 'package:daredevil/presentation/widgets/shimmer_loading.dart';
@@ -56,11 +55,7 @@ class _QuarterlyReportOverviewScreenState
     final watchlistSymbols = ref.watch(
       watchlistProvider.select((s) => s.watchedSymbols),
     );
-    final theme = Theme.of(context);
     final overview = state.overview;
-    final showROCYear = ref.watch(
-      settingsProvider.select((s) => s.showROCYear),
-    );
 
     return Scaffold(
       appBar: AppBar(
@@ -69,17 +64,9 @@ class _QuarterlyReportOverviewScreenState
           children: [
             Text('quarterlyOverview.title'.tr()),
             if (overview != null)
-              Text(
-                'quarterlyOverview.quarterLabel'.tr(
-                  namedArgs: {
-                    'year':
-                        '${TaiwanDateFormatter.displayYear(overview.year, roc: showROCYear)}',
-                    'quarter': '${overview.quarter}',
-                  },
-                ),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+              CumulativeQuarterLabel(
+                year: overview.year,
+                quarter: overview.quarter,
               ),
           ],
         ),

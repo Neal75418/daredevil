@@ -150,8 +150,12 @@ void main() {
       ['2026/01', '2025/12'],
     ),
     (const RevenueOverviewScreen(), ['115 年 11 月'], ['2026 年 11 月']),
-    (const QuarterlyReportOverviewScreen(), ['115 年 Q3'], ['2026 年 Q3']),
-    (const IndustryEpsScreen(), ['115 年 Q3'], ['2026 年 Q3']),
+    (
+      const QuarterlyReportOverviewScreen(),
+      ['115 年 Q1–Q3 累計'],
+      ['2026 年 Q1–Q3 累計'],
+    ),
+    (const IndustryEpsScreen(), ['115 年 Q1–Q3 累計'], ['2026 年 Q1–Q3 累計']),
   ]) {
     testWidgets('${screen.runtimeType}：設定開著寫民國年，關掉立刻換成西元年', (tester) async {
       tester.view.physicalSize = const Size(3600, 6000);

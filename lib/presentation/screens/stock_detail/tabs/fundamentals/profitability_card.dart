@@ -101,7 +101,11 @@ class ProfitabilityCard extends StatelessWidget {
               children: [
                 Flexible(
                   child: Text(
-                    'stockDetail.profitability'.tr(),
+                    // 三個比率是單季；ROE 是近四季，只剩它時不寫單季
+                    (onlyRoe
+                            ? 'stockDetail.profitability'
+                            : 'stockDetail.quarterlyProfitability')
+                        .tr(),
                     style: theme.textTheme.labelMedium?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: theme.colorScheme.onSurfaceVariant,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/remote/tpex_client.dart';
 import 'package:daredevil/presentation/providers/industry_eps_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -41,8 +42,13 @@ void main() {
 
     // 先載好資料再掛畫面（等同回到有快取的頁面）：畫面第一幀在資料到之前會
     // 先畫空狀態，那是另一件事，這裡只驗單位換算。
+    final db = AppDatabase.forTesting();
+    addTearDown(db.close);
     final container = ProviderContainer(
-      overrides: [tpexClientProvider.overrideWithValue(mock)],
+      overrides: [
+        tpexClientProvider.overrideWithValue(mock),
+        databaseProvider.overrideWithValue(db),
+      ],
     );
     final keepAlive = container.listen(industryEpsProvider, (_, _) {});
     await container.read(industryEpsProvider.notifier).loadData();

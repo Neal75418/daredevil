@@ -26,7 +26,8 @@ final _testDb = AppDatabase.forTesting();
 ///
 /// 適用於依賴 Provider 的 Widget 測試（如 Screen 子元件）。
 /// [overrides] 傳入 mock provider override 列表。
-/// 預設覆寫 [databaseProvider] 為共享 in-memory DB。
+/// 預設覆寫 [databaseProvider] 為共享 in-memory DB；要放自己的資料時傳
+/// [database]，不要放進 [overrides]（會重複 override）。
 ///
 /// 網路預設為連線中：測試裡沒有平台外掛，真的去聽會丟 MissingPluginException。
 ///
@@ -54,6 +55,7 @@ Widget buildProviderTestApp(
   bool enTranslations = false,
   bool switchableTranslations = false,
   LiveQuoteCenter Function()? liveQuoteCenter,
+  AppDatabase? database,
 }) {
   assert(
     [
@@ -86,6 +88,7 @@ Widget buildProviderTestApp(
           brightness: brightness,
           router: router,
           liveQuoteCenter: liveQuoteCenter,
+          database: database,
           locale: context.locale,
           supportedLocales: context.supportedLocales,
           localizationsDelegates: context.localizationDelegates,
@@ -99,6 +102,7 @@ Widget buildProviderTestApp(
     brightness: brightness,
     router: router,
     liveQuoteCenter: liveQuoteCenter,
+    database: database,
   );
 }
 
@@ -133,6 +137,7 @@ Widget _buildProviderApp(
   required Brightness brightness,
   required GoRouter? router,
   required LiveQuoteCenter Function()? liveQuoteCenter,
+  required AppDatabase? database,
   Locale? locale,
   List<Locale> supportedLocales = const [Locale('en', 'US')],
   Iterable<LocalizationsDelegate<dynamic>>? localizationsDelegates,
@@ -142,7 +147,7 @@ Widget _buildProviderApp(
       : AppTheme.darkTheme;
   return ProviderScope(
     overrides: [
-      databaseProvider.overrideWithValue(_testDb),
+      databaseProvider.overrideWithValue(database ?? _testDb),
       connectivityProvider.overrideWith((_) => Stream.value(true)),
       liveQuoteCenterProvider.overrideWith(
         liveQuoteCenter ?? InertLiveQuoteCenter.new,

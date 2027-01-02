@@ -412,7 +412,7 @@ void main() {
     expectAligned(tester, '營收金額', '5868.9億');
     expectAligned(tester, '月增', '+123.4%', inset: 6);
     expectAligned(tester, '年增', '+163.5%', inset: 6);
-    expectAligned(tester, 'EPS', '29.43');
+    expectAligned(tester, '單季 EPS', '29.43');
     expectAligned(tester, '除息年度', '115', left: true);
     expectAligned(tester, '現金股利', 'NT\$26.00');
     expectAligned(tester, '股票股利', 'NT\$0.50');
