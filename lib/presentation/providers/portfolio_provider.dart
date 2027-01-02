@@ -512,7 +512,9 @@ class PortfolioNotifier extends Notifier<PortfolioState> {
   Future<void> _reloadOrThrow() async {
     ref.invalidate(positionTransactionsProvider);
     await loadPositions();
-    if (state.error case final error?) throw SavedButStaleException(error);
+    if (state.error case final error?) {
+      throw SavedButStaleException('portfolio.savedButStale', error);
+    }
   }
 
   /// 新增買進交易

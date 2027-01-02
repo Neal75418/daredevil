@@ -692,7 +692,9 @@ void main() {
     });
 
     testWidgets('已存好、持股沒更新成功：關掉表單並說明，不留著讓人再按', (tester) async {
-      notifier.addBuyError = const SavedButStaleException();
+      notifier.addBuyError = const SavedButStaleException(
+        'portfolio.savedButStale',
+      );
       await fillBuy(tester);
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();

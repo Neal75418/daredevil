@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:daredevil/core/exceptions/app_exception.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
@@ -31,9 +32,13 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
   final _descriptionController = TextEditingController();
   final _symbolController = TextEditingController();
   final _titleFieldKey = GlobalKey();
+  final _stockFieldKey = GlobalKey();
 
   /// 沒填標題時寫在欄位下方。不用 SnackBar：它在這個面板後面，會被蓋住
   String? _titleError;
+
+  /// 打了字卻沒從清單點選、或搜尋失敗，寫在「關聯股票」欄位下方
+  String? _stockError;
 
   /// 存不進去時寫在按鈕上方，不用 SnackBar 的理由同上
   String? _submitError;
@@ -141,27 +146,41 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
             ),
             const SizedBox(height: DesignTokens.spacing12),
 
-            // 關聯股票（選填）
-            TextField(
-              controller: _symbolController,
-              decoration: InputDecoration(
-                labelText: 'calendar.eventStock'.tr(),
-                border: const OutlineInputBorder(),
-                suffixIcon: _selectedSymbol != null
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          setState(() {
-                            _selectedSymbol = null;
-                            _symbolController.clear();
-                            _searchResults = [];
-                          });
-                        },
-                      )
-                    : null,
+            // 關聯股票（選填）。選好之後不能打字：改了字、存的卻還是原本那檔，
+            // 要換先按叉
+            if (_selectedSymbol != null)
+              InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'calendar.eventStock'.tr(),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      setState(() {
+                        _selectedSymbol = null;
+                        _symbolController.clear();
+                        _searchResults = [];
+                      });
+                    },
+                  ),
+                ),
+                child: Text(
+                  _symbolController.text,
+                  style: theme.textTheme.bodyLarge,
+                ),
+              )
+            else
+              TextField(
+                key: _stockFieldKey,
+                controller: _symbolController,
+                decoration: InputDecoration(
+                  labelText: 'calendar.eventStock'.tr(),
+                  border: const OutlineInputBorder(),
+                  errorText: _stockError,
+                  errorMaxLines: 3,
+                ),
+                onChanged: _onSymbolSearch,
               ),
-              onChanged: _onSymbolSearch,
-            ),
 
             // 搜尋結果
             if (_searchResults.isNotEmpty && _selectedSymbol == null)
@@ -187,6 +206,7 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
                           _symbolController.text =
                               '${stock.symbol} ${stock.name}';
                           _searchResults = [];
+                          _stockError = null;
                         });
                       },
                     );
@@ -247,6 +267,9 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
   }
 
   Future<void> _pickDate() async {
+    // 存完會關掉最上面那一頁：開著日期選擇器的話關到的是它，面板留著、再按
+    // 就存兩筆
+    if (_isSubmitting) return;
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
@@ -260,10 +283,11 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
 
   void _onSymbolSearch(String query) {
     _debounce?.cancel();
-    if (query.length < 2) {
-      setState(() => _searchResults = []);
-      return;
-    }
+    setState(() {
+      _stockError = null;
+      if (query.length < 2) _searchResults = [];
+    });
+    if (query.length < 2) return;
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
       try {
@@ -272,64 +296,57 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
         if (mounted && _symbolController.text == query) {
           setState(() => _searchResults = results.take(8).toList());
         }
-      } catch (_) {
-        if (mounted) setState(() => _searchResults = []);
+      } catch (e) {
+        AppLogger.warning('AddEventSheet', '搜尋股票失敗', e);
+        if (mounted && _symbolController.text == query) {
+          setState(() {
+            _searchResults = [];
+            _stockError = ErrorDisplay.message(e);
+          });
+        }
       }
     });
   }
 
   bool _isSubmitting = false;
 
+  /// 面板還開著。關閉的動畫跑完之前 [mounted] 仍是 true，只看它的話，關掉之後
+  /// 才存完會再多關一頁
+  bool get _isOpen => mounted && ModalRoute.of(context)?.isActive == true;
+
   Future<void> _submit() async {
     if (_isSubmitting) return;
     final title = _titleController.text.trim();
+    // 照存的話會變成沒有股票，而且看不出來
+    final stockNotPicked =
+        _selectedSymbol == null && _symbolController.text.trim().isNotEmpty;
     setState(() {
       _titleError = title.isEmpty ? 'calendar.titleRequired'.tr() : null;
+      _stockError = stockNotPicked ? 'calendar.stockNotPicked'.tr() : null;
       _submitError = null;
     });
-    if (title.isEmpty) {
-      revealAfterBuild(_titleFieldKey);
+    if (title.isEmpty || stockNotPicked) {
+      revealAfterBuild(title.isEmpty ? _titleFieldKey : _stockFieldKey);
       return;
     }
 
     _isSubmitting = true;
     try {
-      final description = _descriptionController.text.trim().isNotEmpty
-          ? _descriptionController.text.trim()
-          : null;
-
-      if (_isEditing) {
-        await ref
-            .read(eventCalendarProvider.notifier)
-            .updateEvent(
-              id: widget.existingEvent!.id,
-              symbol: _selectedSymbol,
-              eventDate: _date,
-              title: title,
-              description: description,
-            );
-      } else {
-        await ref
-            .read(eventCalendarProvider.notifier)
-            .addEvent(
-              symbol: _selectedSymbol,
-              eventDate: _date,
-              title: title,
-              description: description,
-            );
+      var message =
+          (_isEditing ? 'calendar.eventUpdated' : 'calendar.eventAdded').tr();
+      try {
+        await _save(title);
+      } on SavedButStaleException catch (e) {
+        // 已經存好了：照樣關掉面板，留著讓人再按會存兩筆
+        AppLogger.warning('AddEventSheet', '已儲存、重讀行事曆失敗', e);
+        message = ErrorDisplay.message(e);
       }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              (_isEditing ? 'calendar.eventUpdated' : 'calendar.eventAdded')
-                  .tr(),
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
+          SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
         );
-        Navigator.of(context).pop();
+        if (_isOpen) Navigator.of(context).pop();
       }
     } catch (e) {
       AppLogger.warning('AddEventSheet', _isEditing ? '更新事件失敗' : '新增事件失敗', e);
@@ -337,5 +354,28 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
     } finally {
       _isSubmitting = false;
     }
+  }
+
+  /// 寫入事件；欄位已經過 [_submit] 檢查
+  Future<void> _save(String title) {
+    final notifier = ref.read(eventCalendarProvider.notifier);
+    final trimmedDescription = _descriptionController.text.trim();
+    final description = trimmedDescription.isEmpty ? null : trimmedDescription;
+
+    if (widget.existingEvent case final event?) {
+      return notifier.updateEvent(
+        id: event.id,
+        symbol: _selectedSymbol,
+        eventDate: _date,
+        title: title,
+        description: description,
+      );
+    }
+    return notifier.addEvent(
+      symbol: _selectedSymbol,
+      eventDate: _date,
+      title: title,
+      description: description,
+    );
   }
 }

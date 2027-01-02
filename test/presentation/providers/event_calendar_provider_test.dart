@@ -749,19 +749,59 @@ void main() {
         expect(state.upcomingEvents, hasLength(1));
       });
 
-      test('$name：月份重讀失敗要拋，畫面才不會說成功；「未來 14 天」照樣重讀', () async {
+      final staleKey = name == '刪除'
+          ? 'calendar.deletedButStale'
+          : 'calendar.savedButStale';
+      test('$name：月份重讀失敗要拋「已寫入」，不能當成沒寫進去；「未來 14 天」照樣重讀', () async {
         monthLoads(
           (start) async => start == upcomingFrom
               ? [createEvent()]
               : throw Exception('DB error'),
         );
 
-        await expectLater(act(notifier), throwsStateError);
+        await expectLater(
+          act(notifier),
+          throwsA(
+            isA<SavedButStaleException>().having(
+              (e) => e.message,
+              'message',
+              staleKey,
+            ),
+          ),
+        );
 
         final state = container.read(eventCalendarProvider);
         expect(state.upcomingEvents, hasLength(1));
       });
     }
+
+    test('寫不進去：拋原本的錯誤，不說已寫入', () async {
+      const failure = DatabaseException('寫不進去');
+      when(
+        () => mockEventRepo.addCustomEvent(
+          symbol: any(named: 'symbol'),
+          eventDate: any(named: 'eventDate'),
+          title: any(named: 'title'),
+          description: any(named: 'description'),
+        ),
+      ).thenAnswer((_) async => throw failure);
+      when(
+        () => mockEventRepo.updateCustomEvent(
+          id: any(named: 'id'),
+          symbol: any(named: 'symbol'),
+          eventDate: any(named: 'eventDate'),
+          title: any(named: 'title'),
+          description: any(named: 'description'),
+        ),
+      ).thenAnswer((_) async => throw failure);
+      when(
+        () => mockEventRepo.deleteEvent(any()),
+      ).thenAnswer((_) async => throw failure);
+
+      for (final write in writes.values) {
+        await expectLater(write(notifier), throwsA(same(failure)));
+      }
+    });
 
     test('只有「未來 14 天」重讀失敗：寫入算成功、不拋，畫面顯示錯誤', () async {
       monthLoads(

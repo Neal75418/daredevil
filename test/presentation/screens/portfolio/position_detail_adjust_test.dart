@@ -259,7 +259,9 @@ void main() {
     });
 
     testWidgets('已刪除、持股沒更新成功：說明已儲存，仍可復原', (tester) async {
-      notifier.deleteError = const SavedButStaleException();
+      notifier.deleteError = const SavedButStaleException(
+        'portfolio.savedButStale',
+      );
       await openPage(tester, [adjust()]);
       await deleteRow(tester);
 

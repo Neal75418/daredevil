@@ -23,7 +23,7 @@ abstract final class ErrorDisplay {
     }
 
     if (error is SavedButStaleException) {
-      return error.message.tr();
+      return error.messageKey.tr();
     }
 
     // 例外的 message 是給日誌看的（多半是英文），不顯示

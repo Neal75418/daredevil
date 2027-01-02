@@ -63,20 +63,28 @@ void main() {
     expectAllKeysExist(keys);
   });
 
-  // ValidationException 的 key 不在呼叫處 .tr()，由 ErrorDisplay 在顯示時才
-  // 翻譯，上面兩條掃不到；缺 key 時錯誤提示會直接顯示 key 原字串。
-  test('lib/ 裡每個 ValidationException 的字面 key 都存在於 zh-TW 與 en', () {
-    final validationKey = RegExp(r"ValidationException\(\s*'([^']+)'");
+  // ValidationException 與 SavedButStaleException 的 key 不在呼叫處 .tr()，由
+  // ErrorDisplay 在顯示時才翻譯，上面兩條掃不到；缺 key 時錯誤提示會直接顯示
+  // key 原字串。
+  test('lib/ 裡交給 ErrorDisplay 翻譯的字面 key 都存在於 zh-TW 與 en', () {
+    final exceptionKey = RegExp(
+      r"(?:(?:Validation|SavedButStale)Exception\(|staleKey(?::| =))\s*'([^']+)'",
+    );
     final keys = <String>{};
     for (final f in Directory('lib').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       keys.addAll(
-        validationKey.allMatches(f.readAsStringSync()).map((m) => m.group(1)!),
+        exceptionKey.allMatches(f.readAsStringSync()).map((m) => m.group(1)!),
       );
     }
     expect(
       keys,
-      contains('portfolio.sellExceedsHolding'),
+      containsAll([
+        'portfolio.sellExceedsHolding',
+        'portfolio.savedButStale',
+        'calendar.savedButStale',
+        'calendar.deletedButStale',
+      ]),
       reason: '抽取失敗=regex 或路徑壞了，不是真的沒 key',
     );
     expectAllKeysExist(keys);

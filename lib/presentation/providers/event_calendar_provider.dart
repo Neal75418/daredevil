@@ -460,8 +460,8 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 新增自訂事件
   ///
-  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外，
-  /// 讓呼叫端知道資料可能未同步（寫入本身已完成）。
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋
+  /// [SavedButStaleException]。
   Future<void> addEvent({
     String? symbol,
     required DateTime eventDate,
@@ -479,7 +479,8 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 更新自訂事件
   ///
-  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外。
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋
+  /// [SavedButStaleException]。
   Future<void> updateEvent({
     required int id,
     String? symbol,
@@ -499,24 +500,28 @@ class EventCalendarNotifier extends Notifier<EventCalendarState> {
 
   /// 刪除事件
   ///
-  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋出例外。
-  /// 若重載被更新的載入取代，寫入仍成功，不拋例外。
+  /// 寫入成功後重載當月事件與未來 14 天；當月重載失敗會拋
+  /// [SavedButStaleException]。若重載被更新的載入取代，寫入仍成功，不拋例外。
   Future<void> deleteEvent(int id) async {
     await _repo.deleteEvent(id);
-    await _reloadAfterWrite();
+    await _reloadAfterWrite(staleKey: 'calendar.deletedButStale');
   }
 
   /// 寫入成功後重載目前的月份與未來 14 天。
   ///
   /// [loadMonthEvents] 吞掉例外只寫 state.error，但呼叫端需要知道當月重載失敗才能給
-  /// 正確回饋，所以在這裡拋。被更新的載入取代時不拋：寫入已成功，新載入會處理 UI。
-  Future<void> _reloadAfterWrite() async {
+  /// 正確回饋，所以在這裡拋 [SavedButStaleException]（訊息用 [staleKey]），讓呼叫端
+  /// 分得出「沒寫進去」和「寫進去了、畫面沒更新」。被更新的載入取代時不拋：寫入已
+  /// 成功，新載入會處理 UI。
+  Future<void> _reloadAfterWrite({
+    String staleKey = 'calendar.savedButStale',
+  }) async {
     final month = _requestedMonth;
     if (month == null) return;
     final completed = await loadMonthEvents(month);
     final error = completed ? state.error : null;
     await _loadUpcomingEvents();
-    if (error != null) throw StateError(error);
+    if (error != null) throw SavedButStaleException(staleKey, error);
   }
 
   /// 立刻同步自動事件。每日更新也會同步這幾類，這裡給不想等的人。
