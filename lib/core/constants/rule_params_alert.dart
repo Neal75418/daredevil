@@ -75,17 +75,19 @@ abstract final class AlertParams {
   /// KD 計算需要至少 9 個交易日（K 值週期）+ 2 個額外資料點（D 值平滑）。
   static const int kdMinDataPoints = 11;
 
-  /// 指標資料查詢天數（RSI/KD 計算所需）
+  /// 指標資料查詢天數（RSI/KD 計算所需；均線穿越可以填到
+  /// [maCrossMaxDays] 日線，用另一份較長的價格歷史）
   ///
   /// 需足夠涵蓋 30 個交易日的指標計算資料（RSI 14 期 + KD 9 期 + 緩衝）。
   /// 30 交易日 ÷ 0.71（扣除週末假日比例）≈ 42 日曆日，使用 40 日確保足夠資料。
   static const int indicatorDataLookbackDays = 40;
 
-  /// 52 週價格歷史查詢天數
+  /// 52 週新高、新低往回比的天數
   ///
   /// 需足夠涵蓋 52 週（約 250 交易日）。
   /// 250 交易日 ÷ 0.71（扣除週末假日比例）≈ 352 日曆日。
-  /// 使用 370 日曆日確保有足夠緩衝（與 lookbackPrice 一致）。
+  /// 使用 370 日曆日確保有足夠緩衝（與 lookbackPrice 一致）。從最後一個交易日
+  /// 往回算。
   static const int week52LookbackDays = 370;
 
   // --------------------------------------------------
@@ -117,6 +119,13 @@ abstract final class AlertParams {
 
   /// MA 交叉警示預設均線天數（20 日）
   static const double defaultMaCrossDays = 20.0;
+
+  /// 均線穿越最少填幾日線：1 日線就是收盤價自己，不會有穿越。
+  static const int maCrossMinDays = 2;
+
+  /// 均線穿越最多填幾日線：年線。價格歷史只保證讀
+  /// `RuleParams.historyRequiredDays` 天，再長的就不一定算得出來。
+  static const int maCrossMaxDays = 240;
 
   /// 營收 YoY 飆升警示預設門檻（+30%）
   static const double defaultRevenueYoySurgePct = 30.0;

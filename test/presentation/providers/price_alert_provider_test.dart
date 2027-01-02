@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:daredevil/core/utils/device_time.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
@@ -102,6 +103,9 @@ void main() {
       expect(AlertType.volumeSpike.requiresTargetValue, isFalse);
       expect(AlertType.kdGoldenCross.requiresTargetValue, isFalse);
       expect(AlertType.week52High.requiresTargetValue, isFalse);
+      // 壓力、支撐由程式找，填了也不會用
+      expect(AlertType.breakResistance.requiresTargetValue, isFalse);
+      expect(AlertType.breakSupport.requiresTargetValue, isFalse);
       expect(AlertType.tradingWarning.requiresTargetValue, isFalse);
       expect(AlertType.insiderSelling.requiresTargetValue, isFalse);
     });
@@ -503,6 +507,39 @@ void main() {
 
       final state = container.read(priceAlertProvider);
       expect(state.alerts.first.isActive, isFalse);
+    });
+
+    test('重新啟用、編輯都從現在重新等；停用不動', () async {
+      when(() => mockDb.getAllAlerts()).thenAnswer(
+        (_) async => [
+          createAlert(id: 1, isActive: false),
+          createAlert(id: 2),
+          createAlert(id: 3),
+        ],
+      );
+      when(
+        () => mockDb.updatePriceAlert(any(), any()),
+      ).thenAnswer((_) async => 1);
+      final notifier = container.read(priceAlertProvider.notifier);
+      await notifier.loadAlerts();
+
+      final from = DeviceTime.now();
+      await notifier.toggleAlert(1, true);
+      await notifier.editAlert(id: 2, targetValue: 60);
+      await notifier.toggleAlert(3, false);
+
+      final written = {
+        for (final id in [1, 2, 3])
+          id:
+              (verify(
+                        () => mockDb.updatePriceAlert(id, captureAny()),
+                      ).captured.single
+                      as PriceAlertCompanion)
+                  .createdAt,
+      };
+      expect(written[1]!.value.isBefore(from), isFalse);
+      expect(written[2]!.value.isBefore(from), isFalse);
+      expect(written[3]!.present, isFalse);
     });
 
     test('rolls back on error', () async {

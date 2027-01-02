@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
@@ -51,5 +52,26 @@ void main() {
       targetValue: 1,
     );
     expect(await db.claimAlertTrigger(id), isTrue);
+  });
+  test('清單照建立的先後排，重新啟用不會換位置', () async {
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '2330', name: '台積電', market: 'TWSE'),
+    ]);
+    final ids = [
+      for (final type in ['ABOVE', 'BELOW', 'CHANGE_PCT'])
+        await db.createPriceAlert(
+          symbol: '2330',
+          alertType: type,
+          targetValue: 1,
+        ),
+    ];
+    await db.updatePriceAlert(
+      ids.first,
+      PriceAlertCompanion(createdAt: Value(DateTime(2099))),
+    );
+
+    final newestFirst = ids.reversed.toList();
+    expect([for (final a in await db.getAllAlerts()) a.id], newestFirst);
+    expect([for (final a in await db.getActiveAlerts()) a.id], newestFirst);
   });
 }

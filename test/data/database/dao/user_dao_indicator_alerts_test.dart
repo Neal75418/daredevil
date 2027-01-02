@@ -4,6 +4,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
+/// 資料之前就設好的提醒：穿越與新高新低只看設定之後的收盤
+Future<int> _createEarlierAlert(
+  AppDatabase db, {
+  required String symbol,
+  required String alertType,
+  required double targetValue,
+}) async {
+  final id = await db.createPriceAlert(
+    symbol: symbol,
+    alertType: alertType,
+    targetValue: targetValue,
+  );
+  await db.updatePriceAlert(
+    id,
+    PriceAlertCompanion(
+      createdAt: Value(DeviceTime.now().subtract(const Duration(days: 60))),
+    ),
+  );
+  return id;
+}
+
 void main() {
   late AppDatabase db;
 
@@ -230,7 +251,8 @@ void main() {
     test(
       'KD_GOLDEN_CROSS triggers when K crosses above D in low zone',
       () async {
-        final alertId = await db.createPriceAlert(
+        final alertId = await _createEarlierAlert(
+          db,
           symbol: '2330',
           alertType: 'KD_GOLDEN_CROSS',
           targetValue: 0.0, // 這個值對 KD_GOLDEN_CROSS 不重要
@@ -269,7 +291,8 @@ void main() {
       }
       await db.insertPrices(prices);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2331',
         alertType: 'KD_GOLDEN_CROSS',
         targetValue: 0.0,
@@ -289,7 +312,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2332',
         alertType: 'KD_GOLDEN_CROSS',
         targetValue: 0.0,
@@ -340,7 +364,8 @@ void main() {
         }
         await db.insertPrices(prices);
 
-        final alertId = await db.createPriceAlert(
+        final alertId = await _createEarlierAlert(
+          db,
           symbol: '2333',
           alertType: 'KD_DEATH_CROSS',
           targetValue: 0.0, // 這個值對 KD_DEATH_CROSS 不重要
@@ -355,7 +380,8 @@ void main() {
 
     test('KD_DEATH_CROSS doesn\'t trigger when K is in low zone', () async {
       // 使用 setUp 中的低檔反彈股票
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'KD_DEATH_CROSS',
         targetValue: 0.0,
@@ -375,7 +401,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2334',
         alertType: 'KD_DEATH_CROSS',
         targetValue: 0.0,
@@ -429,7 +456,8 @@ void main() {
     });
 
     test('CROSS_ABOVE_MA triggers when price crosses above MA', () async {
-      final alertId = await db.createPriceAlert(
+      final alertId = await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'CROSS_ABOVE_MA',
         targetValue: 20.0, // 20 日均線
@@ -467,7 +495,8 @@ void main() {
       }
       await db.insertPrices(prices);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2335',
         alertType: 'CROSS_ABOVE_MA',
         targetValue: 20.0, // 20 日均線會在 490 附近
@@ -490,7 +519,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2331',
         alertType: 'CROSS_ABOVE_MA',
         targetValue: 20.0,
@@ -563,7 +593,8 @@ void main() {
       );
       await db.insertPrices(prices);
 
-      final alertId = await db.createPriceAlert(
+      final alertId = await _createEarlierAlert(
+        db,
         symbol: '2332',
         alertType: 'CROSS_BELOW_MA',
         targetValue: 20.0, // 20 日均線
@@ -576,7 +607,8 @@ void main() {
     });
 
     test('CROSS_BELOW_MA doesn\'t trigger when price stays above MA', () async {
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2330', // 使用 setUp 中的低檔股票
         alertType: 'CROSS_BELOW_MA',
         targetValue: 5.0, // 5 日均線（價格會高於此均線）
@@ -596,7 +628,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2333',
         alertType: 'CROSS_BELOW_MA',
         targetValue: 20.0,
@@ -605,6 +638,37 @@ void main() {
       final triggered = await db.checkAlerts({'2333': 500.0}, {'2333': -2.0});
 
       expect(triggered, isEmpty);
+    });
+
+    test('60 日線也會響：價格讀得夠長', () async {
+      final now = DeviceTime.now();
+      await db.upsertStocks([
+        StockMasterCompanion.insert(symbol: '2336', name: '測試', market: 'TWSE'),
+      ]);
+      await db.insertPrices([
+        // 一週五天，跟真的交易日一樣疏
+        for (var ago = 100; ago > 0; ago--)
+          if (ago % 7 > 1)
+            DailyPriceCompanion.insert(
+              symbol: '2336',
+              date: now.subtract(Duration(days: ago)),
+              close: Value(
+                ago < 4
+                    ? 105
+                    : ago == 4
+                    ? 98
+                    : 100,
+              ),
+            ),
+      ]);
+      await _createEarlierAlert(
+        db,
+        symbol: '2336',
+        alertType: 'CROSS_ABOVE_MA',
+        targetValue: 60,
+      );
+
+      expect(await db.checkAlerts({'2336': 105}, {'2336': 5}), hasLength(1));
     });
   });
 }

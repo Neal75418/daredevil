@@ -3750,7 +3750,8 @@ class PriceAlertEntry extends i0.DataClass
   /// 關鍵價位一起洗掉。自動流程只准動自己標記過的列。
   final String? managedBy;
 
-  /// 建立時間
+  /// 從什麼時候開始等：建立、編輯、重新啟用的時間。突破、新高新低與穿越只看
+  /// 這之後的收盤
   final DateTime createdAt;
   const PriceAlertEntry({
     required this.id,

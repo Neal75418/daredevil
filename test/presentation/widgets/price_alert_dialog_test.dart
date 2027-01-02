@@ -343,9 +343,136 @@ void main() {
       await tester.pumpAndSettle();
       expect(valueFieldText(tester), '', reason: '漲跌幅沒有合理預設,留空讓使用者填');
 
-      await tester.tap(find.text('alert.alertType.breakResistance'));
+      await tester.tap(find.text('alert.alertType.below'));
       await tester.pumpAndSettle();
       expect(valueFieldText(tester), '850.00');
+    });
+
+    testWidgets('突破壓力、跌破支撐不填價位，存 0', (tester) async {
+      await openDialog(tester);
+
+      await tester.tap(find.text('alert.alertType.breakSupport'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget, reason: '只剩備註');
+
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(alerts.created.single, (
+        type: AlertType.breakSupport,
+        target: 0.0,
+      ));
+    });
+
+    testWidgets('有條件才判斷的類型，選了就寫出條件；其他的沒有', (tester) async {
+      await openDialog(tester);
+      for (final (type, hint) in [
+        (AlertType.week52High, 'alert.hint.week52'),
+        (AlertType.week52Low, 'alert.hint.week52'),
+        (AlertType.breakResistance, 'alert.hint.resistance'),
+        (AlertType.breakSupport, 'alert.hint.support'),
+        (AlertType.crossAboveMa, 'alert.hint.maCross'),
+        (AlertType.crossBelowMa, 'alert.hint.maCross'),
+        (AlertType.kdGoldenCross, null),
+      ]) {
+        final chip = find.text('alert.alertType.${type.name}');
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(
+          [
+            for (final key in [
+              'alert.hint.week52',
+              'alert.hint.resistance',
+              'alert.hint.support',
+              'alert.hint.maCross',
+            ])
+              if (find.text(key).evaluate().isNotEmpty) key,
+          ],
+          [?hint],
+          reason: type.name,
+        );
+      }
+    });
+
+    /// 寫在對話框裡的才算：對話框後面的提示在手機上會被蓋住
+    Finder inDialog(String text) => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(text),
+    );
+
+    for (final type in [AlertType.crossAboveMa, AlertType.crossBelowMa]) {
+      testWidgets('${type.name} 的天數要是算得出來的整數：其他的不存，寫出範圍', (tester) async {
+        await openDialog(tester);
+        await tester.tap(find.text('alert.alertType.${type.name}'));
+        await tester.pumpAndSettle();
+
+        for (final text in ['1', '20.5', '241']) {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          expect(
+            inDialog('alert.maDaysOutOfRange'),
+            findsNothing,
+            reason: '改了內容就收起來',
+          );
+          await tester.tap(find.byType(FilledButton));
+          await tester.pumpAndSettle();
+          expect(
+            inDialog('alert.maDaysOutOfRange'),
+            findsOneWidget,
+            reason: text,
+          );
+          expect(alerts.created, isEmpty, reason: text);
+        }
+
+        await tester.enterText(find.byType(TextField).first, '240');
+        await tester.tap(find.byType(FilledButton));
+        await tester.pumpAndSettle();
+        expect(alerts.created.single.target, 240);
+      });
+    }
+
+    testWidgets('沒填、填 0：寫在欄位下方；換類型就收起來', (tester) async {
+      await openDialog(tester);
+      for (final (text, message) in [
+        ('', 'alert.emptyValue'),
+        ('0', 'alert.mustBePositive'),
+      ]) {
+        await tester.enterText(find.byType(TextField).first, text);
+        await tester.tap(find.byType(FilledButton));
+        await tester.pumpAndSettle();
+        expect(inDialog(message), findsOneWidget);
+      }
+      await tester.tap(find.text('alert.alertType.changePct'));
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.mustBePositive'), findsNothing);
+
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.emptyValue'), findsOneWidget);
+      await tester.tap(find.text('alert.alertType.volumeAbove'));
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.emptyValue'), findsNothing, reason: '兩種都是空白');
+      expect(alerts.created, isEmpty);
+    });
+
+    testWidgets('畫面矮、欄位捲在外面時，按下去捲到寫著錯誤的欄位', (tester) async {
+      await openDialog(tester);
+      tester.view.physicalSize = const Size(420, 560);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('alert.alertType.changePct'));
+      await tester.tap(find.text('alert.alertType.changePct'));
+      await tester.pumpAndSettle();
+      final button = find.byType(FilledButton);
+      double fieldBottom() =>
+          tester.getBottomLeft(find.byType(TextField).first).dy;
+      expect(fieldBottom(), greaterThan(tester.getTopLeft(button).dy));
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.emptyValue'), findsOneWidget);
+      expect(fieldBottom(), lessThan(tester.getTopLeft(button).dy));
     });
 
     testWidgets('切到 RSI 後直接儲存,存的是 RSI 預設而非現價', (tester) async {
@@ -418,7 +545,7 @@ void main() {
 
     Future<_LiveCenter> open(
       WidgetTester tester, {
-      required DailyPriceEntry latest,
+      required DailyPriceEntry? latest,
       LiveQuoteEntry? live,
       String? market = 'TWSE',
     }) async {
@@ -472,6 +599,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(valueFieldText(tester), '880.00');
       expect(find.text('alert.currentPrice'), findsOneWidget);
+    });
+
+    testWidgets('沒填就按、即時價才到：欄位填上，「請輸入數值」收起來', (tester) async {
+      final center = await open(tester, latest: null);
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(find.text('alert.emptyValue'), findsOneWidget);
+
+      center.push(quote(880));
+      await tester.pumpAndSettle();
+      expect(valueFieldText(tester), '880.00');
+      expect(find.text('alert.emptyValue'), findsNothing);
     });
 
     testWidgets('切換類型再切回價位：用即時價', (tester) async {

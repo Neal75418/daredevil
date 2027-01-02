@@ -1,4 +1,9 @@
+import 'dart:math';
+
+import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/constants/market_session.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/analysis/support_resistance_service.dart';
@@ -28,10 +33,11 @@ class AlertEvaluationContext {
   final Map<String, double> priceChanges;
   final Map<String, List<DailyPriceEntry>> volumeDataMap;
 
-  /// 原始價格，要含沒成交的列；分割、減資由 [AlertEvaluationService] 換算
+  /// 原始價格，要含沒成交的列；分割、減資由 [AlertEvaluationService] 換算。
+  /// 至少要有最後一列往回 [RuleParams.historyRequiredDays] 天；讀不滿的整檔不給
   final Map<String, List<DailyPriceEntry>> priceHistoryMap;
 
-  /// 同 [priceHistoryMap]
+  /// RSI、KD 用的近期價格，從最後一列往回取固定天數，其餘同 [priceHistoryMap]
   final Map<String, List<DailyPriceEntry>> indicatorDataMap;
   final Set<String> warningSymbols;
   final Set<String> disposalSymbols;
@@ -102,6 +108,10 @@ class AlertEvaluationService {
   /// 的先換算成後來的價位（[PriceRestorer]）；不然 0053 一拆八之後每天都算成 RSI
   /// 超賣，提醒響一次就停用了。除權息不換算，跟 K 線圖的均線一致。
   ///
+  /// 突破支撐壓力、52 週新高新低、KD 與均線穿越是某一天收盤發生的事：拿那天的
+  /// 收盤跟那天以前的價格比，而且提醒要在那天收盤前就設好
+  /// （[_wasSetBeforeClose]），不然看到突破才設的提醒一設就響。
+  ///
   /// 回傳已觸發的警示，以及應自動停用的未實作警示類型 ID
   /// （舊版 DB 資料）。
   ({
@@ -171,12 +181,16 @@ class AlertEvaluationService {
         case AlertParams.typeWeek52High:
           final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null && priceHistory.isNotEmpty) {
-            shouldTrigger = _checkWeek52High(priceHistory, currentPrice);
+            shouldTrigger =
+                _wasSetBeforeClose(alert, priceHistory.last.date) &&
+                _checkWeek52High(priceHistory, currentPrice);
           }
         case AlertParams.typeWeek52Low:
           final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null && priceHistory.isNotEmpty) {
-            shouldTrigger = _checkWeek52Low(priceHistory, currentPrice);
+            shouldTrigger =
+                _wasSetBeforeClose(alert, priceHistory.last.date) &&
+                _checkWeek52Low(priceHistory, currentPrice);
           }
         case AlertParams.typeRsiOverbought:
           final indicatorData = indicatorDataMap[alert.symbol];
@@ -194,27 +208,31 @@ class AlertEvaluationService {
         case AlertParams.typeKdGoldenCross:
           final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
-            shouldTrigger = _checkKdGoldenCross(indicatorData);
+            shouldTrigger = _checkKdGoldenCross(alert, indicatorData);
           }
         case AlertParams.typeKdDeathCross:
           final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
-            shouldTrigger = _checkKdDeathCross(indicatorData);
+            shouldTrigger = _checkKdDeathCross(alert, indicatorData);
           }
         case AlertParams.typeCrossAboveMa:
-          final indicatorData = indicatorDataMap[alert.symbol];
-          if (indicatorData != null && indicatorData.isNotEmpty) {
-            shouldTrigger = _checkCrossAboveMa(
-              indicatorData,
+          final priceHistory = priceHistoryMap[alert.symbol];
+          if (priceHistory != null && priceHistory.isNotEmpty) {
+            shouldTrigger = _crossedMa(
+              alert,
+              priceHistory,
               alert.targetValue.toInt(),
+              up: true,
             );
           }
         case AlertParams.typeCrossBelowMa:
-          final indicatorData = indicatorDataMap[alert.symbol];
-          if (indicatorData != null && indicatorData.isNotEmpty) {
-            shouldTrigger = _checkCrossBelowMa(
-              indicatorData,
+          final priceHistory = priceHistoryMap[alert.symbol];
+          if (priceHistory != null && priceHistory.isNotEmpty) {
+            shouldTrigger = _crossedMa(
+              alert,
+              priceHistory,
               alert.targetValue.toInt(),
+              up: false,
             );
           }
         case AlertParams.typeTradingWarning:
@@ -225,23 +243,21 @@ class AlertEvaluationService {
         // Phase 3: 進階警示類型
         case AlertParams.typeBreakResistance:
           final priceHistory = priceHistoryMap[alert.symbol];
-          if (priceHistory != null &&
-              priceHistory.length >= RuleParams.swingWindow * 2) {
-            final (_, resistance) = _srService.findSupportResistance(
-              priceHistory,
-            );
-            if (resistance != null) {
-              shouldTrigger = currentPrice > resistance;
-            }
+          if (priceHistory != null && priceHistory.isNotEmpty) {
+            final (_, resistance) = _levelsBeforeLastDay(priceHistory);
+            shouldTrigger =
+                _wasSetBeforeClose(alert, priceHistory.last.date) &&
+                resistance != null &&
+                currentPrice > resistance;
           }
         case AlertParams.typeBreakSupport:
           final priceHistory = priceHistoryMap[alert.symbol];
-          if (priceHistory != null &&
-              priceHistory.length >= RuleParams.swingWindow * 2) {
-            final (support, _) = _srService.findSupportResistance(priceHistory);
-            if (support != null) {
-              shouldTrigger = currentPrice < support;
-            }
+          if (priceHistory != null && priceHistory.isNotEmpty) {
+            final (support, _) = _levelsBeforeLastDay(priceHistory);
+            shouldTrigger =
+                _wasSetBeforeClose(alert, priceHistory.last.date) &&
+                support != null &&
+                currentPrice < support;
           }
         case AlertParams.typeRevenueYoySurge:
           final yoy = context.revenueYoyMap[alert.symbol];
@@ -299,6 +315,33 @@ class AlertEvaluationService {
   static Map<String, List<DailyPriceEntry>> _restored(
     Map<String, List<DailyPriceEntry>> prices,
   ) => prices.map((symbol, p) => MapEntry(symbol, PriceRestorer.restore(p)));
+
+  /// [day] 收盤時 [alert] 是不是已經設好了（建立、編輯、重新啟用都算重新設）
+  static bool _wasSetBeforeClose(PriceAlertEntry alert, DateTime day) =>
+      alert.createdAt.isBefore(
+        DateContext.normalize(
+          day,
+        ).add(const Duration(minutes: MarketSession.closeMinutes)),
+      );
+
+  /// 最後一列往回 [days] 天、不含最後一列
+  static List<DailyPriceEntry> _beforeLastDay(
+    List<DailyPriceEntry> prices, {
+    required int days,
+  }) {
+    final from = prices.last.date.subtract(Duration(days: days));
+    return [
+      for (final p in prices.take(prices.length - 1))
+        if (!p.date.isBefore(from)) p,
+    ];
+  }
+
+  /// 到前一天為止的（支撐, 壓力）。算法與歷史長度都跟個股頁顯示的一樣
+  /// （`DisplayLevels`）：長度不同，找到的關卡也會不同
+  (double?, double?) _levelsBeforeLastDay(List<DailyPriceEntry> prices) =>
+      _srService.findSupportResistance(
+        _beforeLastDay(prices, days: RuleParams.historyRequiredDays),
+      );
 
   // ==================================================
   // 警示檢查輔助方法 - 成交量警示
@@ -361,44 +404,33 @@ class AlertEvaluationService {
   // 警示檢查輔助方法 - 52 週警示
   // ==================================================
 
-  /// 檢查是否創 52 週新高
+  // 近一年成交滿 [kNewHighLowMinHistoryDays] 天才判，天數跟大盤的新高新低家數用
+  // 同一個：剛上市幾天的，之前的最高、最低很容易越過
+
+  /// 收盤有沒有超過之前 52 週的最高價；只追平不算新高
   bool _checkWeek52High(List<DailyPriceEntry> prices, double currentPrice) {
-    if (prices.isEmpty) return false;
-
-    // 找出過去 52 週的最高價
-    double? maxHigh;
-    for (final price in prices) {
-      if (price.high != null) {
-        if (maxHigh == null || price.high! > maxHigh) {
-          maxHigh = price.high;
-        }
-      }
-    }
-
-    if (maxHigh == null) return false;
-
-    // 當前價格 >= 52 週最高價
-    return currentPrice >= maxHigh;
+    final highs = [
+      for (final p in _beforeLastDay(
+        prices,
+        days: AlertParams.week52LookbackDays,
+      ))
+        ?p.high,
+    ];
+    return highs.length >= kNewHighLowMinHistoryDays &&
+        currentPrice > highs.reduce(max);
   }
 
-  /// 檢查是否創 52 週新低
+  /// 收盤有沒有低於之前 52 週的最低價；只追平不算新低
   bool _checkWeek52Low(List<DailyPriceEntry> prices, double currentPrice) {
-    if (prices.isEmpty) return false;
-
-    // 找出過去 52 週的最低價
-    double? minLow;
-    for (final price in prices) {
-      if (price.low != null) {
-        if (minLow == null || price.low! < minLow) {
-          minLow = price.low;
-        }
-      }
-    }
-
-    if (minLow == null) return false;
-
-    // 當前價格 <= 52 週最低價
-    return currentPrice <= minLow;
+    final lows = [
+      for (final p in _beforeLastDay(
+        prices,
+        days: AlertParams.week52LookbackDays,
+      ))
+        ?p.low,
+    ];
+    return lows.length >= kNewHighLowMinHistoryDays &&
+        currentPrice < lows.reduce(min);
   }
 
   // ==================================================
@@ -445,11 +477,20 @@ class AlertEvaluationService {
     return latestRsi <= targetRsi;
   }
 
+  /// 跟 [PriceEntryOhlcv.extractOhlcv] 留下的列一一對應的日期
+  static List<DateTime> _ohlcvDates(List<DailyPriceEntry> prices) => [
+    for (final p in prices)
+      if (p.close != null && p.high != null && p.low != null) p.date,
+  ];
+
   /// 檢查 KD 黃金交叉（K 上穿 D）
   ///
   /// 檢查最近 2 天內是否發生過黃金交叉。
   /// 簡化版本：只檢查交叉本身，不要求在低檔區。
-  bool _checkKdGoldenCross(List<DailyPriceEntry> prices) {
+  bool _checkKdGoldenCross(
+    PriceAlertEntry alert,
+    List<DailyPriceEntry> prices,
+  ) {
     if (prices.length < AlertParams.kdMinDataPoints) return false;
 
     final ohlcv = prices.extractOhlcv();
@@ -457,6 +498,7 @@ class AlertEvaluationService {
     final lows = ohlcv.lows;
     final closes = ohlcv.closes;
     final gapBefore = ohlcv.gapBefore;
+    final dates = _ohlcvDates(prices);
 
     if (highs.length < 11) return false;
 
@@ -476,6 +518,7 @@ class AlertEvaluationService {
       // i 與 i+1 之間若跨停牌缺口，i 並非真正的「前一交易日」，略過避免
       // 把跨數日的漂移誤判為交叉
       if (gapBefore[i + 1]) continue;
+      if (!_wasSetBeforeClose(alert, dates[i + 1])) continue;
 
       final prevK = kd.k[i];
       final prevD = kd.d[i];
@@ -497,7 +540,7 @@ class AlertEvaluationService {
   ///
   /// 檢查最近 2 天內是否發生過死亡交叉。
   /// 簡化版本：只檢查交叉本身，不要求在高檔區。
-  bool _checkKdDeathCross(List<DailyPriceEntry> prices) {
+  bool _checkKdDeathCross(PriceAlertEntry alert, List<DailyPriceEntry> prices) {
     if (prices.length < AlertParams.kdMinDataPoints) return false;
 
     final ohlcv = prices.extractOhlcv();
@@ -505,6 +548,7 @@ class AlertEvaluationService {
     final lows = ohlcv.lows;
     final closes = ohlcv.closes;
     final gapBefore = ohlcv.gapBefore;
+    final dates = _ohlcvDates(prices);
 
     if (highs.length < 11) return false;
 
@@ -522,6 +566,7 @@ class AlertEvaluationService {
     final startIndex = kd.k.length >= 3 ? kd.k.length - 3 : 0;
     for (int i = startIndex; i < kd.k.length - 1; i++) {
       if (gapBefore[i + 1]) continue;
+      if (!_wasSetBeforeClose(alert, dates[i + 1])) continue;
 
       final prevK = kd.k[i];
       final prevD = kd.d[i];
@@ -543,67 +588,48 @@ class AlertEvaluationService {
   // 警示檢查輔助方法 - 均線交叉警示
   // ==================================================
 
-  /// 檢查股價突破均線（價格由下往上穿越均線）
+  /// 最近 2 天內有沒有哪一天收盤穿越 [maDays] 日線：[up] 是站上，否則跌破
   ///
-  /// 檢查最近 2 天內是否發生過突破。
-  bool _checkCrossAboveMa(List<DailyPriceEntry> prices, int maDays) {
-    if (prices.length < maDays + 2) return false;
+  /// 站上是前一天在均線下、當天在均線上或剛好等於；跌破反過來。
+  bool _crossedMa(
+    PriceAlertEntry alert,
+    List<DailyPriceEntry> prices,
+    int maDays, {
+    required bool up,
+  }) {
+    final traded = [
+      for (final p in prices)
+        if (p.close case final close?) (date: p.date, close: close),
+    ];
+    if (maDays < 1 || traded.length < maDays + 2) return false;
 
-    final closes = prices.map((p) => p.close).whereType<double>().toList();
-    if (closes.length < maDays + 2) return false;
-
-    final maValues = _indicatorService.calculateSMA(closes, maDays);
-
-    if (maValues.length < 2) return false;
-
-    // 檢查最近 2 天內是否發生過突破
-    final startIndex = maValues.length >= 3 ? maValues.length - 3 : 0;
-    for (int i = startIndex; i < maValues.length - 1; i++) {
-      final prevClose = closes[i];
-      final prevMa = maValues[i];
-      final nextClose = closes[i + 1];
-      final nextMa = maValues[i + 1];
-
-      if (prevMa != null && nextMa != null) {
-        // 價格由下往上穿越均線（前一天 close < MA，今天 close >= MA）
-        if (prevClose < prevMa && nextClose >= nextMa) {
-          return true;
-        }
-      }
+    final ma = _indicatorService.calculateSMA([
+      for (final p in traded) p.close,
+    ], maDays);
+    // 收盤在均線的哪一邊，轉成「還沒穿越」是負的
+    int side(int i) {
+      final s = _sideOfMa(traded[i].close, ma[i]!);
+      return up ? s : -s;
     }
 
+    for (var i = traded.length - 2; i < traded.length; i++) {
+      if (_wasSetBeforeClose(alert, traded[i].date) &&
+          side(i - 1) < 0 &&
+          side(i) >= 0) {
+        return true;
+      }
+    }
     return false;
   }
 
-  /// 檢查股價跌破均線（價格由上往下穿越均線）
-  ///
-  /// 檢查最近 2 天內是否發生過跌破。
-  bool _checkCrossBelowMa(List<DailyPriceEntry> prices, int maDays) {
-    if (prices.length < maDays + 2) return false;
-
-    final closes = prices.map((p) => p.close).whereType<double>().toList();
-    if (closes.length < maDays + 2) return false;
-
-    final maValues = _indicatorService.calculateSMA(closes, maDays);
-
-    if (maValues.length < 2) return false;
-
-    // 檢查最近 2 天內是否發生過跌破
-    final startIndex = maValues.length >= 3 ? maValues.length - 3 : 0;
-    for (int i = startIndex; i < maValues.length - 1; i++) {
-      final prevClose = closes[i];
-      final prevMa = maValues[i];
-      final nextClose = closes[i + 1];
-      final nextMa = maValues[i + 1];
-
-      if (prevMa != null && nextMa != null) {
-        // 價格由上往下穿越均線（前一天 close > MA，今天 close <= MA）
-        if (prevClose > prevMa && nextClose <= nextMa) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+  /// 收盤在均線上面是 1、下面是 -1、一樣高是 0
+  static int _sideOfMa(double close, double ma) {
+    final diff = close - ma;
+    if (diff.abs() <= ma * _maTieTolerance) return 0;
+    return diff > 0 ? 1 : -1;
   }
+
+  /// 均線是加總再除出來的，跟收盤一樣高時尾數也會差一點。真的差一檔時，差距
+  /// 至少是 0.01 ÷ 天數，比這個大得多
+  static const _maTieTolerance = 1e-10;
 }

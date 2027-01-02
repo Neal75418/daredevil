@@ -7,8 +7,7 @@ import 'package:daredevil/data/database/tables/user_tables.drift.dart';
 import 'package:daredevil/data/database/tables/market_data_tables.drift.dart';
 import 'package:daredevil/data/database/tables/daily_price.drift.dart';
 import 'package:daredevil/core/constants/data_freshness.dart';
-import 'package:daredevil/core/constants/rule_enums.dart';
-import 'package:daredevil/core/constants/rule_params_alert.dart';
+import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/domain/services/alert_evaluation_service.dart';
 import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/core/utils/device_time.dart';
@@ -329,15 +328,17 @@ mixin UserDaoMixin on $AppDatabase {
   Future<List<PriceAlertEntry>> getActiveAlerts() {
     return (select(priceAlert)
           ..where((t) => t.isActive.equals(true))
-          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+          ..orderBy([(t) => OrderingTerm.desc(t.id)]))
         .get();
   }
 
-  /// 取得所有股價提醒（包含啟用與停用）
+  /// 取得所有股價提醒（包含啟用與停用），最新建立的在前
+  ///
+  /// 照 id 排、不照 `createdAt`：重新啟用與編輯會改 `createdAt`。
   Future<List<PriceAlertEntry>> getAllAlerts() {
     return (select(
       priceAlert,
-    )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
+    )..orderBy([(t) => OrderingTerm.desc(t.id)])).get();
   }
 
   /// 依 ID 取得單一提醒
@@ -539,9 +540,15 @@ mixin UserDaoMixin on $AppDatabase {
     final now = DeviceTime.now();
 
     // Data fetching stays in DAO (needs DB access)
-    final volumeDataMap = await _fetchVolumeDataForAlerts(symbols, now);
-    final priceHistoryMap = await _fetchPriceHistoryForAlerts(symbols, now);
-    final indicatorDataMap = await _fetchIndicatorDataForAlerts(symbols, now);
+    final priceHistoryMap = await _fetchPricesForAlerts(symbols, now);
+    final volumeDataMap = _lastDays(
+      priceHistoryMap,
+      AlertParams.volumeDataLookbackDays,
+    );
+    final indicatorDataMap = _lastDays(
+      priceHistoryMap,
+      AlertParams.indicatorDataLookbackDays,
+    );
 
     // 以批次查詢取代逐筆 N+1 模式，避免 N 個 symbol 產生 2N 次 DB 往返
     final disposalSymbols = await _fetchDisposalSymbolsBatch(symbols);
@@ -626,18 +633,21 @@ mixin UserDaoMixin on $AppDatabase {
     return result.triggered;
   }
 
-  // ==================================================
-  // 警示檢查輔助方法 - Batch 1: 成交量警示
-  // ==================================================
-
-  /// 批次查詢成交量資料（最近 [AlertParams.volumeDataLookbackDays] 天）
-  Future<Map<String, List<DailyPriceEntry>>> _fetchVolumeDataForAlerts(
+  /// 批次查詢每檔最近的價格，給要跟之前比的提醒用
+  ///
+  /// 各種提醒都從每檔最後一列往回取固定天數（[_lastDays]），不從今天算：連假、
+  /// 停牌時最後一列沒動，從今天算的話前面的會一天天變少，沒有新成交也會突然響。
+  /// 所以比最長的 [RuleParams.historyRequiredDays] 多讀
+  /// [RuleParams.historyBufferDays] 天；停牌更久、讀不滿的整檔不給。
+  Future<Map<String, List<DailyPriceEntry>>> _fetchPricesForAlerts(
     List<String> symbols,
     DateTime endDate,
   ) async {
     if (symbols.isEmpty) return {};
     final startDate = endDate.subtract(
-      const Duration(days: AlertParams.volumeDataLookbackDays),
+      const Duration(
+        days: RuleParams.historyRequiredDays + RuleParams.historyBufferDays,
+      ),
     );
 
     final query = select(dailyPrice)
@@ -650,55 +660,24 @@ mixin UserDaoMixin on $AppDatabase {
       ]);
 
     final results = await query.get();
-    return BatchQueryHelper.groupBySymbol(results, (entry) => entry.symbol);
-  }
-
-  /// 批次查詢 52 週價格歷史
-  Future<Map<String, List<DailyPriceEntry>>> _fetchPriceHistoryForAlerts(
-    List<String> symbols,
-    DateTime endDate,
-  ) async {
-    if (symbols.isEmpty) return {};
-    final startDate = endDate.subtract(
-      const Duration(days: AlertParams.week52LookbackDays),
+    final oldestLast = endDate.subtract(
+      const Duration(days: RuleParams.historyBufferDays),
     );
-
-    final query = select(dailyPrice)
-      ..where((t) => t.symbol.isIn(symbols))
-      ..where((t) => t.date.isBiggerOrEqualValue(startDate))
-      ..where((t) => t.date.isSmallerOrEqualValue(endDate))
-      ..orderBy([
-        (t) => OrderingTerm.asc(t.symbol),
-        (t) => OrderingTerm.asc(t.date),
-      ]);
-
-    final results = await query.get();
-    return BatchQueryHelper.groupBySymbol(results, (entry) => entry.symbol);
+    return BatchQueryHelper.groupBySymbol(results, (entry) => entry.symbol)
+      ..removeWhere((_, prices) => prices.last.date.isBefore(oldestLast));
   }
 
-  /// 批次查詢技術指標資料（最近 [AlertParams.indicatorDataLookbackDays] 天，用於
-  /// 計算 RSI 和 KD）
-  Future<Map<String, List<DailyPriceEntry>>> _fetchIndicatorDataForAlerts(
-    List<String> symbols,
-    DateTime endDate,
-  ) async {
-    if (symbols.isEmpty) return {};
-    final startDate = endDate.subtract(
-      const Duration(days: AlertParams.indicatorDataLookbackDays),
-    );
-
-    final query = select(dailyPrice)
-      ..where((t) => t.symbol.isIn(symbols))
-      ..where((t) => t.date.isBiggerOrEqualValue(startDate))
-      ..where((t) => t.date.isSmallerOrEqualValue(endDate))
-      ..orderBy([
-        (t) => OrderingTerm.asc(t.symbol),
-        (t) => OrderingTerm.asc(t.date),
-      ]);
-
-    final results = await query.get();
-    return BatchQueryHelper.groupBySymbol(results, (entry) => entry.symbol);
-  }
+  /// 每檔最後一列往回 [days] 天，含最後一列那天
+  static Map<String, List<DailyPriceEntry>> _lastDays(
+    Map<String, List<DailyPriceEntry>> prices,
+    int days,
+  ) => prices.map((symbol, all) {
+    final before = all.last.date.subtract(Duration(days: days));
+    return MapEntry(symbol, [
+      for (final p in all)
+        if (p.date.isAfter(before)) p,
+    ]);
+  });
 
   /// 批次取得處置股代碼（批次查詢，供警示檢查使用）
   Future<Set<String>> _fetchDisposalSymbolsBatch(List<String> symbols) async {

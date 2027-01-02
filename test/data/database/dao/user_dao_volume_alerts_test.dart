@@ -1,8 +1,32 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
+
+/// 資料之前就設好的提醒：穿越與新高新低只看設定之後的收盤
+Future<int> _createEarlierAlert(
+  AppDatabase db, {
+  required String symbol,
+  required String alertType,
+  required double targetValue,
+}) async {
+  final id = await db.createPriceAlert(
+    symbol: symbol,
+    alertType: alertType,
+    targetValue: targetValue,
+  );
+  await db.updatePriceAlert(
+    id,
+    PriceAlertCompanion(
+      createdAt: Value(DeviceTime.now().subtract(const Duration(days: 60))),
+    ),
+  );
+  return id;
+}
 
 void main() {
   late AppDatabase db;
@@ -210,15 +234,14 @@ void main() {
       // 插入 52 週歷史價格（最高 580，最低 380）
       final now = DeviceTime.now();
       final prices = <DailyPriceCompanion>[];
-      for (int i = 0; i < 52; i++) {
+      for (var ago = 260; ago > 0; ago--) {
         // 模擬波動：380-580 之間
-        final week = i;
-        final high = 400.0 + (week % 10) * 20.0; // 最高 580
-        final low = 380.0 + (week % 10) * 20.0; // 最低 380
+        final high = 400.0 + (ago % 10) * 20.0; // 最高 580
+        final low = 380.0 + (ago % 10) * 20.0; // 最低 380
         prices.add(
           DailyPriceCompanion.insert(
             symbol: '2330',
-            date: now.subtract(Duration(days: 52 * 7 - week * 7)), // 每週一筆
+            date: now.subtract(Duration(days: ago)),
             open: const Value(500.0),
             high: Value(high),
             low: Value(low),
@@ -237,10 +260,12 @@ void main() {
       final now = DeviceTime.now();
       await db.insertPrices([
         for (final (symbol, daysAgo, close, change) in [
+          for (var d = 240; d > 31; d--) ('5904', d, 668.0, 0.0),
           // 停牌後 720 換成平盤價 72
           ('5904', 31, 679.0, 11.0),
           ('5904', 30, 720.0, 41.0),
           ('5904', 1, 79.2, 7.2),
+          for (var d = 240; d > 30; d--) ('6236', d, 13.8, 0.0),
           // 平盤價 15 是買賣報價，沒有換價位
           ('6236', 30, 13.55, -0.25),
           for (var d = 29; d > 1; d--) ('6236', d, null, null),
@@ -257,7 +282,8 @@ void main() {
       ]);
       for (final symbol in ['5904', '6236']) {
         for (final type in ['WEEK_52_HIGH', 'WEEK_52_LOW']) {
-          await db.createPriceAlert(
+          await _createEarlierAlert(
+            db,
             symbol: symbol,
             alertType: type,
             targetValue: 0,
@@ -276,14 +302,15 @@ void main() {
       );
     });
 
-    test('WEEK_52_HIGH triggers when current price >= 52-week high', () async {
-      final alertId = await db.createPriceAlert(
+    test('WEEK_52_HIGH triggers when current price > 52-week high', () async {
+      final alertId = await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'WEEK_52_HIGH',
         targetValue: 0.0, // 這個值對 WEEK_52_HIGH 不重要
       );
 
-      // 當前價格 590 >= 52 週最高 580
+      // 當前價格 590 > 52 週最高 580
       final triggered = await db.checkAlerts({'2330': 590.0}, {'2330': 2.0});
 
       expect(triggered.length, 1);
@@ -293,7 +320,8 @@ void main() {
     test(
       'WEEK_52_HIGH doesn\'t trigger when current price < 52-week high',
       () async {
-        await db.createPriceAlert(
+        await _createEarlierAlert(
+          db,
           symbol: '2330',
           alertType: 'WEEK_52_HIGH',
           targetValue: 0.0,
@@ -316,7 +344,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2331',
         alertType: 'WEEK_52_HIGH',
         targetValue: 0.0,
@@ -327,14 +356,15 @@ void main() {
       expect(triggered, isEmpty);
     });
 
-    test('WEEK_52_LOW triggers when current price <= 52-week low', () async {
-      final alertId = await db.createPriceAlert(
+    test('WEEK_52_LOW triggers when current price < 52-week low', () async {
+      final alertId = await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'WEEK_52_LOW',
         targetValue: 0.0, // 這個值對 WEEK_52_LOW 不重要
       );
 
-      // 當前價格 375 <= 52 週最低 380
+      // 當前價格 375 < 52 週最低 380
       final triggered = await db.checkAlerts({'2330': 375.0}, {'2330': -2.0});
 
       expect(triggered.length, 1);
@@ -344,7 +374,8 @@ void main() {
     test(
       'WEEK_52_LOW doesn\'t trigger when current price > 52-week low',
       () async {
-        await db.createPriceAlert(
+        await _createEarlierAlert(
+          db,
           symbol: '2330',
           alertType: 'WEEK_52_LOW',
           targetValue: 0.0,
@@ -367,7 +398,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2332',
         alertType: 'WEEK_52_LOW',
         targetValue: 0.0,
@@ -377,5 +409,181 @@ void main() {
 
       expect(triggered, isEmpty);
     });
+  });
+
+  group('支撐壓力', () {
+    // 平常收 102、低點 102，只有 387～383 天前低到 100；最後一列是 [last] 天前
+    Future<void> insertDipped({required int last}) => db.insertPrices([
+      for (var ago = 430; ago >= last; ago--)
+        DailyPriceCompanion.insert(
+          symbol: '2330',
+          date: DateContext.normalize(
+            DeviceTime.now(),
+          ).subtract(Duration(days: ago)),
+          high: const Value(104),
+          low: Value((ago - last - 385).abs() < 3 ? 100 : 102),
+          close: Value(ago == last ? 99 : 102),
+        ),
+    ]);
+
+    for (final last in [1, 12]) {
+      test('跌破 385 天前的支撐會響，最後一列是 $last 天前也讀得到', () async {
+        await db.upsertStocks([
+          StockMasterCompanion.insert(
+            symbol: '2330',
+            name: '台積電',
+            market: 'TWSE',
+          ),
+        ]);
+        await insertDipped(last: last);
+        await _createEarlierAlert(
+          db,
+          symbol: '2330',
+          alertType: 'BREAK_SUPPORT',
+          targetValue: 0,
+        );
+
+        expect(await db.checkAlerts({'2330': 99}, {'2330': -3}), hasLength(1));
+      });
+    }
+
+    for (final (last, expected) in [
+      (29, {'BREAK_SUPPORT', 'WEEK_52_LOW'}),
+      (31, <String>{}),
+    ]) {
+      test('停牌 30 天內照判；更久、前面的價格讀不滿就不判：停 $last 天', () async {
+        await db.upsertStocks([
+          StockMasterCompanion.insert(
+            symbol: '2330',
+            name: '台積電',
+            market: 'TWSE',
+          ),
+        ]);
+        await insertDipped(last: last);
+        for (final type
+            in expected.isEmpty ? ['BREAK_SUPPORT', 'WEEK_52_LOW'] : expected) {
+          await _createEarlierAlert(
+            db,
+            symbol: '2330',
+            alertType: type,
+            targetValue: 0,
+          );
+        }
+
+        final triggered = await db.checkAlerts({'2330': 99}, {'2330': -3});
+        expect({for (final a in triggered) a.alertType}, expected);
+      });
+    }
+  });
+
+  test('RSI 看最後一列往回 40 天，多讀、少讀一天都不行', () async {
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '2330', name: '台積電', market: 'TWSE'),
+    ]);
+    final last = DateContext.normalize(
+      DeviceTime.now(),
+    ).subtract(const Duration(days: 1));
+    await db.insertPrices([
+      for (var back = 60; back >= 0; back--)
+        DailyPriceCompanion.insert(
+          symbol: '2330',
+          date: last.subtract(Duration(days: back)),
+          high: const Value(200),
+          low: const Value(50),
+          // 範圍內最早一天之後大漲，RSI 約 67；少讀約 49，多讀進前一天的大跌約 33
+          close: Value(switch (back) {
+            >= 40 => 200,
+            == 39 => 50,
+            _ => back.isEven ? 100 : 101,
+          }),
+        ),
+    ]);
+    await _createEarlierAlert(
+      db,
+      symbol: '2330',
+      alertType: 'RSI_OVERBOUGHT',
+      targetValue: 60,
+    );
+
+    expect(await db.checkAlerts({'2330': 100}, {'2330': 0}), hasLength(1));
+  });
+
+  test('連假、停牌期間沒有新成交：該響的照響，不會冒出新的', () async {
+    const stocks = 20;
+    const daysSinceLast = [1, 8, 15, 25];
+    await db.upsertStocks([
+      for (final ago in daysSinceLast)
+        for (var i = 0; i < stocks; i++)
+          StockMasterCompanion.insert(
+            symbol: '$ago-$i',
+            name: '測試',
+            market: 'TWSE',
+          ),
+    ]);
+    final today = DateContext.normalize(DeviceTime.now());
+    for (final ago in daysSinceLast) {
+      await db.insertPrices([
+        for (var i = 0; i < stocks; i++)
+          ...() {
+            // 同一檔在每個天數都是同一串價格，只差最後一列離今天幾天
+            final random = Random(i);
+            var close = 100.0;
+            return [
+              for (var back = 60; back >= 0; back--)
+                DailyPriceCompanion.insert(
+                  symbol: '$ago-$i',
+                  date: today.subtract(Duration(days: ago + back)),
+                  high: Value(close + 2),
+                  low: Value(close - 2),
+                  close: Value(close += random.nextDouble() * 4 - 2),
+                  // 前面量大、最近量小：均量少算前面幾天就會變小
+                  volume: Value(back == 0 ? 5000 : (back > 4 ? 10000 : 1000)),
+                ),
+            ];
+          }(),
+      ]);
+    }
+    const types = {
+      'KD_GOLDEN_CROSS': 0.0,
+      'KD_DEATH_CROSS': 0.0,
+      'RSI_OVERBOUGHT': 55.0,
+      'RSI_OVERSOLD': 45.0,
+      'VOLUME_SPIKE': 0.0,
+    };
+    final symbols = [
+      for (final ago in daysSinceLast)
+        for (var i = 0; i < stocks; i++) '$ago-$i',
+    ];
+    for (final symbol in symbols) {
+      for (final MapEntry(key: type, value: target) in types.entries) {
+        await _createEarlierAlert(
+          db,
+          symbol: symbol,
+          alertType: type,
+          targetValue: target,
+        );
+      }
+    }
+
+    final triggered = await db.checkAlerts(
+      {for (final s in symbols) s: 100},
+      {for (final s in symbols) s: 2},
+    );
+    Set<String> rang(int ago) => {
+      for (final a in triggered)
+        if (a.symbol.split('-') case [
+          final days,
+          final stock,
+        ] when days == '$ago')
+          '$stock ${a.alertType}',
+    };
+    final nextDay = rang(daysSinceLast.first);
+    expect(
+      {for (final r in nextDay) r.split(' ').last},
+      {'KD_GOLDEN_CROSS', 'KD_DEATH_CROSS', 'RSI_OVERBOUGHT', 'RSI_OVERSOLD'},
+    );
+    for (final ago in daysSinceLast.skip(1)) {
+      expect(rang(ago), nextDay, reason: '最後一列是 $ago 天前');
+    }
   });
 }

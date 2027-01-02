@@ -292,12 +292,8 @@ class NotificationNotifier extends Notifier<NotificationState> {
       ),
       AlertType.kdGoldenCross => 'notification.kdGoldenCrossBody'.tr(),
       AlertType.kdDeathCross => 'notification.kdDeathCrossBody'.tr(),
-      AlertType.breakResistance => 'notification.breakResistanceBody'.tr(
-        namedArgs: {'price': alert.targetValue.toStringAsFixed(2)},
-      ),
-      AlertType.breakSupport => 'notification.breakSupportBody'.tr(
-        namedArgs: {'price': alert.targetValue.toStringAsFixed(2)},
-      ),
+      AlertType.breakResistance => 'notification.breakResistanceBody'.tr(),
+      AlertType.breakSupport => 'notification.breakSupportBody'.tr(),
       AlertType.week52High => 'notification.week52HighBody'.tr(),
       AlertType.week52Low => 'notification.week52LowBody'.tr(),
       AlertType.crossAboveMa => 'notification.crossAboveMaBody'.tr(

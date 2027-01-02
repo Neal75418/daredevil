@@ -12,7 +12,8 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/number_text_field.dart';
-import 'package:daredevil/core/constants/rule_params_alert.dart';
+import 'package:daredevil/core/constants/market_codes.dart';
+import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 
 /// 顯示建立或編輯價格警示的對話框
@@ -72,7 +73,11 @@ class _CreatePriceAlertDialogState
   late AlertType _selectedType;
   final _valueController = TextEditingController();
   final _noteController = TextEditingController();
+  final _valueFieldKey = GlobalKey();
   bool _isCreating = false;
+
+  /// 寫在數值欄下方，不用 SnackBar：手機上對話框會把它蓋住
+  String? _valueError;
 
   /// 最近一次自動填進目標值欄的內容:欄位還是它時,價格更新跟著換;使用者
   /// 改過就不動。編輯模式不自動填,一直是 null
@@ -86,7 +91,10 @@ class _CreatePriceAlertDialogState
     final text = _selectedType.initialInputText(currentPrice: price);
     _prefill = text;
     // 報價每輪都是新的一筆、價格常常沒變:內容一樣就不寫,寫了游標會被重設
-    if (_valueController.text != text) _valueController.text = text;
+    if (_valueController.text != text) {
+      _valueController.text = text;
+      _valueError = null;
+    }
   }
 
   @override
@@ -215,12 +223,28 @@ class _CreatePriceAlertDialogState
               // 目標值輸入（自動觸發型不需要，整欄隱藏）
               if (_selectedType.requiresTargetValue) ...[
                 NumberTextField(
+                  key: _valueFieldKey,
                   controller: _valueController,
+                  onChanged: (_) {
+                    if (_valueError != null) setState(() => _valueError = null);
+                  },
                   decoration: InputDecoration(
                     labelText: _getValueLabel(),
                     hintText: _getValueHint(),
                     suffixText: _getValueSuffix(),
+                    errorText: _valueError,
+                    errorMaxLines: 2,
                     border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: DesignTokens.spacing16),
+              ],
+
+              if (_getTypeHint() case final hint?) ...[
+                Text(
+                  hint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: DesignTokens.spacing16),
@@ -342,6 +366,7 @@ class _CreatePriceAlertDialogState
                         if (!picked) return; // 互斥:不允許取消選取
                         setState(() {
                           _selectedType = type;
+                          _valueError = null;
                           _fill(
                             ref.read(alertDialogPriceProvider(_priceKey)).price,
                           );
@@ -358,6 +383,23 @@ class _CreatePriceAlertDialogState
     return type.label;
   }
 
+  /// 突破壓力、跌破支撐、52 週新高新低與均線：寫出什麼情況設了不會響
+  String? _getTypeHint() {
+    const levelArgs = {'days': '${RuleParams.historyRequiredDays}'};
+    return switch (_selectedType) {
+      AlertType.week52High || AlertType.week52Low => 'alert.hint.week52'.tr(
+        namedArgs: const {'days': '$kNewHighLowMinHistoryDays'},
+      ),
+      AlertType.breakResistance => 'alert.hint.resistance'.tr(
+        namedArgs: levelArgs,
+      ),
+      AlertType.breakSupport => 'alert.hint.support'.tr(namedArgs: levelArgs),
+      AlertType.crossAboveMa ||
+      AlertType.crossBelowMa => 'alert.hint.maCross'.tr(),
+      _ => null,
+    };
+  }
+
   String _getValueLabel() {
     if (!_selectedType.requiresTargetValue) {
       return ''; // 不需要數值
@@ -365,8 +407,6 @@ class _CreatePriceAlertDialogState
     return switch (_selectedType) {
       AlertType.above || AlertType.below => 'alert.targetPrice'.tr(),
       AlertType.changePct => 'alert.targetPercent'.tr(),
-      AlertType.breakResistance ||
-      AlertType.breakSupport => 'alert.targetPrice'.tr(),
       AlertType.volumeAbove => 'alert.targetVolume'.tr(),
       AlertType.rsiOverbought ||
       AlertType.rsiOversold => 'alert.rsiThreshold'.tr(),
@@ -399,8 +439,6 @@ class _CreatePriceAlertDialogState
     return switch (_selectedType) {
       AlertType.above || AlertType.below => 'alert.priceHint'.tr(),
       AlertType.changePct => 'alert.percentHint'.tr(),
-      AlertType.breakResistance ||
-      AlertType.breakSupport => 'alert.priceHint'.tr(),
       AlertType.volumeAbove => 'alert.volumeHint'.tr(),
       AlertType.rsiOverbought => 'alert.rsiOverboughtHint'.tr(),
       AlertType.rsiOversold => 'alert.rsiOversoldHint'.tr(),
@@ -409,29 +447,51 @@ class _CreatePriceAlertDialogState
     };
   }
 
+  /// 數值欄填的不能用時，要寫在欄位下方的話；可以用時是 null
+  String? _checkValue(String text) {
+    if (!_selectedType.requiresTargetValue) return null;
+    if (text.isEmpty) return 'alert.emptyValue'.tr();
+    final value = double.tryParse(text);
+    if (value == null || value <= 0) return 'alert.mustBePositive'.tr();
+
+    final isMaCross =
+        _selectedType == AlertType.crossAboveMa ||
+        _selectedType == AlertType.crossBelowMa;
+    if (isMaCross &&
+        (value != value.truncateToDouble() ||
+            value < AlertParams.maCrossMinDays ||
+            value > AlertParams.maCrossMaxDays)) {
+      return 'alert.maDaysOutOfRange'.tr(
+        namedArgs: {
+          'min': '${AlertParams.maCrossMinDays}',
+          'max': '${AlertParams.maCrossMaxDays}',
+        },
+      );
+    }
+    return null;
+  }
+
+  /// 按鈕固定在下方，欄位可能捲在看不到的地方
+  void _showValueError(String error) {
+    setState(() => _valueError = error);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_valueFieldKey.currentContext case final field?) {
+        Scrollable.ensureVisible(
+          field,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
+
   Future<void> _createAlert() async {
     final valueText = _valueController.text.trim();
-    if (_selectedType.requiresTargetValue && valueText.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.emptyValue'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    if (_checkValue(valueText) case final error?) {
+      _showValueError(error);
       return;
     }
 
     final value = double.tryParse(valueText);
-    if (_selectedType.requiresTargetValue && (value == null || value <= 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.mustBePositive'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
     setState(() => _isCreating = true);
 
     // 建立提醒前確保已取得通知權限

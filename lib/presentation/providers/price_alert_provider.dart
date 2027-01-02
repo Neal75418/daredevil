@@ -74,8 +74,6 @@ enum AlertType {
     AlertType.volumeAbove ||
     AlertType.rsiOverbought ||
     AlertType.rsiOversold ||
-    AlertType.breakResistance ||
-    AlertType.breakSupport ||
     AlertType.crossAboveMa ||
     AlertType.crossBelowMa ||
     AlertType.revenueYoySurge ||
@@ -85,6 +83,9 @@ enum AlertType {
     AlertType.volumeSpike ||
     AlertType.kdGoldenCross ||
     AlertType.kdDeathCross ||
+    // 壓力、支撐由程式每天重找，跟個股頁顯示的一樣
+    AlertType.breakResistance ||
+    AlertType.breakSupport ||
     AlertType.week52High ||
     AlertType.week52Low ||
     // Killer Features：自動觸發，無需目標值
@@ -109,10 +110,7 @@ enum AlertType {
 
   /// 目標值是否就是「價格」（切換到這些類型時預填現價才有意義）
   bool get isPriceTarget => switch (this) {
-    AlertType.above ||
-    AlertType.below ||
-    AlertType.breakResistance ||
-    AlertType.breakSupport => true,
+    AlertType.above || AlertType.below => true,
     _ => false,
   };
 
@@ -213,12 +211,8 @@ String getAlertDescription(PriceAlertEntry alert, AlertType type) {
     ),
     AlertType.kdGoldenCross => 'alert.desc.kdGoldenCross'.tr(),
     AlertType.kdDeathCross => 'alert.desc.kdDeathCross'.tr(),
-    AlertType.breakResistance => 'alert.desc.breakResistance'.tr(
-      namedArgs: {'value': alert.targetValue.toStringAsFixed(2)},
-    ),
-    AlertType.breakSupport => 'alert.desc.breakSupport'.tr(
-      namedArgs: {'value': alert.targetValue.toStringAsFixed(2)},
-    ),
+    AlertType.breakResistance => 'alert.desc.breakResistance'.tr(),
+    AlertType.breakSupport => 'alert.desc.breakSupport'.tr(),
     AlertType.week52High => 'alert.desc.week52High'.tr(),
     AlertType.week52Low => 'alert.desc.week52Low'.tr(),
     AlertType.crossAboveMa => 'alert.desc.crossAboveMa'.tr(
@@ -495,6 +489,7 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
           note: Value(note),
           isActive: const Value(true),
           triggeredAt: const Value(null),
+          createdAt: Value(DeviceTime.now()),
         ),
       );
       return true;
@@ -593,6 +588,8 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
           // 的話,盤中監控的 `triggeredAt == null` 過濾會**永久跳過**這筆,
           // 使用者以為在盯盤、實際只有收盤那條路徑會叫。
           triggeredAt: isActive ? const Value(null) : const Value.absent(),
+          // 響過的突破、穿越，重新啟用後不會為同一次再響
+          createdAt: isActive ? Value(DeviceTime.now()) : const Value.absent(),
         ),
       );
     } catch (e) {
