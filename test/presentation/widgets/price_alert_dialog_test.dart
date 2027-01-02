@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -475,6 +477,88 @@ void main() {
       expect(fieldBottom(), lessThan(tester.getTopLeft(button).dy));
     });
 
+    testWidgets('畫面矮、往下捲過頭時，按下去捲回寫著錯誤的欄位', (tester) async {
+      await openDialog(tester);
+      tester.view.physicalSize = const Size(420, 360);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '');
+      // 打字時輸入框會把自己捲回來：等它停了再往下捲
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.textContaining('alert.lastClosePrice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField).first.hitTestable(), findsNothing);
+
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.emptyValue').hitTestable(), findsOneWidget);
+    });
+
+    for (final (name, message, existing) in [
+      ('新增', 'alert.createFailed', null),
+      (
+        '編輯',
+        'alert.editFailed',
+        PriceAlertEntry(
+          id: 7,
+          symbol: '2330',
+          alertType: AlertType.above.value,
+          targetValue: 900,
+          isActive: true,
+          createdAt: DateTime(2026, 10, 5),
+        ),
+      ),
+    ]) {
+      testWidgets('$name存不進去：寫在對話框裡並捲到那一句，再按一次就收起來', (tester) async {
+        await openDialog(tester, existingAlert: existing);
+        tester.view.physicalSize = const Size(420, 560);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpAndSettle();
+        alerts.result = Future.value(false);
+        await tester.tap(find.byType(FilledButton));
+        await tester.pumpAndSettle();
+        expect(inDialog(message).hitTestable(), findsOneWidget);
+
+        final saving = Completer<bool>();
+        alerts.result = saving.future;
+        await tester.tap(find.byType(FilledButton));
+        await tester.pump();
+        expect(find.text(message), findsNothing);
+        saving.complete(true);
+        await tester.pumpAndSettle();
+        expect(find.byType(CreatePriceAlertDialog), findsNothing);
+      });
+    }
+
+    testWidgets('存檔途中關掉對話框，後來存不進去也不出錯', (tester) async {
+      await openDialog(tester);
+      final saving = Completer<bool>();
+      alerts.result = saving.future;
+      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CreatePriceAlertDialog), findsNothing);
+      saving.complete(false);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('存不進去之後清空再按：只剩「請輸入數值」', (tester) async {
+      await openDialog(tester);
+      alerts.result = Future.value(false);
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(inDialog('alert.emptyValue'), findsOneWidget);
+      expect(find.text('alert.createFailed'), findsNothing);
+    });
+
     testWidgets('切到 RSI 後直接儲存,存的是 RSI 預設而非現價', (tester) async {
       await openDialog(tester);
 
@@ -706,6 +790,9 @@ class _LiveCenter extends LiveQuoteCenter {
 class _RecordingAlertNotifier extends PriceAlertNotifier {
   final created = <({AlertType type, double target})>[];
 
+  /// 存檔的結果；測試要停在「存檔中」時換成還沒完成的
+  Future<bool> result = Future.value(true);
+
   @override
   PriceAlertState build() => const PriceAlertState();
 
@@ -715,9 +802,9 @@ class _RecordingAlertNotifier extends PriceAlertNotifier {
     required AlertType alertType,
     required double targetValue,
     String? note,
-  }) async {
+  }) {
     created.add((type: alertType, target: targetValue));
-    return true;
+    return result;
   }
 
   final edited = <double>[];
@@ -727,9 +814,9 @@ class _RecordingAlertNotifier extends PriceAlertNotifier {
     required int id,
     required double targetValue,
     String? note,
-  }) async {
+  }) {
     edited.add(targetValue);
-    return true;
+    return result;
   }
 }
 

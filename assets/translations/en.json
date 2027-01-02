@@ -949,6 +949,7 @@
     "create": "Create Alert",
     "edit": "Edit Alert",
     "editSuccess": "Alert updated",
+    "editFailed": "Failed to update alert",
     "type": "Alert Type",
     "typeAbove": "Above",
     "typeBelow": "Below",

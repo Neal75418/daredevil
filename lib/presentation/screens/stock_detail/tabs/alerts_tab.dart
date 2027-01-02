@@ -11,6 +11,7 @@ import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/widgets/alert_type_icon.dart';
 import 'package:daredevil/presentation/widgets/number_text_field.dart';
+import 'package:daredevil/presentation/widgets/reveal_after_build.dart';
 import 'package:daredevil/presentation/providers/notification_provider.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/providers/stock_detail_provider.dart';
@@ -513,7 +514,14 @@ class _AddAlertSheetState extends ConsumerState<_AddAlertSheet> {
   AlertType _selectedType = AlertType.above;
   final _valueController = TextEditingController();
   final _noteController = TextEditingController();
+  final _valueFieldKey = GlobalKey();
   bool _isCreating = false;
+
+  /// 數值不能用時寫在欄位下方。不用 SnackBar：它在這個面板後面，會被蓋住
+  String? _valueError;
+
+  /// 存不進去時寫在按鈕上方，不用 SnackBar 的理由同上
+  String? _submitError;
 
   @override
   void dispose() {
@@ -564,121 +572,154 @@ class _AddAlertSheetState extends ConsumerState<_AddAlertSheet> {
           ),
           const SizedBox(height: DesignTokens.spacing8),
 
-          // Current price info
-          // 跟頁首、分頁現價卡同一個來源,面板開著時也隨每輪報價更新
-          // (面板不是不透明頁面,底下的個股頁照樣在抓這一檔)
-          if (ref.watch(stockDetailLivePriceProvider(widget.symbol)).price
-              case final currentPrice?)
-            Container(
-              padding: const EdgeInsets.all(DesignTokens.spacing12),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-              ),
-              child: Row(
+          // 放不下時只捲這一段，把手與關閉鈕留在原處
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.info_outline,
-                    size: 16,
-                    color: theme.colorScheme.primary,
+                  // Current price info
+                  // 跟頁首、分頁現價卡同一個來源,面板開著時也隨每輪報價更新
+                  // (面板不是不透明頁面,底下的個股頁照樣在抓這一檔)
+                  if (ref
+                          .watch(stockDetailLivePriceProvider(widget.symbol))
+                          .price
+                      case final currentPrice?)
+                    Container(
+                      padding: const EdgeInsets.all(DesignTokens.spacing12),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(
+                          DesignTokens.radiusMd,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline,
+                            size: 16,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: DesignTokens.spacing8),
+                          Text(
+                            'stockDetail.currentPrice'.tr(),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const Spacer(),
+                          Text(
+                            AppNumberFormat.currency(currentPrice, decimals: 2),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: DesignTokens.spacing16),
+
+                  // Alert type selector（快速建立只提供 3 種常用類型）
+                  // 完整類型請從提醒頁（AppRoutes.alerts）標題列的「＋」建立
+                  Text('alert.type'.tr(), style: theme.textTheme.labelLarge),
+                  const SizedBox(height: DesignTokens.spacing8),
+                  SegmentedButton<AlertType>(
+                    segments: [
+                      ButtonSegment(
+                        value: AlertType.above,
+                        label: Text('alert.typeAbove'.tr()),
+                        icon: const Icon(Icons.trending_up, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: AlertType.below,
+                        label: Text('alert.typeBelow'.tr()),
+                        icon: const Icon(Icons.trending_down, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: AlertType.changePct,
+                        label: Text('alert.typeChange'.tr()),
+                        icon: const Icon(Icons.percent, size: 18),
+                      ),
+                    ],
+                    selected: {_selectedType},
+                    onSelectionChanged: (selected) {
+                      setState(() {
+                        _selectedType = selected.first;
+                      });
+                    },
                   ),
-                  const SizedBox(width: DesignTokens.spacing8),
+                  const SizedBox(height: DesignTokens.spacing16),
+
+                  // Target value input
                   Text(
-                    'stockDetail.currentPrice'.tr(),
-                    style: theme.textTheme.bodySmall,
+                    _selectedType == AlertType.changePct
+                        ? 'alert.targetPercent'.tr()
+                        : 'alert.targetPrice'.tr(),
+                    style: theme.textTheme.labelLarge,
                   ),
-                  const Spacer(),
-                  Text(
-                    AppNumberFormat.currency(currentPrice, decimals: 2),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                  const SizedBox(height: DesignTokens.spacing8),
+                  NumberTextField(
+                    key: _valueFieldKey,
+                    controller: _valueController,
+                    onChanged: (_) {
+                      if (_valueError != null) {
+                        setState(() => _valueError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      hintText: _selectedType == AlertType.changePct
+                          ? 'alert.percentHint'.tr()
+                          : 'alert.priceHint'.tr(),
+                      suffixText: _selectedType == AlertType.changePct
+                          ? '%'
+                          : 'alert.currency'.tr(),
+                      errorText: _valueError,
+                      errorMaxLines: 2,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: DesignTokens.spacing16),
+
+                  // Note input
+                  Text('alert.note'.tr(), style: theme.textTheme.labelLarge),
+                  const SizedBox(height: DesignTokens.spacing8),
+                  TextField(
+                    controller: _noteController,
+                    decoration: InputDecoration(
+                      hintText: 'alert.noteHint'.tr(),
+                      border: const OutlineInputBorder(),
+                    ),
+                    maxLines: 2,
+                    maxLength: 500,
+                  ),
+                  const SizedBox(height: DesignTokens.spacing24),
+
+                  if (_submitError case final error?) ...[
+                    Text(
+                      error,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spacing12),
+                  ],
+
+                  // Create button
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _isCreating ? null : _createAlert,
+                      icon: _isCreating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.add),
+                      label: Text('alert.create'.tr()),
                     ),
                   ),
                 ],
               ),
-            ),
-          const SizedBox(height: DesignTokens.spacing16),
-
-          // Alert type selector（快速建立只提供 3 種常用類型）
-          // 完整類型請從提醒頁（AppRoutes.alerts）標題列的「＋」建立
-          Text('alert.type'.tr(), style: theme.textTheme.labelLarge),
-          const SizedBox(height: DesignTokens.spacing8),
-          SegmentedButton<AlertType>(
-            segments: [
-              ButtonSegment(
-                value: AlertType.above,
-                label: Text('alert.typeAbove'.tr()),
-                icon: const Icon(Icons.trending_up, size: 18),
-              ),
-              ButtonSegment(
-                value: AlertType.below,
-                label: Text('alert.typeBelow'.tr()),
-                icon: const Icon(Icons.trending_down, size: 18),
-              ),
-              ButtonSegment(
-                value: AlertType.changePct,
-                label: Text('alert.typeChange'.tr()),
-                icon: const Icon(Icons.percent, size: 18),
-              ),
-            ],
-            selected: {_selectedType},
-            onSelectionChanged: (selected) {
-              setState(() {
-                _selectedType = selected.first;
-              });
-            },
-          ),
-          const SizedBox(height: DesignTokens.spacing16),
-
-          // Target value input
-          Text(
-            _selectedType == AlertType.changePct
-                ? 'alert.targetPercent'.tr()
-                : 'alert.targetPrice'.tr(),
-            style: theme.textTheme.labelLarge,
-          ),
-          const SizedBox(height: DesignTokens.spacing8),
-          NumberTextField(
-            controller: _valueController,
-            decoration: InputDecoration(
-              hintText: _selectedType == AlertType.changePct
-                  ? 'alert.percentHint'.tr()
-                  : 'alert.priceHint'.tr(),
-              suffixText: _selectedType == AlertType.changePct
-                  ? '%'
-                  : 'alert.currency'.tr(),
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: DesignTokens.spacing16),
-
-          // Note input
-          Text('alert.note'.tr(), style: theme.textTheme.labelLarge),
-          const SizedBox(height: DesignTokens.spacing8),
-          TextField(
-            controller: _noteController,
-            decoration: InputDecoration(
-              hintText: 'alert.noteHint'.tr(),
-              border: const OutlineInputBorder(),
-            ),
-            maxLines: 2,
-            maxLength: 500,
-          ),
-          const SizedBox(height: DesignTokens.spacing24),
-
-          // Create button
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: _isCreating ? null : _createAlert,
-              icon: _isCreating
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.add),
-              label: Text('alert.create'.tr()),
             ),
           ),
         ],
@@ -686,40 +727,27 @@ class _AddAlertSheetState extends ConsumerState<_AddAlertSheet> {
     );
   }
 
+  /// 數值欄填的不能用時，要寫在欄位下方的話；可以用時是 null
+  String? _checkValue(String text) {
+    if (text.isEmpty) return 'alert.emptyValue'.tr();
+    final value = double.tryParse(text);
+    if (value == null) return 'alert.notANumber'.tr();
+    if (value <= 0) return 'alert.mustBePositive'.tr();
+    return null;
+  }
+
   Future<void> _createAlert() async {
     final valueText = _valueController.text.trim();
-    if (valueText.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.emptyValue'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    final valueError = _checkValue(valueText);
+    setState(() {
+      _valueError = valueError;
+      _submitError = null;
+      _isCreating = valueError == null;
+    });
+    if (valueError != null) {
+      revealAfterBuild(_valueFieldKey);
       return;
     }
-
-    final value = double.tryParse(valueText);
-    if (value == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.notANumber'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    if (value <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.mustBePositive'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isCreating = true);
 
     // 同快捷鈕:建立時就要拿到權限,否則盤中輪詢會整輪跳過且無徵兆
     // 🚨 回傳值不可丟(2026-08-08 三次審查 H-2):它為 false 時提醒仍會
@@ -734,32 +762,28 @@ class _AddAlertSheetState extends ConsumerState<_AddAlertSheet> {
         .createAlert(
           symbol: widget.symbol,
           alertType: _selectedType,
-          targetValue: value,
+          targetValue: double.parse(valueText),
           note: _noteController.text.trim().isEmpty
               ? null
               : _noteController.text.trim(),
         );
 
-    setState(() => _isCreating = false);
+    if (!mounted) return;
+    setState(() {
+      _isCreating = false;
+      if (!success) _submitError = 'alert.createFailed'.tr();
+    });
+    if (!success) return;
 
-    if (success && mounted) {
-      widget.onCreated();
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            granted ? 'alert.created'.tr() : 'alert.createdNoPermission'.tr(),
-          ),
-          behavior: SnackBarBehavior.floating,
+    widget.onCreated();
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          granted ? 'alert.created'.tr() : 'alert.createdNoPermission'.tr(),
         ),
-      );
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('alert.createFailed'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 }

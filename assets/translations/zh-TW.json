@@ -949,6 +949,7 @@
     "create": "新增提醒",
     "edit": "編輯提醒",
     "editSuccess": "提醒已更新",
+    "editFailed": "更新提醒失敗",
     "type": "提醒類型",
     "typeAbove": "高於",
     "typeBelow": "低於",

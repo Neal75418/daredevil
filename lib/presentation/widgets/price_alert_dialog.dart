@@ -13,6 +13,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 import 'package:daredevil/presentation/widgets/live_quote_scope.dart';
 import 'package:daredevil/presentation/widgets/number_text_field.dart';
+import 'package:daredevil/presentation/widgets/reveal_after_build.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
@@ -75,10 +76,14 @@ class _CreatePriceAlertDialogState
   final _valueController = TextEditingController();
   final _noteController = TextEditingController();
   final _valueFieldKey = GlobalKey();
+  final _submitErrorKey = GlobalKey();
   bool _isCreating = false;
 
   /// 寫在數值欄下方，不用 SnackBar：手機上對話框會把它蓋住
   String? _valueError;
+
+  /// 存不進去時寫在內容最下面，不用 SnackBar 的理由同上
+  String? _submitError;
 
   /// 最近一次自動填進目標值欄的內容:欄位還是它時,價格更新跟著換;使用者
   /// 改過就不動。編輯模式不自動填,一直是 null
@@ -272,6 +277,17 @@ class _CreatePriceAlertDialogState
                   _priceText(merged.kind, price),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+
+              if (_submitError case final error?) ...[
+                const SizedBox(height: DesignTokens.spacing12),
+                Text(
+                  error,
+                  key: _submitErrorKey,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
                   ),
                 ),
               ],
@@ -471,28 +487,20 @@ class _CreatePriceAlertDialogState
     return null;
   }
 
-  /// 按鈕固定在下方，欄位可能捲在看不到的地方
-  void _showValueError(String error) {
-    setState(() => _valueError = error);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_valueFieldKey.currentContext case final field?) {
-        Scrollable.ensureVisible(
-          field,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        );
-      }
-    });
-  }
-
   Future<void> _createAlert() async {
     final valueText = _valueController.text.trim();
-    if (_checkValue(valueText) case final error?) {
-      _showValueError(error);
+    final valueError = _checkValue(valueText);
+    setState(() {
+      _valueError = valueError;
+      _submitError = null;
+      _isCreating = valueError == null;
+    });
+    if (valueError != null) {
+      revealAfterBuild(_valueFieldKey);
       return;
     }
 
     final value = double.tryParse(valueText);
-    setState(() => _isCreating = true);
 
     // 建立提醒前確保已取得通知權限
     final hasPermission = await ref
@@ -535,7 +543,14 @@ class _CreatePriceAlertDialogState
     }
 
     if (mounted) {
-      setState(() => _isCreating = false);
+      setState(() {
+        _isCreating = false;
+        if (!success) {
+          _submitError = widget.isEditing
+              ? 'alert.editFailed'.tr()
+              : 'alert.createFailed'.tr();
+        }
+      });
 
       if (success) {
         HapticFeedback.lightImpact();
@@ -551,13 +566,7 @@ class _CreatePriceAlertDialogState
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('alert.createFailed'.tr()),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-        );
+        revealAfterBuild(_submitErrorKey);
       }
     }
   }

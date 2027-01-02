@@ -11,6 +11,7 @@ import 'package:daredevil/presentation/providers/event_calendar_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 import 'package:daredevil/core/theme/design_tokens.dart';
 import 'package:daredevil/core/utils/device_time.dart';
+import 'package:daredevil/presentation/widgets/reveal_after_build.dart';
 
 /// 新增/編輯事件 BottomSheet
 class AddEventSheet extends ConsumerStatefulWidget {
@@ -29,6 +30,13 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _symbolController = TextEditingController();
+  final _titleFieldKey = GlobalKey();
+
+  /// 沒填標題時寫在欄位下方。不用 SnackBar：它在這個面板後面，會被蓋住
+  String? _titleError;
+
+  /// 存不進去時寫在按鈕上方，不用 SnackBar 的理由同上
+  String? _submitError;
 
   late DateTime _date;
   String? _selectedSymbol;
@@ -103,10 +111,16 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
 
             // 事件標題
             TextField(
+              key: _titleFieldKey,
               controller: _titleController,
+              onChanged: (_) {
+                if (_titleError != null) setState(() => _titleError = null);
+              },
               decoration: InputDecoration(
                 labelText: 'calendar.eventTitle'.tr(),
                 border: const OutlineInputBorder(),
+                errorText: _titleError,
+                errorMaxLines: 2,
               ),
               autofocus: true,
               maxLength: 100,
@@ -194,6 +208,16 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
             ),
             const SizedBox(height: DesignTokens.spacing24),
 
+            if (_submitError case final error?) ...[
+              Text(
+                error,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+              const SizedBox(height: DesignTokens.spacing12),
+            ],
+
             // 按鈕
             Row(
               children: [
@@ -259,13 +283,12 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
   Future<void> _submit() async {
     if (_isSubmitting) return;
     final title = _titleController.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? 'calendar.titleRequired'.tr() : null;
+      _submitError = null;
+    });
     if (title.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('calendar.titleRequired'.tr()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      revealAfterBuild(_titleFieldKey);
       return;
     }
 
@@ -310,15 +333,7 @@ class _AddEventSheetState extends ConsumerState<AddEventSheet> {
       }
     } catch (e) {
       AppLogger.warning('AddEventSheet', _isEditing ? '更新事件失敗' : '新增事件失敗', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(ErrorDisplay.message(e)),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-        );
-      }
+      if (mounted) setState(() => _submitError = ErrorDisplay.message(e));
     } finally {
       _isSubmitting = false;
     }
