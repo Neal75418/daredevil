@@ -77,7 +77,7 @@ void main() {
           supportLevel: 41.9,
           resistanceLevel: 60.6,
           score: 57,
-        ),
+        ).copyWith(scoreLong: 80),
         reasons: [createTestReason(reasonType: 'REVERSAL_W2S', ruleScore: 35)],
         latestPrice: createTestPrice(date: DateTime(2026, 7, 24), close: 55.2),
         priceChange: 7.39,
@@ -96,7 +96,7 @@ void main() {
       '支撐：41.90（距 24.1%）',
       '壓力：60.60（距 9.8%）',
       '上檔空間約為下檔的 0.4 倍',
-      '綜合評分：57 分（滿分 80）',
+      '全部規則總分：60日 80、5日 57，滿分 80',
     ]);
   });
 

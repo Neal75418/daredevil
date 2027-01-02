@@ -114,6 +114,8 @@ class WatchlistItemData {
   final double? latestClose;
   final double? priceChange;
   final String? trendState;
+
+  /// 全部規則的 60 日總分，跟掃描頁的卡片同一個數字
   final double? score;
   final bool hasSignal;
   final DateTime? addedAt;
@@ -129,7 +131,7 @@ class WatchlistItemData {
   /// 所屬自訂分組名稱（null 代表未分組）
   final String? groupName;
 
-  /// 價格那一筆的日期(批次載入綁分析日期的那一筆;新增/復原時為最新一筆)。
+  /// 價格那一筆的日期(分析日期當天或之前最近的一筆,那段期間沒有價格時是最新一筆)。
   /// 合併規則據此判斷畫面上是不是今天的正式資料
   final DateTime? priceDate;
 

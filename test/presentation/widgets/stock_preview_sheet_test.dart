@@ -127,7 +127,7 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text(S.scoreLabel), findsOneWidget);
+      expect(find.text(S.scoreAllRules), findsOneWidget);
       final badge = tester.widget<ScoreTierBadge>(find.byType(ScoreTierBadge));
       expect(badge.shortScore, 40);
       expect(find.text('score.tier.medium'.tr()), findsOneWidget);
@@ -157,7 +157,7 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text(S.scoreLabel), findsNothing);
+      expect(find.text(S.scoreAllRules), findsNothing);
     });
 
     testWidgets('hides score section when score is 0', (tester) async {
@@ -166,7 +166,7 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text(S.scoreLabel), findsNothing);
+      expect(find.text(S.scoreAllRules), findsNothing);
     });
 
     testWidgets('shows reasons section when reasons non-empty', (tester) async {

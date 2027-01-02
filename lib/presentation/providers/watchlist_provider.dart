@@ -419,8 +419,8 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
           latestClose: latestPrice?.close,
           priceChange: priceChanges[symbol],
           trendState: analysis?.trendState,
-          // 自選股預設顯示短線分數，未來可加 horizon 切換
-          score: analysis?.scoreShort,
+          // 60 日總分，跟掃描頁的卡片同一個數字
+          score: analysis?.scoreLong,
           hasSignal: reasons.isNotEmpty,
           addedAt: item.entry.createdAt,
           recentPrices: recentPrices,
@@ -867,11 +867,11 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
     String? market, {
     DateTime? addedAt,
   }) async {
-    // 取得實際資料日期，確保非交易日也能正確顯示趨勢
-    final latestDataDate = await _db.getLatestDataDate();
-    final analysisDate = latestDataDate != null
-        ? DateContext.normalize(latestDataDate)
-        : DateContext.now().today;
+    // 跟 loadData 一樣用分析表的日期：每日更新先寫價格、後評分，這中間照價格
+    // 的日期會查不到分析，分數、趨勢與訊號都空白
+    final analysisDate =
+        await ref.read(analysisRepositoryProvider).findLatestAnalysisDate() ??
+        DateContext.now().today;
 
     // 用 analysisDate 對齊 loadData 的歷史視窗計算（與 loadData 內
     // DateContext.forDate 同 pattern）—
@@ -880,7 +880,7 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
 
     // 平行載入此股票的所有資料（含警示）
     final (
-      latestPrice,
+      newestPrice,
       analysis,
       reasons,
       priceHistory,
@@ -900,6 +900,10 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
         symbol,
       ], threshold: FundamentalParams.highPledgeRatioThreshold),
     ).wait;
+
+    // 價格也停在分析那一天，跟批次載入（CachedDatabaseAccessor）一樣；
+    // 這段期間完全沒有價格時才用最新一筆
+    final latestPrice = priceHistory.lastOrNull ?? newestPrice;
 
     // Calculate price change（統一使用 PriceCalculator，優先取 API 漲跌價差）
     final priceChange = PriceCalculator.calculatePriceChange(
@@ -928,8 +932,8 @@ class WatchlistNotifier extends Notifier<WatchlistState> {
       latestClose: latestPrice?.close,
       priceChange: priceChange,
       trendState: analysis?.trendState,
-      // 自選股預設顯示短線分數，未來可加 horizon 切換
-      score: analysis?.scoreShort,
+      // 60 日總分，跟掃描頁的卡片同一個數字
+      score: analysis?.scoreLong,
       hasSignal: reasons.isNotEmpty,
       addedAt: addedAt ?? DeviceTime.now(),
       recentPrices: recentPrices,

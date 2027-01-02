@@ -77,7 +77,7 @@ void main() {
           supportLevel: 41.9,
           resistanceLevel: 60.6,
           score: 57,
-        ),
+        ).copyWith(scoreLong: 80),
         reasons: [createTestReason(reasonType: 'REVERSAL_W2S', ruleScore: 35)],
         latestPrice: createTestPrice(date: DateTime(2026, 7, 24), close: 55.2),
         priceChange: 7.39,
@@ -96,7 +96,7 @@ void main() {
       'Support: 41.90 (24.1% away)',
       'Resistance: 60.60 (9.8% away)',
       'Upside room is ~0.4× the downside',
-      'Score: 57 (max 80)',
+      'All rules total: 60D 80, 5D 57 (max 80)',
     ]);
   });
 

@@ -81,6 +81,10 @@ class SignalCardGuideSheet extends StatelessWidget {
               body: 'today.cardGuide.numberBody'.tr(),
             ),
             _Section(
+              title: 'today.cardGuide.otherPagesTitle'.tr(),
+              body: 'today.cardGuide.otherPagesBody'.tr(),
+            ),
+            _Section(
               title: 'today.cardGuide.elementsTitle'.tr(),
               body: 'today.cardGuide.elementsBody'.tr(
                 namedArgs: {'days': '${MiniSparkline.maxDataPoints}'},

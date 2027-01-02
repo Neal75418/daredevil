@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daredevil/core/constants/animations.dart';
 import 'package:daredevil/core/constants/score_tier.dart';
+import 'package:daredevil/core/constants/scoring_mode.dart';
 import 'package:daredevil/core/extensions/trend_state_extension.dart';
 import 'package:daredevil/core/l10n/app_strings.dart';
 import 'package:daredevil/core/theme/app_theme.dart';
@@ -26,6 +27,7 @@ class StockPreviewData {
     this.latestClose,
     this.priceChange,
     this.score,
+    this.scoreMode,
     this.trendState,
     this.reasons = const [],
     this.isInWatchlist = false,
@@ -36,6 +38,10 @@ class StockPreviewData {
   final double? latestClose;
   final double? priceChange;
   final double? score;
+
+  /// [score] 只算哪個模式的規則（今日訊號）；null 是全部規則的 60 日總分
+  /// （掃描、自選）
+  final ScoringMode? scoreMode;
   final String? trendState;
   final List<String> reasons;
   final bool isInWatchlist;
@@ -103,6 +109,7 @@ class StockPreviewSheet extends StatelessWidget {
       parts.add(S.accessibilityPriceChange(data.priceChange!));
     }
     if (data.score != null && data.score! > 0) {
+      parts.add(_scoreLabel);
       parts.add(S.accessibilityScore(data.score!.toInt()));
       parts.add(ScoreTier.fromScore(data.score!).i18nKey.tr());
     }
@@ -386,15 +393,23 @@ class StockPreviewSheet extends StatelessWidget {
     );
   }
 
+  /// 分數算的是哪些規則：同一檔在今日訊號與其他頁是兩個數字
+  String get _scoreLabel => switch (data.scoreMode) {
+    null => S.scoreAllRules,
+    final mode => S.scoreModeRules(mode.displayKey.tr()),
+  };
+
   /// 與卡片同一個分級徽章：同一檔股票長按前後必須顯示同一個等級
   /// （曾各用 80/60/40 等級字、50/35/20 圓環色，與卡片的強中弱不一致）。
   Widget _buildScoreSection(ThemeData theme) {
     return Row(
       children: [
-        Text(
-          S.scoreLabel,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        Flexible(
+          child: Text(
+            _scoreLabel,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
         const SizedBox(width: DesignTokens.spacing12),

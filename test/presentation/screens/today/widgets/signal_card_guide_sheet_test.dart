@@ -69,13 +69,14 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('標題與五段說明', (tester) async {
+  testWidgets('標題與六段說明', (tester) async {
     await pump(tester);
     expect(find.text('訊號卡怎麼看'), findsOneWidget);
     expect(find.text('強／中／弱／觀察'), findsOneWidget);
     expect(find.text('回檔分頁'), findsOneWidget);
     expect(find.text('5日／60日'), findsOneWidget);
     expect(find.text('數字'), findsOneWidget);
+    expect(find.text('跟其他頁的分數不同'), findsOneWidget);
     expect(find.text('卡片上的其他資訊'), findsOneWidget);
   });
 

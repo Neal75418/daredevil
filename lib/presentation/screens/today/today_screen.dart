@@ -221,7 +221,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               split.qualified,
               watchlistSymbols,
               showLimitMarkers,
-              showScoreTier: mode.showsScoreTier,
+              mode: mode,
               browsingContext: browsingContext,
             ),
             _buildTrendGateHeader(
@@ -236,7 +236,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 split.gated,
                 watchlistSymbols,
                 showLimitMarkers,
-                showScoreTier: mode.showsScoreTier,
+                mode: mode,
                 dimmed: true,
                 browsingContext: browsingContext,
               ),
@@ -249,7 +249,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       recommendations,
       watchlistSymbols,
       showLimitMarkers,
-      showScoreTier: mode.showsScoreTier,
+      mode: mode,
     );
   }
 
@@ -314,7 +314,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     List<ModeRecommendation> recommendations,
     Set<String> watchlistSymbols,
     bool showLimitMarkers, {
-    required bool showScoreTier,
+    required ScoringMode mode,
     bool dimmed = false,
     List<ModeRecommendation>? browsingContext,
   }) {
@@ -332,7 +332,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         watchlistSymbols,
         index,
         showLimitMarkers,
-        showScoreTier: showScoreTier,
+        mode: mode,
         browsingContext: ctx,
       );
       // 淡化與族群轉向的 0 檔卡同語彙(同 0.45):掃過去自然跳過,點開仍可互動
@@ -430,7 +430,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     Set<String> watchlistSymbols,
     int index,
     bool showLimitMarkers, {
-    required bool showScoreTier,
+    required ScoringMode mode,
     List<ModeRecommendation>? browsingContext,
   }) {
     final rec = recommendations[index];
@@ -451,8 +451,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           priceChange: rec.priceChange,
           // 朗讀標籤用的分數：與徽章顯示的同一個（較高者）。不分級的分頁
           // （見 ScoringMode.showsScoreTier）兩者都不給：徽章與朗讀都不出現
-          score: showScoreTier ? rec.displayScore : null,
-          dualScore: showScoreTier
+          score: mode.showsScoreTier ? rec.displayScore : null,
+          dualScore: mode.showsScoreTier
               ? (rec.modeScoreShort, rec.modeScoreLong)
               : null,
           reasons: rec.reasonTypes,
@@ -479,7 +479,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 stockName: rec.stockName,
                 latestClose: rec.latestClose,
                 priceChange: rec.priceChange,
-                score: showScoreTier ? rec.displayScore : null,
+                score: mode.showsScoreTier ? rec.displayScore : null,
+                scoreMode: mode,
                 trendState: rec.trendState,
                 reasons: rec.reasonTypes,
                 isInWatchlist: isInWatchlist,

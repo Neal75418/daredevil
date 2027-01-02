@@ -107,6 +107,11 @@ class _PullbackModeNotifier extends SelectedModeNotifier {
   ScoringMode build() => ScoringMode.weaknessObserve;
 }
 
+class _StrengthModeNotifier extends SelectedModeNotifier {
+  @override
+  ScoringMode build() => ScoringMode.strengthObserve;
+}
+
 final _catchUpRunning = HistoryCatchUpState(
   phase: HistoryCatchUpPhase.running,
   checked: true,
@@ -1403,7 +1408,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(StockPreviewSheet), findsOneWidget);
       expect(find.byType(ScoreTierBadge), findsNothing);
-      expect(find.text(S.scoreLabel), findsNothing);
+      expect(find.text('score.modeRules'), findsNothing);
     });
 
     testWidgets('起漲分頁照常顯示分級徽章與朗讀分數', (tester) async {
@@ -1447,12 +1452,19 @@ void main() {
       trendState: 'UP',
     );
 
-    Future<void> pumpMixed(WidgetTester tester) async {
+    Future<void> pumpMixed(
+      WidgetTester tester, {
+      SelectedModeNotifier Function()? modeNotifier,
+    }) async {
       widenViewport(tester);
       await tester.pumpWidget(
         buildTestWidget(
           todayState: TodayState(dataDate: DateTime(2026, 9, 24)),
           modeRecommendations: (ref, mode) => SynchronousFuture([mixed]),
+          extraOverrides: [
+            if (modeNotifier != null)
+              selectedModeProvider.overrideWith(modeNotifier),
+          ],
         ),
       );
       await tester.pump(const Duration(seconds: 1));
@@ -1480,6 +1492,26 @@ void main() {
       );
       expect(badge.shortScore, 30);
     });
+
+    // 分數只算這個分頁的規則；掃描、自選頁的預覽是全部規則的總分
+    for (final (mode, notifier) in [
+      (ScoringMode.momentumEntry, null),
+      (ScoringMode.strengthObserve, _StrengthModeNotifier.new),
+    ]) {
+      testWidgets('🚨 ${mode.name}：長按預覽知道分數只算這個模式的規則', (tester) async {
+        await pumpMixed(tester, modeNotifier: notifier);
+        await tester.longPress(find.byType(StockCard));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          tester
+              .widget<StockPreviewSheet>(find.byType(StockPreviewSheet))
+              .data
+              .scoreMode,
+          mode,
+        );
+      });
+    }
   });
 
   // 補過去資料的進度；沒有任何資料時的空狀態不能跟「今天沒訊號」同一句

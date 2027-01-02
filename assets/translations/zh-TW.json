@@ -119,6 +119,8 @@
       "horizonBody": "卡片上的分數取 5日、60日兩套權重算出的分數中較高者。兩套權重來自同一組條件：部分條件依過去回測在 5 或 60 個交易日後的表現調整，其餘沿用預設值。",
       "numberTitle": "數字",
       "numberBody": "分數之間的小差異沒有統計意義，請看分級，不要比數字大小。",
+      "otherPagesTitle": "跟其他頁的分數不同",
+      "otherPagesBody": "這裡的分數只加總這個分頁的規則。掃描、自選頁的卡片是全部規則的總分（60日）；個股頁的規則摘要把 60日、5日兩個總分都寫出來。所以同一檔在不同頁的數字會不一樣。",
       "elementsTitle": "卡片上的其他資訊",
       "elementsBody": "左側箭頭是目前的趨勢判定（上升／盤整／下降）；走勢圖是最近 {days} 筆收盤，顏色依這段期間的漲跌，持平為灰色；價格欄是最新收盤價與當日漲跌幅。"
     }
@@ -658,7 +660,8 @@
     }
   },
   "score": {
-    "label": "訊號評分",
+    "allRules": "全部規則總分（60日）",
+    "modeRules": "{mode}規則總分",
     "points": "分",
     "tier": {
       "strong": "強",
@@ -1250,7 +1253,7 @@
     "overallResistanceNoDist": "壓力：{level}",
     "overallRiskReward": "上檔空間約為下檔的 {ratio} 倍",
     "overallRiskRewardBelowTenth": "上檔空間不到下檔的 0.1 倍",
-    "overallScore": "綜合評分：{score} 分（滿分 {max}）",
+    "overallScore": "全部規則總分：60日 {long}、5日 {short}，滿分 {max}",
     "overallMixedSignals": "訊號：出現互相矛盾的組合",
     "reversalW2S": "出現弱轉強反轉訊號，趨勢可能由空轉多。",
     "reversalS2W": "出現強轉弱反轉訊號，趨勢可能由多轉空。",
@@ -1382,7 +1385,7 @@
     "sectionInstitutional": "法人動向",
     "sectionInstitutionalLots": "法人動向(張)",
     "sectionAI": "規則觀點",
-    "metricScore": "分數 (5D)",
+    "metricScore": "總分 (5日)",
     "metricTrend": "趨勢",
     "trendValue": {
       "up": "上升",

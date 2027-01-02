@@ -119,6 +119,8 @@
       "horizonBody": "The card shows the higher of the two scores (5D / 60D weightings). Both use the same conditions: some are re-weighted by how they performed 5 or 60 trading days later in backtests; the rest keep default weights.",
       "numberTitle": "The numbers",
       "numberBody": "Small differences between scores are not statistically meaningful — compare tiers, not numbers.",
+      "otherPagesTitle": "Why other pages show a different score",
+      "otherPagesBody": "The score here adds up only the rules of this tab. Cards on the Scan and Watchlist pages show the total of all rules (60D); the rule-based summary on the stock page lists both the 60D and 5D totals. So the same stock can show different numbers on different pages.",
       "elementsTitle": "Other parts of the card",
       "elementsBody": "The left arrow is the current trend (up / range / down); the sparkline shows the last {days} closes, colored by its own change (gray when flat); the price column shows the latest close and that day's change."
     }
@@ -658,7 +660,8 @@
     }
   },
   "score": {
-    "label": "Signal Score",
+    "allRules": "All rules total (60D)",
+    "modeRules": "{mode} rules total",
     "points": "pts",
     "tier": {
       "strong": "Strong",
@@ -1250,7 +1253,7 @@
     "overallResistanceNoDist": "Resistance: {level}",
     "overallRiskReward": "Upside room is ~{ratio}× the downside",
     "overallRiskRewardBelowTenth": "Upside room is under 0.1× the downside",
-    "overallScore": "Score: {score} (max {max})",
+    "overallScore": "All rules total: 60D {long}, 5D {short} (max {max})",
     "overallMixedSignals": "Signals: a conflicting pair is present",
     "reversalW2S": "Weak-to-strong reversal signal detected, trend may turn bullish.",
     "reversalS2W": "Strong-to-weak reversal signal detected, trend may turn bearish.",
@@ -1382,7 +1385,7 @@
     "sectionInstitutional": "Institutional Flow",
     "sectionInstitutionalLots": "Institutional Flow (lots)",
     "sectionAI": "Rule-Based View",
-    "metricScore": "Score (5D)",
+    "metricScore": "Total (5D)",
     "metricTrend": "Trend",
     "trendValue": {
       "up": "Up",

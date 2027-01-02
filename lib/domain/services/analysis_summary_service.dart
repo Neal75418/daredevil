@@ -31,10 +31,9 @@ class AnalysisSummaryService {
 
   /// 從個股分析資料生成 [SummaryData]
   ///
-  /// Stage 5c dual-horizon: [horizon] 決定 service 讀取 `scoreShort` /
-  /// `scoreLong` 及 `ruleScoreShort` / `ruleScoreLong`。Placeholder JSON
-  /// 為空時兩個 horizon 產生相同結果（invariant：pre-calibration 期間切換
-  /// 不會產生 user-visible 變化）。
+  /// [horizon] 決定判讀（方向、佐證、關鍵訊號與風險的挑選）讀哪一套分數：
+  /// `scoreShort`／`ruleScoreShort` 或 `scoreLong`／`ruleScoreLong`。總評的
+  /// 總分那一行兩套都寫，不看它。
   SummaryData generate({
     required DailyAnalysisEntry? analysis,
     required List<DailyReasonEntry> reasons,
@@ -83,7 +82,6 @@ class AnalysisSummaryService {
       latestPrice,
       priceChange,
       hasConflict: hasConflict,
-      horizon: horizon,
       marketStage: marketStage,
     );
 
@@ -177,14 +175,13 @@ class AnalysisSummaryService {
   // ==================================================
 
   /// 總評：一行一件事，依序是大盤、趨勢與收盤、反轉、支撐、壓力、上下檔比、
-  /// 綜合評分、矛盾訊號；沒有資料的那一行不出現。只寫事實，不接判讀。
+  /// 總分、矛盾訊號；沒有資料的那一行不出現。只寫事實，不接判讀。
   /// 匯流句不放這裡，只列在關鍵訊號／風險提示
   List<LocalizableString> _buildOverallAssessment(
     DailyAnalysisEntry? analysis,
     DailyPriceEntry? latestPrice,
     double? priceChange, {
     required bool hasConflict,
-    required Horizon horizon,
     MarketStage? marketStage,
   }) {
     final parts = <LocalizableString>[];
@@ -218,9 +215,12 @@ class AnalysisSummaryService {
         _levelLines(analysis.supportLevel, analysis.resistanceLevel, close),
       );
 
+      // 兩個總分都寫，不看 horizon：掃描、自選頁的卡片是 60 日的，比較頁與
+      // 下面的判讀是 5 日的
       parts.add(
         LocalizableString('summary.overallScore', {
-          'score': _analysisScoreFor(analysis, horizon).toInt().toString(),
+          'long': analysis.scoreLong.toInt().toString(),
+          'short': analysis.scoreShort.toInt().toString(),
           'max': RuleScores.maxScore.toString(),
         }),
       );

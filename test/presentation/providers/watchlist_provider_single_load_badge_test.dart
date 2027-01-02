@@ -7,6 +7,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/data/database/cached_accessor.dart';
+import 'package:daredevil/data/repositories/analysis_repository.dart';
 import 'package:daredevil/data/repositories/insider_repository.dart';
 import 'package:daredevil/data/repositories/warning_repository.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
@@ -18,6 +19,8 @@ class MockAppDatabase extends Mock implements AppDatabase {}
 
 class MockCachedDatabaseAccessor extends Mock
     implements CachedDatabaseAccessor {}
+
+class MockAnalysisRepository extends Mock implements AnalysisRepository {}
 
 class MockWarningRepository extends Mock implements WarningRepository {}
 
@@ -32,6 +35,7 @@ class _FakeSettings extends SettingsNotifier {
 
 void main() {
   late MockAppDatabase mockDb;
+  late MockAnalysisRepository mockAnalysisRepo;
   late MockWarningRepository mockWarningRepo;
   late MockInsiderRepository mockInsiderRepo;
 
@@ -40,6 +44,7 @@ void main() {
       overrides: [
         databaseProvider.overrideWithValue(mockDb),
         cachedDbProvider.overrideWithValue(MockCachedDatabaseAccessor()),
+        analysisRepositoryProvider.overrideWithValue(mockAnalysisRepo),
         warningRepositoryProvider.overrideWithValue(mockWarningRepo),
         insiderRepositoryProvider.overrideWithValue(mockInsiderRepo),
         settingsProvider.overrideWith(
@@ -53,6 +58,7 @@ void main() {
 
   setUp(() {
     mockDb = MockAppDatabase();
+    mockAnalysisRepo = MockAnalysisRepository();
     mockWarningRepo = MockWarningRepository();
     mockInsiderRepo = MockInsiderRepository();
 
@@ -71,7 +77,7 @@ void main() {
           WatchlistEntry(symbol: '2330', createdAt: DateTime(2026, 7, 22)),
     );
     when(
-      () => mockDb.getLatestDataDate(),
+      () => mockAnalysisRepo.findLatestAnalysisDate(),
     ).thenAnswer((_) async => DateTime(2026, 7, 22));
     when(() => mockDb.getLatestPrice('2330')).thenAnswer((_) async => null);
     when(() => mockDb.getAnalysis('2330', any())).thenAnswer((_) async => null);

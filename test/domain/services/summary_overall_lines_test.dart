@@ -1,6 +1,6 @@
 // 總評：一行一件事，只寫事實
 //
-// 行的順序固定：大盤、趨勢與收盤、反轉、支撐、壓力、上下檔比、綜合評分、
+// 行的順序固定：大盤、趨勢與收盤、反轉、支撐、壓力、上下檔比、總分、
 // 矛盾訊號；沒有資料的那一行不出現。句尾不接判讀，匯流句只列在關鍵訊號／
 // 風險提示。
 import 'dart:io';
@@ -364,7 +364,7 @@ void main() {
       expect(hasLine(at(120.0), 'summary.overallRiskReward'), isFalse);
     });
 
-    test('🚨 倍數後面不接判讀：不論倍數高低，都緊接綜合評分', () {
+    test('🚨 倍數後面不接判讀：不論倍數高低，都緊接總分', () {
       for (final close in [91.0, 100.0, 119.0]) {
         final keys = keysOf(at(close));
         final i = keys.indexWhere(
@@ -377,8 +377,8 @@ void main() {
     });
   });
 
-  group('綜合評分', () {
-    test('🚨 不論幾分都是同一行：分數與滿分', () {
+  group('總分', () {
+    test('🚨 不論幾分都是同一行：兩個總分與滿分', () {
       for (final score in [0, 14, 15, 34, 35, 44, 45, 59, 60, 69, 70, 80]) {
         final line = lineOf(
           summaryFor(analysis: createTestAnalysis(score: score.toDouble())),
@@ -387,22 +387,27 @@ void main() {
 
         expect(line.key, 'summary.overallScore', reason: '$score 分');
         expect(line.namedArgs, {
-          'score': '$score',
+          'long': '$score',
+          'short': '$score',
           'max': '${RuleScores.maxScore}',
         });
       }
     });
 
-    test('🚨 短線讀短線的分數、長線讀長線的分數', () {
+    // 掃描頁、自選頁的卡片是 60 日的總分，比較頁是 5 日的：兩個都寫，從這三頁
+    // 點進來都找得到剛才看到的數字（今日頁的只算那個模式的規則，不在這裡）
+    test('🚨 60 日、5 日的總分都寫，跟摘要用哪一套權重判讀無關', () {
       final analysis = createTestAnalysis(score: 30).copyWith(scoreLong: 52);
 
-      String? scoreAt(Horizon horizon) => lineOf(
-        summaryFor(analysis: analysis, horizon: horizon),
-        'summary.overallScore',
-      ).namedArgs['score'];
+      for (final horizon in Horizon.values) {
+        final args = lineOf(
+          summaryFor(analysis: analysis, horizon: horizon),
+          'summary.overallScore',
+        ).namedArgs;
 
-      expect(scoreAt(Horizon.short), '30');
-      expect(scoreAt(Horizon.long), '52');
+        expect(args['long'], '52', reason: horizon.name);
+        expect(args['short'], '30', reason: horizon.name);
+      }
     });
   });
 

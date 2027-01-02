@@ -109,7 +109,9 @@ class S {
   // ==================================================
   // 評分
   // ==================================================
-  static String get scoreLabel => 'score.label'.tr();
+  static String get scoreAllRules => 'score.allRules'.tr();
+  static String scoreModeRules(String mode) =>
+      'score.modeRules'.tr(namedArgs: {'mode': mode});
 
   // ==================================================
   // 趨勢

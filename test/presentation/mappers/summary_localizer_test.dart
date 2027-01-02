@@ -208,7 +208,8 @@ void main() {
             'level': '110.0',
           }),
           LocalizableString('summary.overallScore', {
-            'score': '75',
+            'long': '75',
+            'short': '60',
             'max': '80',
           }),
         ],
