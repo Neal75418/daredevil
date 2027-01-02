@@ -9,6 +9,7 @@ import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/services/alert/claimed_alert_delivery.dart';
 import 'package:daredevil/domain/services/alert/trailing_ma_alert_service.dart';
 import 'package:daredevil/domain/services/alert_evaluation_service.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
@@ -295,12 +296,6 @@ class PriceAlertState {
 }
 
 /// 價格警示 Notifier
-/// 已認領的提醒 + 本次認領寫入的時戳。
-///
-/// 兩者必須成對傳遞:釋放認領時要比對 stamp,否則會抹掉別人剛寫進去的
-/// 認領 → 同一次觸價被通知兩次(2026-08-08 四次審查)。
-typedef ClaimedAlert = ({PriceAlertEntry alert, DateTime claimStamp});
-
 class PriceAlertNotifier extends Notifier<PriceAlertState> {
   late final AppDatabase _db;
 
@@ -622,30 +617,13 @@ class PriceAlertNotifier extends Notifier<PriceAlertState> {
         priceChanges,
         evaluationService: AlertEvaluationService(),
       );
-      final triggeredIds = <int>{};
       final now = DeviceTime.now();
-
-      // 只保留「本次真的搶到」的——呼叫端(today_provider)會為回傳清單
-      // 的每一筆發通知,回傳未過濾的等於沒去重(2026-08-08 三次審查 F-1:
-      // 上一輪只跳過 triggeredIds.add,卻仍回傳原清單,宣稱修好但沒修)。
-      // 帶著本次認領的 stamp 一起回傳:釋放時必須比對它,否則會抹掉
-      // 別人剛寫進去的認領(2026-08-08 四次審查)。不可用 alert.triggeredAt
-      // ——那是認領**之前**讀到的值,必為 null。
-      final claimedAlerts = <ClaimedAlert>[];
-      for (final alert in triggered) {
-        final bool claimed;
-        try {
-          claimed = await _db.claimAlertTrigger(alert.id, now: now);
-        } catch (e, s) {
-          // 往外拋的話,前面認領到的就沒有人通知
-          if (claimedAlerts.isEmpty) rethrow;
-          AppLogger.error('PriceAlertNotifier', '認領失敗 id=${alert.id}', e, s);
-          break;
-        }
-        if (!claimed) continue;
-        claimedAlerts.add((alert: alert, claimStamp: now));
-        triggeredIds.add(alert.id);
-      }
+      final (claimed: claimedAlerts, interrupted: _) = await claimAlerts(
+        _db,
+        triggered,
+        now: now,
+      );
+      final triggeredIds = {for (final c in claimedAlerts) c.alert.id};
 
       // 增量更新：同步 triggered 與 DAO 自動停用的舊版 alert 至 state
       state = state.copyWith(

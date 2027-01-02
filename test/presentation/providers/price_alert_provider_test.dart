@@ -693,6 +693,34 @@ void main() {
       verifyNever(() => mockDb.claimAlertTrigger(3, now: any(named: 'now')));
     });
 
+    test('🚨 排程已經認領的不回傳，App 才不會再通知一次', () async {
+      final alerts = [
+        for (final id in [1, 2])
+          createAlert(id: id, symbol: '2330', targetValue: 600),
+      ];
+      when(() => mockDb.getAllAlerts()).thenAnswer((_) async => alerts);
+      when(
+        () => mockDb.checkAlerts(
+          any(),
+          any(),
+          evaluationService: any(named: 'evaluationService'),
+        ),
+      ).thenAnswer((_) async => alerts);
+      when(
+        () => mockDb.claimAlertTrigger(1, now: any(named: 'now')),
+      ).thenAnswer((_) async => false);
+      when(
+        () => mockDb.claimAlertTrigger(2, now: any(named: 'now')),
+      ).thenAnswer((_) async => true);
+
+      final claimed = await container
+          .read(priceAlertProvider.notifier)
+          .checkAndTriggerAlerts({'2330': 610}, {'2330': 1});
+      await pumpEventQueue();
+
+      expect(claimed.map((c) => c.alert.id), [2]);
+    });
+
     test('第一筆就認領失敗 → 回傳空的，錯誤留在畫面狀態', () async {
       when(() => mockDb.getAllAlerts()).thenAnswer((_) async => []);
       when(

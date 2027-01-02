@@ -107,7 +107,7 @@ flowchart TB
 | ① Provider | 標準路徑，但**不是多數** |
 | ② DAO 直取 | Provider 繞過 domain 直接讀 DAO（法人排行、融券增加排行、營收總覽、季報總覽等） |
 | ③ client 直取 | 大盤總覽、產業 EPS 與盤中報價直接打 remote client，不經 DB |
-| headless | `lib/app/headless_update_runner.dart` **完全不建 Riverpod container**——每日更新的 launchd CLI 與 WorkManager 背景 isolate 的唯一入口（盤中提醒 CLI `tool/intraday_alert_check.dart` 不經它，直接用 `IntradayAlertMonitor`） |
+| headless | `lib/app/headless_update_runner.dart` **完全不建 Riverpod container**——每日更新的 launchd CLI 與 WorkManager 背景 isolate 的唯一入口（盤中提醒 CLI `tool/intraday_alert_check.dart` 不經它，直接用 `IntradayAlertMonitor`）。收盤後才判的提醒由 CLI 從 `afterUpdate` 接著判（`tool/closing_alert_check.dart`），WorkManager 沒有接、不判 |
 
 **Scoring 在獨立 isolate**（`Isolate.run()`）：static 不跨界，曾造成 AOT CLI 的
 規則／評分日誌全部靜默，見 `scoring_isolate.dart` 的註解。

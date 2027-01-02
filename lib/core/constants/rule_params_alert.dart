@@ -9,7 +9,8 @@ abstract final class AlertParams {
 
   /// 盤中(每 5 分鐘)會被檢查的類型——**單一事實來源**。
   ///
-  /// 其餘類型只有 app 內的收盤路徑會評估(每日一次)。UI 必須依這份清單
+  /// 其餘類型在每日更新跑完後才檢查:App 裡的更新,或 Mac 的每日更新排程
+  /// (`tool/closing_alert_check.dart`,這兩種它不碰)。UI 必須依這份清單
   /// 分組,否則使用者會以為所有類型都是即時的;而 `IntradayAlertMonitor`
   /// 也要用同一份,兩邊各自硬編碼必然漂移(2026-08-08)。
   static const Set<String> intradayMonitoredTypes = {typeAbove, typeBelow};

@@ -1230,6 +1230,9 @@ class UpdateService {
           '分析=${result.stocksAnalyzed}',
     );
 
+    // 失敗會記錯，要在決定這輪狀態之前
+    await _fetchAlertPrices(ctx, result);
+
     final (:status, :message) = runOutcome(
       result.errors,
       calendarStale: result.calendarNotice != null,
@@ -1243,9 +1246,6 @@ class UpdateService {
     // 完全不可見——本專案有「自動更新靜默斷 13 天」的前科。
     // success 語意維持「主流程完成」不變(輔助資料失敗不算主流程失敗)。
     result.message = message;
-
-    // 擷取警示價格資料
-    await _fetchAlertPrices(ctx, result);
   }
 
   /// 重算規則準確度統計（`rule_accuracy`）。**失敗不會拋例外**（fail-safe）：
@@ -1400,8 +1400,10 @@ class UpdateService {
           }
         }
       }
-    } catch (e) {
-      AppLogger.warning('UpdateService', '警示價格擷取失敗', e);
+    } catch (e, s) {
+      // 沒有價格，收盤後檢查的提醒這一輪就都沒有檢查
+      AppLogger.error('UpdateService', '讀取提醒要用的價格失敗', e, s);
+      result.recordFailure('讀取提醒要用的價格失敗', e);
     }
   }
 }

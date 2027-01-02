@@ -526,12 +526,17 @@ mixin UserDaoMixin on $AppDatabase {
   /// 比對提醒與當前價格，回傳已觸發的提醒
   ///
   /// [evaluationService] 可由呼叫端注入，避免 DAO 直接建立 domain service。
+  /// [skipTypes] 的種類不比，達標也不回傳。
   Future<List<PriceAlertEntry>> checkAlerts(
     Map<String, double> currentPrices,
     Map<String, double> priceChanges, {
     AlertEvaluationService? evaluationService,
+    Set<String> skipTypes = const {},
   }) async {
-    final activeAlerts = await getActiveAlerts();
+    final activeAlerts = [
+      for (final alert in await getActiveAlerts())
+        if (!skipTypes.contains(alert.alertType)) alert,
+    ];
     if (activeAlerts.isEmpty) return [];
 
     final symbols = activeAlerts.map((a) => a.symbol).toSet().toList();

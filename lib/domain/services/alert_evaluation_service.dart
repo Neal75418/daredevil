@@ -75,7 +75,7 @@ class AlertEvaluationService {
   /// evaluator switch 中有實作的警示類型字串
   ///
   /// 使用 [AlertParams] 常數，與 presentation 層 AlertType.value 保持同步
-  static const _implementedTypes = {
+  static const implementedTypes = {
     AlertParams.typeAbove,
     AlertParams.typeBelow,
     AlertParams.typeChangePct,
@@ -109,8 +109,8 @@ class AlertEvaluationService {
   /// 超賣，提醒響一次就停用了。除權息不換算，跟 K 線圖的均線一致。
   ///
   /// 突破支撐壓力、52 週新高新低、KD 與均線穿越是某一天收盤發生的事：拿那天的
-  /// 收盤跟那天以前的價格比，而且提醒要在那天收盤前就設好
-  /// （[_wasSetBeforeClose]），不然看到突破才設的提醒一設就響。
+  /// 收盤跟那天以前的價格比。這幾種加上漲跌幅、爆量、成交量高於，提醒要在那天
+  /// 收盤前就設好（[_wasSetBeforeClose]），不然看到了才設的提醒一設就響。
   ///
   /// 回傳已觸發的警示，以及應自動停用的未實作警示類型 ID
   /// （舊版 DB 資料）。
@@ -131,7 +131,7 @@ class AlertEvaluationService {
 
     for (final alert in activeAlerts) {
       // 未實作的警示類型不依賴 price data，直接收集並跳過
-      if (!_implementedTypes.contains(alert.alertType)) {
+      if (!implementedTypes.contains(alert.alertType)) {
         AppLogger.warning(
           'AlertEvaluationService',
           '未實作的警示類型: ${alert.alertType} (symbol=${alert.symbol})，將自動停用',
@@ -158,25 +158,28 @@ class AlertEvaluationService {
         case AlertParams.typeBelow:
           shouldTrigger = currentPrice <= alert.targetValue;
         case AlertParams.typeChangePct:
-          if (priceChange != null) {
-            shouldTrigger = priceChange.abs() >= alert.targetValue;
+          // 沒有價格歷史的是停牌很久的，漲跌幅是停牌前那天的
+          final priceHistory = priceHistoryMap[alert.symbol];
+          if (priceChange != null &&
+              priceHistory != null &&
+              priceHistory.isNotEmpty) {
+            shouldTrigger =
+                _wasSetBeforeClose(alert, priceHistory.last.date) &&
+                priceChange.abs() >= alert.targetValue;
           }
         case AlertParams.typeVolumeSpike:
           final volumeData = context.volumeDataMap[alert.symbol];
           if (volumeData != null && volumeData.isNotEmpty) {
-            shouldTrigger = _checkVolumeSpike(
-              volumeData,
-              currentPrice,
-              priceChange,
-            );
+            shouldTrigger =
+                _wasSetBeforeClose(alert, volumeData.last.date) &&
+                _checkVolumeSpike(volumeData, currentPrice, priceChange);
           }
         case AlertParams.typeVolumeAbove:
           final volumeData = context.volumeDataMap[alert.symbol];
           if (volumeData != null && volumeData.isNotEmpty) {
-            shouldTrigger = _checkVolumeAbove(
-              volumeData.last,
-              alert.targetValue,
-            );
+            shouldTrigger =
+                _wasSetBeforeClose(alert, volumeData.last.date) &&
+                _checkVolumeAbove(volumeData.last, alert.targetValue);
           }
         case AlertParams.typeWeek52High:
           final priceHistory = priceHistoryMap[alert.symbol];
@@ -291,7 +294,7 @@ class AlertEvaluationService {
           }
 
         default:
-          // 防禦：_implementedTypes 與 switch 不同步時的安全網
+          // 防禦：implementedTypes 與 switch 不同步時的安全網
           // 既然 switch 沒有處理邏輯，應視為未實作並自動停用
           AppLogger.warning(
             'AlertEvaluationService',

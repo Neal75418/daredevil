@@ -511,6 +511,96 @@ void main() {
   });
 
   // 收盤後檢查的提醒：拿今天的收盤跟今天以前的價格比
+  group('漲跌幅、爆量、成交量高於：收盤後才設的不算當天', () {
+    final day = DateTime(2026, 11, 30);
+
+    /// 平常成交 1000 張，[day] 那天漲 5%、成交 5000 張
+    final history = [
+      for (var ago = 20; ago > 0; ago--)
+        createTestPrice(
+          date: day.subtract(Duration(days: ago)),
+          close: 100,
+          volume: 1000 * 1000,
+        ),
+      createTestPrice(date: day, close: 105, volume: 5000 * 1000),
+    ];
+
+    const targets = {
+      AlertParams.typeChangePct: 5.0,
+      AlertParams.typeVolumeSpike: 0.0,
+      AlertParams.typeVolumeAbove: 5000.0,
+    };
+
+    Set<String> rings({
+      required DateTime setAt,
+      List<DailyPriceEntry>? prices,
+      double change = 5,
+    }) {
+      final data = {'TEST': ?prices};
+      return {
+        for (final a in service.evaluateAlerts(
+          [
+            for (final (i, MapEntry(key: type, value: target))
+                in targets.entries.indexed)
+              PriceAlertEntry(
+                id: i,
+                symbol: 'TEST',
+                alertType: type,
+                targetValue: target,
+                isActive: true,
+                createdAt: setAt,
+              ),
+          ],
+          AlertEvaluationContext(
+            currentPrices: const {'TEST': 105},
+            priceChanges: {'TEST': change},
+            volumeDataMap: data,
+            priceHistoryMap: data,
+            indicatorDataMap: const {},
+            warningSymbols: const {},
+            disposalSymbols: const {},
+          ),
+        ).triggered)
+          a.alertType,
+      };
+    }
+
+    test('13:29 設的當天會響，13:30 起設的不會', () {
+      expect(
+        rings(setAt: DateTime(2026, 11, 30, 13, 29), prices: history),
+        targets.keys.toSet(),
+      );
+      expect(
+        rings(setAt: DateTime(2026, 11, 30, 13, 30), prices: history),
+        isEmpty,
+      );
+    });
+
+    test('前一天傍晚設的，隔天達標就響', () {
+      expect(
+        rings(setAt: DateTime(2026, 11, 29, 18), prices: history),
+        targets.keys.toSet(),
+      );
+    });
+
+    test('漲跌幅漲或跌到目標都算，差一點不算', () {
+      bool ringsAt(double change) => rings(
+        setAt: DateTime(2026, 11, 29),
+        prices: history,
+        change: change,
+      ).contains(AlertParams.typeChangePct);
+
+      expect(ringsAt(5), isTrue);
+      expect(ringsAt(-5), isTrue);
+      expect(ringsAt(4.99), isFalse);
+      expect(ringsAt(-4.99), isFalse);
+    });
+
+    test('停牌太久、沒有價格歷史的不響：那個漲跌幅是停牌前的', () {
+      expect(rings(setAt: DateTime(2026, 1, 1)), isEmpty);
+    });
+  });
+
   group('突破、新高新低、穿越', () {
     final today = DateTime(2026, 11, 30);
     DateTime daysAgo(int n) => DateTime(2026, 11, 30 - n);

@@ -448,6 +448,14 @@ warning，其餘失敗都 `recordError`（本輪 PARTIAL）。`RuleAccuracyServi
 5／20／60MA 的哪一階決定提醒方向與價位，**只讀寫 `managed_by = TRAILING_MA` 的列**，
 使用者手動設的提醒一列不動。均線先還原停牌分割與減資（`PriceRestorer`），除權息不還原。
 
+**收盤後才檢查的提醒**（到價以外的 21 種）— 不在 `UpdateService` 裡判：它只讀好價格放進
+`UpdateResult.currentPrices`／`priceChanges`（讀失敗記錯、本輪 PARTIAL）。App 由 `today_provider` 接著判；
+launchd 由 `tool/closing_alert_check.dart` 在 `runHeadlessUpdate` 的 `afterUpdate` 判、用 osascript 送，有沒送成的
+結束碼 1。到價的兩種這裡不判，由盤中排程負責：均線階梯剛在這輪重設到均線上，再判的話收盤剛好等於均線的會多響
+一則。突破支撐壓力、52 週新高新低、漲跌幅、爆量、成交量高於只看資料庫最後一個交易日，下個交易日的資料進來前都
+沒判成或沒送成，就不會補響；KD 與均線穿越看最近兩天，補得到前一天。排程不認得的新種類只略過、不停用，那輪
+結束碼 1。
+
 **`NewsMentionSnapshotService`** — 回補最近 N 個本地日的提及數快照，**窗內全量覆寫**
 （先刪 `[from, to]` 再寫重算結果）而非 upsert。
 ⚠️ **唯一例外是新聞來源整段為空時 early return 且不碰 DB**——空陣列視為讀取失敗的保守訊號，

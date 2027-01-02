@@ -127,6 +127,56 @@ void main() {
     await expectDbClosed();
   });
 
+  group('afterUpdate', () {
+    Future<UpdateResult> run(
+      DateTime at,
+      Future<void> Function(UpdateResult result) afterUpdate,
+    ) {
+      final mockService = _MockUpdateService();
+      when(
+        () => mockService.runDailyUpdate(),
+      ).thenAnswer((_) async => UpdateResult(date: at)..success = true);
+      return runHeadlessUpdate(
+        database: db,
+        clock: _FixedClock(at),
+        afterUpdate: afterUpdate,
+        buildService:
+            ({
+              required database,
+              required twseClient,
+              required tpexClient,
+              required tdccClient,
+              required rssParser,
+              required clock,
+            }) => mockService,
+      );
+    }
+
+    test('🚨 更新跑完才執行，拿到這輪的結果，資料庫還開著', () async {
+      UpdateResult? seen;
+      final result = await run(tradingDay, (r) async {
+        await db.getAllActiveStocks();
+        seen = r;
+      });
+
+      expect(identical(seen, result), isTrue);
+      await expectDbClosed();
+    });
+
+    test('非交易日不執行', () async {
+      await db.getAllActiveStocks();
+      await run(sunday, (_) async => fail('非交易日沒有新的收盤可以判'));
+    });
+
+    test('拋例外也照樣關資料庫', () async {
+      await expectLater(
+        run(tradingDay, (_) async => throw StateError('boom')),
+        throwsStateError,
+      );
+      await expectDbClosed();
+    });
+  });
+
   test('🚨 registry seed:DB cache 有校準 → 背景評分用它,不得靜默退回資產', () async {
     // 不 seed 的話 background isolate 是 fresh _loaded=false,所有規則
     // fallback 到 hardcoded——寫入的 recommendations 與前景看到的靜默

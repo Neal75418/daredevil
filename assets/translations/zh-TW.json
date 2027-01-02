@@ -1067,7 +1067,8 @@
       "intraday": "盤中即時",
       "intradayHint": "盤中每 5 分鐘檢查一次,觸價當下就通知",
       "daily": "收盤後檢查",
-      "dailyHint": "⚠️ 每日更新後才評估;目前在 macOS 不會發出通知"
+      "dailyHint": "收盤後在 App 裡更新時才檢查,沒開 App 不會通知",
+      "dailyHintMac": "收盤後每日更新跑完才檢查,由 Mac 的排程通知,不用開著 App"
     },
     "trailingRefresh": "依均線階梯重算",
     "trailingRefreshDone": "已重算 {count} 檔自動提醒（手動設定的未更動）",

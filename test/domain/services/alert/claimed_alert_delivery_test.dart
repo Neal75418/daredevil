@@ -12,6 +12,16 @@ class _WriteFails extends AppDatabase {
   bool failConsume = false;
   bool failRelease = false;
 
+  /// 第幾次認領開始失敗（從 1 算）
+  int failClaimFrom = 99;
+  var claims = 0;
+
+  @override
+  Future<bool> claimAlertTrigger(int id, {DateTime? now}) =>
+      ++claims >= failClaimFrom
+      ? Future.error(StateError('database is locked'))
+      : super.claimAlertTrigger(id, now: now);
+
   @override
   Future<bool> consumeAlertClaim(int id, {required DateTime stamp}) =>
       failConsume
@@ -94,6 +104,58 @@ void main() {
     db.failRelease = true;
 
     expect(await deliver(() async => false), (sent: false, recorded: false));
+  });
+
+  group('claimAlerts', () {
+    final later = stamp.add(const Duration(minutes: 1));
+
+    Future<List<PriceAlertEntry>> threeAlerts() async => [
+      for (var i = 0; i < 3; i++)
+        (await db.getAlertById(
+          await db.createPriceAlert(
+            symbol: '1101',
+            alertType: AlertParams.typeRsiOversold,
+            targetValue: 30,
+          ),
+        ))!,
+    ];
+
+    test('🚨 別人已經認領的不回傳，其餘的帶著這次的時間', () async {
+      final free = await threeAlerts();
+
+      final result = await claimAlerts(db, [
+        free[0],
+        alert,
+        free[1],
+      ], now: later);
+
+      expect(result.claimed.map((c) => c.alert.id), [free[0].id, free[1].id]);
+      expect(result.claimed.map((c) => c.claimStamp).toSet(), {later});
+      expect(result.interrupted, isFalse);
+      expect((await stored()).triggeredAt, stamp, reason: '別人的認領不能蓋掉');
+    });
+
+    test('🚨 中途寫不進去 → 前面認領到的照樣回傳，後面的不再試', () async {
+      final alerts = await threeAlerts();
+      db
+        ..claims = 0
+        ..failClaimFrom = 2;
+
+      final result = await claimAlerts(db, alerts, now: later);
+
+      expect(result.claimed.map((c) => c.alert.id), [alerts.first.id]);
+      expect(result.interrupted, isTrue);
+      expect(db.claims, 2, reason: '資料庫鎖住時每一筆都要等到逾時');
+    });
+
+    test('一筆都沒認領到就失敗 → 往外拋', () async {
+      final alerts = await threeAlerts();
+      db
+        ..claims = 0
+        ..failClaimFrom = 1;
+
+      await expectLater(claimAlerts(db, alerts, now: later), throwsStateError);
+    });
   });
 
   test('🚨 認領的結案只經過 deliverClaimedAlert', () {

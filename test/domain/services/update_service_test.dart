@@ -2634,6 +2634,28 @@ void main() {
       },
     );
 
+    test('🚨 讀價格失敗 → 更新照樣完成，但這輪記錯、更新紀錄是部分成功', () async {
+      stubAlert(null);
+      when(
+        () => mockDb.getLatestPricesBatch(any()),
+      ).thenThrow(StateError('db corrupt'));
+
+      final result = await buildService().runDailyUpdate(forDate: tradingDay);
+
+      expect(result.success, isTrue);
+      expect(result.currentPrices, isEmpty);
+      expect(result.errors, contains(contains('讀取提醒要用的價格失敗')));
+      // 更新紀錄的狀態與訊息由同一份錯誤清單決定，寫進去之前就要記錯
+      final written = verify(
+        () => mockDb.finishUpdateRun(
+          any(),
+          captureAny(),
+          message: captureAny(named: 'message'),
+        ),
+      ).captured;
+      expect(written, [UpdateStatus.partial.code, contains('讀取提醒要用的價格失敗')]);
+    });
+
     test('priceChange 空值時退回前後收盤（行為同 PriceCalculator）', () async {
       stubAlert(null);
       final result = await buildService().runDailyUpdate(forDate: tradingDay);

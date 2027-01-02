@@ -111,7 +111,7 @@ void main() {
           )
           .length;
       expect(intraday, 2, reason: '只有價格高於/低於會被盤中 CLI 每 5 分鐘檢查');
-      expect(implemented - intraday, 21, reason: '其餘只有收盤路徑評估——UI 必須讓使用者看得出差別');
+      expect(implemented - intraday, 21, reason: '其餘每日更新後才檢查——UI 必須讓使用者看得出差別');
       expect(
         find.byType(SegmentedButton<AlertType>),
         findsNothing,

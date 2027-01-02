@@ -7,7 +7,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/core/utils/date_context.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 
-/// 資料之前就設好的提醒：穿越與新高新低只看設定之後的收盤
+/// 資料之前就設好的提醒：成交量、穿越與新高新低只看設定之後的收盤
 Future<int> _createEarlierAlert(
   AppDatabase db, {
   required String symbol,
@@ -83,7 +83,8 @@ void main() {
         ]);
 
         // 建立 VOLUME_SPIKE 警示
-        final alertId = await db.createPriceAlert(
+        final alertId = await _createEarlierAlert(
+          db,
           symbol: '2330',
           alertType: 'VOLUME_SPIKE',
           targetValue: 2.0, // 這個值對 VOLUME_SPIKE 不重要
@@ -111,7 +112,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'VOLUME_SPIKE',
         targetValue: 2.0,
@@ -133,7 +135,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'VOLUME_SPIKE',
         targetValue: 2.0,
@@ -160,7 +163,8 @@ void main() {
       ]);
 
       // 建立 VOLUME_ABOVE 警示（目標 15000 張）
-      final alertId = await db.createPriceAlert(
+      final alertId = await _createEarlierAlert(
+        db,
         symbol: '2330',
         alertType: 'VOLUME_ABOVE',
         targetValue: 15000.0,
@@ -186,7 +190,8 @@ void main() {
           ),
         ]);
 
-        await db.createPriceAlert(
+        await _createEarlierAlert(
+          db,
           symbol: '2330',
           alertType: 'VOLUME_ABOVE',
           targetValue: 25000.0, // 目標 25000 張
@@ -208,7 +213,8 @@ void main() {
         ),
       ]);
 
-      await db.createPriceAlert(
+      await _createEarlierAlert(
+        db,
         symbol: '2331',
         alertType: 'VOLUME_ABOVE',
         targetValue: 10000.0,
@@ -218,6 +224,36 @@ void main() {
 
       expect(triggered, isEmpty);
     });
+  });
+
+  test('skipTypes 的種類達標也不回傳，不認得的舊種類照樣停用', () async {
+    await db.upsertStocks([
+      StockMasterCompanion.insert(symbol: '2330', name: '台積電', market: 'TWSE'),
+    ]);
+    await db.createPriceAlert(
+      symbol: '2330',
+      alertType: 'ABOVE',
+      targetValue: 500,
+    );
+    final below = await db.createPriceAlert(
+      symbol: '2330',
+      alertType: 'BELOW',
+      targetValue: 600,
+    );
+    final legacy = await db.createPriceAlert(
+      symbol: '2330',
+      alertType: 'LEGACY',
+      targetValue: 1,
+    );
+
+    final triggered = await db.checkAlerts(
+      {'2330': 550},
+      {'2330': 1},
+      skipTypes: {'ABOVE'},
+    );
+
+    expect(triggered.map((a) => a.id), [below]);
+    expect((await db.getAlertById(legacy))!.isActive, isFalse);
   });
 
   group('52-Week Alerts', () {

@@ -4,14 +4,14 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:easy_localization/easy_localization.dart';
 
-import 'package:daredevil/core/constants/rule_params_alert.dart';
 import 'package:daredevil/core/services/notification_service.dart';
 import 'package:daredevil/core/utils/error_display.dart';
 import 'package:daredevil/presentation/providers/settings_provider.dart';
 import 'package:daredevil/core/utils/logger.dart';
-import 'package:daredevil/core/utils/number_formatter.dart';
 import 'package:daredevil/core/utils/sentinel.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/services/alert/alert_notification_settings.dart';
+import 'package:daredevil/domain/services/alert/alert_notification_text.dart';
 import 'package:daredevil/presentation/providers/price_alert_provider.dart';
 
 /// 通知狀態
@@ -121,20 +121,12 @@ class NotificationNotifier extends Notifier<NotificationState> {
     final alertType = AlertType.fromValue(alert.alertType);
     final settings = ref.read(settingsProvider);
 
-    // 尊重使用者設定：處置/注意股票警示
-    if ((alertType == AlertType.tradingDisposal ||
-            alertType == AlertType.tradingWarning) &&
-        !settings.disposalUrgentAlerts) {
-      return false;
-    }
-
-    // 尊重使用者設定：董監持股相關警示
-    if ((alertType == AlertType.insiderSelling ||
-            alertType == AlertType.insiderBuying ||
-            alertType == AlertType.highPledgeRatio) &&
-        !settings.insiderNotifications) {
-      return false;
-    }
+    // 設定頁關掉的種類不發
+    final muted = AlertNotificationSettings.mutedTypes(
+      insider: settings.insiderNotifications,
+      disposalUrgent: settings.disposalUrgentAlerts,
+    );
+    if (muted.contains(alert.alertType)) return false;
 
     final title = getAlertTitle(alert.symbol, alertType);
     final body = getAlertBody(alert, alertType, currentPrice);
@@ -183,143 +175,23 @@ class NotificationNotifier extends Notifier<NotificationState> {
   }
 
   @visibleForTesting
-  static String getAlertTitle(String symbol, AlertType alertType) {
-    return switch (alertType) {
-      AlertType.above => 'notification.priceAboveTarget'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.below => 'notification.priceBelowTarget'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.changePct => 'notification.priceChangeTarget'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.volumeSpike || AlertType.volumeAbove =>
-        'notification.volumeAlertTitle'.tr(namedArgs: {'symbol': symbol}),
-      AlertType.rsiOverbought => 'notification.rsiOverboughtTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.rsiOversold => 'notification.rsiOversoldTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.kdGoldenCross => 'notification.kdGoldenCrossTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.kdDeathCross => 'notification.kdDeathCrossTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.breakResistance => 'notification.breakResistanceTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.breakSupport => 'notification.breakSupportTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.week52High => 'notification.week52HighTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.week52Low => 'notification.week52LowTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.crossAboveMa => 'notification.crossAboveMaTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.crossBelowMa => 'notification.crossBelowMaTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.revenueYoySurge => 'notification.revenueYoySurgeTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.highDividendYield => 'notification.highDividendYieldTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.peUndervalued => 'notification.peUndervaluedTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.tradingWarning => 'notification.tradingWarningTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.tradingDisposal => 'notification.tradingDisposalTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.insiderSelling => 'notification.insiderSellingTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.insiderBuying => 'notification.insiderBuyingTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-      AlertType.highPledgeRatio => 'notification.highPledgeRatioTitle'.tr(
-        namedArgs: {'symbol': symbol},
-      ),
-    };
-  }
+  static String getAlertTitle(String symbol, AlertType alertType) =>
+      alertNotificationTitle(alertType.value, stock: symbol, tr: _translate);
 
   @visibleForTesting
   static String getAlertBody(
     PriceAlertEntry alert,
     AlertType alertType,
     double? currentPrice,
-  ) {
-    final priceText = currentPrice != null
-        ? 'notification.currentPriceSuffix'.tr(
-            namedArgs: {'price': currentPrice.toStringAsFixed(2)},
-          )
-        : '';
+  ) => alertNotificationBody(
+    alertType.value,
+    targetValue: alert.targetValue,
+    currentPrice: currentPrice,
+    tr: _translate,
+  );
 
-    final baseBody = switch (alertType) {
-      AlertType.above => 'notification.aboveBody'.tr(
-        namedArgs: {'price': alert.targetValue.toStringAsFixed(2)},
-      ),
-      AlertType.below => 'notification.belowBody'.tr(
-        namedArgs: {'price': alert.targetValue.toStringAsFixed(2)},
-      ),
-      AlertType.changePct => 'notification.changeBody'.tr(
-        namedArgs: {'percent': alert.targetValue.toStringAsFixed(1)},
-      ),
-      // 爆量的倍數是固定門檻、不存在 targetValue（見 AlertParams）
-      AlertType.volumeSpike => 'notification.volumeSpikeBody'.tr(
-        namedArgs: {
-          'value': AlertParams.volumeSpikeMultiplier.toStringAsFixed(0),
-        },
-      ),
-      AlertType.volumeAbove => 'notification.volumeAboveBody'.tr(
-        namedArgs: {'value': AppNumberFormat.integer(alert.targetValue)},
-      ),
-      AlertType.rsiOverbought => 'notification.rsiOverboughtBody'.tr(
-        namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},
-      ),
-      AlertType.rsiOversold => 'notification.rsiOversoldBody'.tr(
-        namedArgs: {'value': alert.targetValue.toStringAsFixed(0)},
-      ),
-      AlertType.kdGoldenCross => 'notification.kdGoldenCrossBody'.tr(),
-      AlertType.kdDeathCross => 'notification.kdDeathCrossBody'.tr(),
-      AlertType.breakResistance => 'notification.breakResistanceBody'.tr(),
-      AlertType.breakSupport => 'notification.breakSupportBody'.tr(),
-      AlertType.week52High => 'notification.week52HighBody'.tr(),
-      AlertType.week52Low => 'notification.week52LowBody'.tr(),
-      AlertType.crossAboveMa => 'notification.crossAboveMaBody'.tr(
-        namedArgs: {'days': alert.targetValue.toInt().toString()},
-      ),
-      AlertType.crossBelowMa => 'notification.crossBelowMaBody'.tr(
-        namedArgs: {'days': alert.targetValue.toInt().toString()},
-      ),
-      AlertType.revenueYoySurge => 'notification.revenueYoySurgeBody'.tr(
-        namedArgs: {'percent': alert.targetValue.toStringAsFixed(1)},
-      ),
-      AlertType.highDividendYield => 'notification.highDividendYieldBody'.tr(
-        namedArgs: {'percent': alert.targetValue.toStringAsFixed(1)},
-      ),
-      AlertType.peUndervalued => 'notification.peUndervaluedBody'.tr(
-        namedArgs: {'value': alert.targetValue.toStringAsFixed(1)},
-      ),
-      AlertType.tradingWarning => 'notification.tradingWarningBody'.tr(),
-      AlertType.tradingDisposal => 'notification.tradingDisposalBody'.tr(),
-      AlertType.insiderSelling => 'notification.insiderSellingBody'.tr(),
-      AlertType.insiderBuying => 'notification.insiderBuyingBody'.tr(),
-      AlertType.highPledgeRatio => 'notification.highPledgeRatioBody'.tr(),
-    };
-
-    return '$baseBody$priceText';
-  }
+  static String _translate(String key, Map<String, String> args) =>
+      key.tr(namedArgs: args);
 }
 
 /// 通知 Provider

@@ -3,6 +3,36 @@ import 'package:daredevil/data/database/app_database.dart';
 
 const String _tag = 'AlertDelivery';
 
+/// 認領到的提醒與認領時寫進資料庫的時間。
+///
+/// 兩個要一起傳：用掉或放回去時要比對時間，不然會動到別人剛寫進去的認領。
+typedef ClaimedAlert = ({PriceAlertEntry alert, DateTime claimStamp});
+
+/// 認領達標的提醒，只回傳這次搶到的；呼叫端為每一筆發通知，所以別人已經認領
+/// 的不能混進來。
+///
+/// 中途寫不進資料庫時回傳前面搶到的、`interrupted` 是 true：往外拋的話那幾筆
+/// 就沒有人通知。後面的不再試，資料庫被鎖住時每一筆都要等到逾時。一筆都沒搶到
+/// 就失敗時往外拋。
+Future<({List<ClaimedAlert> claimed, bool interrupted})> claimAlerts(
+  AppDatabase database,
+  List<PriceAlertEntry> alerts, {
+  required DateTime now,
+}) async {
+  final claimed = <ClaimedAlert>[];
+  for (final alert in alerts) {
+    try {
+      if (!await database.claimAlertTrigger(alert.id, now: now)) continue;
+    } catch (e, s) {
+      if (claimed.isEmpty) rethrow;
+      AppLogger.error(_tag, '認領失敗 id=${alert.id} ${alert.symbol}', e, s);
+      return (claimed: claimed, interrupted: true);
+    }
+    claimed.add((alert: alert, claimStamp: now));
+  }
+  return (claimed: claimed, interrupted: false);
+}
+
 /// 通知一筆已認領的提醒，再依結果用掉或放回去。
 ///
 /// 認領在通知之前（App 與排程才不會重複通知），所以認領到的每一筆都要在這裡

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:daredevil/core/utils/logger.dart';
+import 'package:daredevil/domain/services/alert/alert_notification_settings.dart';
 
 // ==================================================
 // 設定鍵值
@@ -11,8 +12,8 @@ import 'package:daredevil/core/utils/logger.dart';
 const _keyThemeMode = 'settings_theme_mode';
 const _keyLocale = 'settings_locale';
 const _keyShowWarningBadges = 'settings_show_warning_badges';
-const _keyInsiderNotifications = 'settings_insider_notifications';
-const _keyDisposalUrgentAlerts = 'settings_disposal_urgent_alerts';
+const _keyInsiderNotifications = AlertNotificationSettings.insiderKey;
+const _keyDisposalUrgentAlerts = AlertNotificationSettings.disposalUrgentKey;
 const _keyLimitAlerts = 'settings_limit_alerts';
 const _keyShowROCYear = 'settings_show_roc_year';
 const _keyPriceFlash = 'settings_price_flash';

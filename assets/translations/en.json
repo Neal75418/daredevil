@@ -1067,7 +1067,8 @@
       "intraday": "Intraday",
       "intradayHint": "Checked every 5 minutes during market hours",
       "daily": "After close",
-      "dailyHint": "⚠️ Evaluated once daily; currently does not notify on macOS"
+      "dailyHint": "Checked when you update in the app after market close; no notifications while the app is closed",
+      "dailyHintMac": "Checked after the daily update; the scheduled job on your Mac notifies you even when the app is closed"
     },
     "trailingRefresh": "Recompute MA ladder",
     "trailingRefreshDone": "Recomputed {count} auto alerts (manual ones untouched)",

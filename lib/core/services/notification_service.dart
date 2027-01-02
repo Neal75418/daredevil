@@ -153,9 +153,10 @@ class NotificationService {
   /// 的殘留註冊(清掉 1 個 macOS + 2 個 iOS 模擬器死註冊)、`usernoted`
   /// 記憶體快取(重啟)、執行位置不受信任(複製到 `/Applications` 重測)。
   ///
-  /// **影響有限**:macOS 的盤中提醒由 launchd CLI
-  /// (`tool/intraday_alert_check.dart`)以原生 `osascript` 發送,已驗證可用,
-  /// 且無論 App 開著與否都會執行。GUI 這條是冗餘的第二條路。iOS 不受影響。
+  /// **影響有限**:macOS 的提醒由兩支 launchd CLI 以原生 `osascript` 發送
+  /// ——到價的在盤中(`tool/intraday_alert_check.dart`)、其餘的在每日更新
+  /// 跑完後(`tool/closing_alert_check.dart`),無論 App 開著與否都會執行。
+  /// GUI 這條是冗餘的第二條路。iOS 不受影響。
   ///
   /// ⚠️ **更正(2026-08-08 三次審查)**:本註解原本斷言「提醒不會被燒掉」,
   /// 那句話當時**只對盤中輪詢成立**——收盤路徑(`today_provider`)當時

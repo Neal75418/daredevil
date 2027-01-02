@@ -52,9 +52,13 @@ const HeadlessServiceBuilder _seamMatchesFactory = UpdateServiceFactory.build;
 /// （rootBundle 或 File-based loader）。
 ///
 /// runner 自己管 DB 生命週期，**會在 finally 呼叫 `db.close()`**。
+///
+/// [afterUpdate] 在更新跑完、關資料庫之前執行，給還要用同一個連線的事（收盤後
+/// 檢查的提醒）。非交易日不執行。
 Future<UpdateResult> runHeadlessUpdate({
   required AppDatabase database,
   AppClock clock = const SystemClock(),
+  Future<void> Function(UpdateResult result)? afterUpdate,
   @visibleForTesting HeadlessServiceBuilder? buildService,
 }) async {
   final now = clock.now();
@@ -87,6 +91,8 @@ Future<UpdateResult> runHeadlessUpdate({
       hardcodedScores: {for (final r in ReasonType.values) r.code: r.score},
     );
 
+    final UpdateResult result;
+
     // 初始化 API 客戶端（hoist 到 try 外讓 finally 可見）。
     final twseClient = TwseClient();
     final tpexClient = TpexClient();
@@ -105,7 +111,7 @@ Future<UpdateResult> runHeadlessUpdate({
         clock: clock,
       );
 
-      return await updateService.runDailyUpdate();
+      result = await updateService.runDailyUpdate();
     } finally {
       // 釋放所有 API client 的 Dio 連線。本質是 hygiene 而非累積 leak
       //（isolate / process 結束自然回收），但顯式 close 在 iOS
@@ -115,6 +121,9 @@ Future<UpdateResult> runHeadlessUpdate({
       tdccClient.close();
       rssParser.close();
     }
+
+    await afterUpdate?.call(result);
+    return result;
   } finally {
     await database.close();
   }

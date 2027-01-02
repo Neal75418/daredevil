@@ -14,7 +14,8 @@
 //
 // **純 Dart 鐵律**:本檔 import 閉包不得含 flutter/easy_localization/
 // flutter plugins(守門:test/tool/tool_chain_pure_dart_test.dart)。
-// 通知因此不能用 flutter_local_notifications,改用 macOS 原生 osascript。
+// 通知因此不能用 flutter_local_notifications,改用 macOS 原生 osascript
+// (見 mac_notification.dart)。
 import 'dart:io';
 
 import 'package:daredevil/core/utils/log_rotation.dart';
@@ -29,6 +30,7 @@ import 'package:daredevil/domain/services/alert/intraday_poll_schedule.dart';
 import 'package:daredevil/core/utils/device_time.dart';
 import 'package:meta/meta.dart';
 
+import 'mac_notification.dart';
 import 'tool_db.dart';
 
 /// 把 offset 印成 `+8` / `+5:30` —— `inHours` 會截斷半小時時區
@@ -178,7 +180,7 @@ Future<void> main(List<String> args) async {
     // 🔴 通知管道必須先確認可用,再檢查(2026-08-08 code review A2)。
     // check() 會把觸價的提醒標成已觸發且停用;若之後才發現 osascript
     // 發不出去,提醒就被靜默燒掉——使用者沒收到,收盤路徑也看不到它。
-    if (!await _notificationChannelWorks()) {
+    if (!await macNotificationWorks()) {
       beat('FAIL(通知管道不可用)');
       stderr.writeln('[intraday_alert] 通知管道不可用,本輪不檢查(避免燒掉提醒)');
       await database.close();
@@ -190,7 +192,7 @@ Future<void> main(List<String> args) async {
       client: IntradayQuoteClient(),
       now: now,
       beat: beat,
-      notify: _notify,
+      notify: sendMacNotification,
       force: force,
     );
     await database.close();
@@ -217,8 +219,7 @@ Future<int> checkOnce({
   required IntradayQuoteClient client,
   required DateTime now,
   required void Function(String state) beat,
-  required Future<bool> Function({required String title, required String body})
-  notify,
+  required SendNotification notify,
   bool force = false,
 }) async {
   final result = await IntradayAlertMonitor(
@@ -318,38 +319,4 @@ Future<int> checkOnce({
     '${lowCoverage ? ',${_coverageShortfall(result)}${_errorDetail(result)}' : ''}',
   );
   return degraded ? 1 : 0;
-}
-
-/// macOS 原生通知。CLI 不能用 flutter_local_notifications(純 Dart 鐵律),
-/// osascript 是不需額外相依、在 app 關閉時也能發通知的原生管道。
-///
-/// 字串以雙引號包入 AppleScript,故需轉義 `\` 與 `"`;股票名稱理論上
-/// 不含這些字元,但通知內容來自外部 API,不做假設。
-Future<bool> _notify({required String title, required String body}) async {
-  // 換行會截斷 AppleScript 字串字面值(2026-08-08 code review):note 由
-  // 使用者輸入,不能假設單行
-  String esc(String s) => s
-      .replaceAll(r'\', r'\\')
-      .replaceAll('"', r'\"')
-      .replaceAll('\n', ' ')
-      .replaceAll('\r', ' ');
-  final script =
-      'display notification "${esc(body)}" '
-      'with title "Daredevil" subtitle "${esc(title)}"';
-  final result = await Process.run('osascript', ['-e', script]);
-  if (result.exitCode != 0) {
-    stderr.writeln('[intraday_alert] 通知失敗: ${result.stderr}');
-    return false;
-  }
-  return true;
-}
-
-/// 開跑前先確認 osascript 可用——寧可不檢查,也不要檢查完才發現叫不出來
-Future<bool> _notificationChannelWorks() async {
-  try {
-    final r = await Process.run('osascript', ['-e', 'return 1']);
-    return r.exitCode == 0;
-  } catch (_) {
-    return false;
-  }
 }

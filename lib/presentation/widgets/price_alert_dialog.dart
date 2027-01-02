@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -188,8 +189,8 @@ class _CreatePriceAlertDialogState
               // Wrap + ChoiceChip 會依可用寬度自動換行。
               //
               // 分成兩組(2026-08-08):這 23 種**不等價**——只有價格高於/
-              // 低於會被盤中 CLI 每 5 分鐘檢查,其餘 21 種只有 app 內的收盤
-              // 路徑會評估。平鋪成一排會讓人以為全部都是即時的。
+              // 低於會在盤中檢查,其餘 21 種等每日更新跑完才檢查。平鋪成
+              // 一排會讓人以為全部都是即時的。
               _buildTypeGroup(
                 context,
                 theme,
@@ -208,8 +209,10 @@ class _CreatePriceAlertDialogState
                 context,
                 theme,
                 title: 'alert.typeGroup.daily'.tr(),
-                subtitle: 'alert.typeGroup.dailyHint'.tr(),
-                subtitleIsWarning: true,
+                // 收盤後的檢查：Mac 由排程做，手機只有 App 裡的更新會做
+                subtitle: defaultTargetPlatform == TargetPlatform.macOS
+                    ? 'alert.typeGroup.dailyHintMac'.tr()
+                    : 'alert.typeGroup.dailyHint'.tr(),
                 types: AlertType.values
                     .where(
                       (t) =>
@@ -328,7 +331,6 @@ class _CreatePriceAlertDialogState
     required String title,
     required String subtitle,
     required List<AlertType> types,
-    bool subtitleIsWarning = false,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,9 +344,7 @@ class _CreatePriceAlertDialogState
         Text(
           subtitle,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: subtitleIsWarning
-                ? theme.colorScheme.error
-                : theme.colorScheme.onSurfaceVariant,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: DesignTokens.spacing8),

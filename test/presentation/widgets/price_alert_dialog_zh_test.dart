@@ -1,6 +1,7 @@
 // 新增提醒對話框的價格參考，以真實 zh-TW 翻譯斷言整句：一般測試的 `.tr()`
 // 只回 key，看不到日期與價格有沒有代進「最近收盤 {}: {} 元」。真實翻譯
 // 寫入全域 Localization.instance、會污染同檔其他測試，故獨立成檔
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -98,6 +99,28 @@ void main() {
     await open(tester, DateTime(2026, 10, 6));
     expect(find.text('目前價格: 850.00 元'), findsOneWidget);
   });
+
+  testWidgets(
+    '收盤後檢查那一組：Mac 寫由排程通知，手機寫要開 App',
+    (tester) async {
+      await open(tester, DateTime(2026, 10, 6));
+
+      final onMac = defaultTargetPlatform == TargetPlatform.macOS;
+      expect(
+        find.text('收盤後每日更新跑完才檢查,由 Mac 的排程通知,不用開著 App'),
+        onMac ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('收盤後在 App 裡更新時才檢查,沒開 App 不會通知'),
+        onMac ? findsNothing : findsOneWidget,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
 
   testWidgets('盤中有即時報價：「目前價格」寫即時價', (tester) async {
     await open(tester, DateTime(2026, 10, 5), livePrice: 880);
