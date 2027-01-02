@@ -115,4 +115,103 @@ void main() {
     expect(state.active, isEmpty);
     expect(state.invalidated, isEmpty);
   });
+
+  group('追蹤期間換過價位', () {
+    Future<void> insertClose(DateTime date, double close, double change) =>
+        db.insertPrices([
+          DailyPriceCompanion.insert(
+            symbol: '2330',
+            date: date,
+            close: Value(close),
+            priceChange: Value(change),
+          ),
+        ]);
+
+    test('追蹤中與已失效的參考價都換算成現價的價位，資料庫存的不改', () async {
+      // 釘選 1005，之後一拆十：平盤價 100.5
+      final notifier = container.read(pinnedThesisProvider.notifier);
+      await notifier.pin('2330');
+      await insertClose(dataDate, 1005, 5);
+      await insertClose(DateTime(2026, 7, 21), 102.5, 2);
+      await notifier.refresh();
+
+      var state = await container.read(pinnedThesisProvider.future);
+      expect(state.active.single.referencePrice, closeTo(100.5, 1e-9));
+      expect(state.currentCloses['2330'], 102.5);
+
+      final id = state.active.single.id;
+      await db.invalidateThesis(
+        id,
+        invalidatedDate: DateTime(2026, 7, 21),
+        reason: 'timeStop',
+      );
+      await notifier.refresh();
+
+      state = await container.read(pinnedThesisProvider.future);
+      expect(state.invalidated.single.referencePrice, closeTo(100.5, 1e-9));
+      final saved = (await db.getThesesByStatus('INVALIDATED')).single;
+      expect(saved.referencePrice, 1005);
+    });
+
+    test('分析日之後減資過、減資前剛好也收過釘選價：參考價不換算', () async {
+      // 釘選日是 dataDate（最近的分析日），釘選價是 11/17 的收盤
+      await insertClose(DateTime(2026, 11, 3), 29.3, 0.35);
+      await insertClose(DateTime(2026, 11, 4), 25.45, -3.85);
+      await insertClose(DateTime(2026, 11, 16), 28.9, -3.2);
+      await insertClose(DateTime(2026, 11, 17), 29.3, 0.4);
+      await container.read(pinnedThesisProvider.notifier).pin('2330');
+
+      final state = await container.read(pinnedThesisProvider.future);
+      expect(state.active.single.referencePrice, 29.3);
+      expect(state.currentCloses['2330'], 29.3);
+    });
+
+    test('兩檔釘選日不同：各自從自己的釘選日算起', () async {
+      await db.upsertStocks([
+        StockMasterCompanion.insert(symbol: '2317', name: '鴻海', market: 'TWSE'),
+      ]);
+      // 2317 在 2330 的釘選日之前就釘選；之後減資，後來又收到釘選價
+      await db.insertPrices([
+        for (final (date, close, change) in [
+          (DateTime(2026, 6, 1), 17.45, -0.1),
+          (DateTime(2026, 6, 15), 18.2, -0.05),
+          (DateTime(2026, 6, 16), 17.45, -0.75),
+        ])
+          DailyPriceCompanion.insert(
+            symbol: '2317',
+            date: date,
+            close: Value(close),
+            priceChange: Value(change),
+          ),
+      ]);
+      // 2330 釘選之前換過價位；釘選價事後更正過，只有釘選日之前的列剛好一樣
+      await insertClose(DateTime(2026, 6, 30), 1006, 1);
+      await insertClose(dataDate, 1005, -95);
+      for (final (symbol, date, price) in [
+        ('2317', DateTime(2026, 6, 1), 17.45),
+        ('2330', dataDate, 1006.0),
+      ]) {
+        final id = await db.pinThesis(
+          symbol: symbol,
+          pinnedDate: date,
+          referencePrice: price,
+          mode: 'strength',
+          triggeredRules: '[]',
+          scoreShort: 20,
+          scoreLong: 30,
+        );
+        await (db.update(db.pinnedThesis)..where((t) => t.id.equals(id))).write(
+          PinnedThesisCompanion(
+            createdAt: Value(date.add(const Duration(hours: 20))),
+          ),
+        );
+      }
+
+      final state = await container.read(pinnedThesisProvider.future);
+      expect(
+        {for (final t in state.active) t.symbol: t.referencePrice},
+        {'2317': closeTo(18.25, 1e-9), '2330': 1006},
+      );
+    });
+  });
 }

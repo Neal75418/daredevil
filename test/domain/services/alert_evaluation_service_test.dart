@@ -345,4 +345,116 @@ void main() {
       expect(result.triggered, isEmpty);
     });
   });
+
+  // 分割、減資都先停牌幾天，恢復買賣那天的漲跌價差是跟換算過的平盤價比。標了代號
+  // 的，停牌前後那兩天的收盤與漲跌價差是 daily_price 裡真的
+  group('換過價位的股票：之前的價格先換算成後來的價位', () {
+    DailyPriceEntry row(
+      DateTime date,
+      double? high,
+      double? low,
+      double? close,
+      double? change,
+    ) => DailyPriceEntry(
+      symbol: 'TEST',
+      date: date,
+      open: close,
+      high: high,
+      low: low,
+      close: close,
+      volume: 1000,
+      priceChange: change,
+    );
+
+    Set<String> triggered(
+      List<DailyPriceEntry> history,
+      Map<String, double> alerts,
+    ) => {
+      for (final a in service.evaluateAlerts(
+        [
+          for (final (i, e) in alerts.entries.indexed)
+            PriceAlertEntry(
+              id: i,
+              symbol: 'TEST',
+              alertType: e.key,
+              targetValue: e.value,
+              isActive: true,
+              createdAt: DateTime(2026, 1, 1),
+            ),
+        ],
+        AlertEvaluationContext(
+          currentPrices: {'TEST': history.last.close!},
+          priceChanges: const {},
+          volumeDataMap: const {},
+          priceHistoryMap: {'TEST': history},
+          indicatorDataMap: {'TEST': history},
+          warningSymbols: const {},
+          disposalSymbols: const {},
+        ),
+      ).triggered)
+        a.alertType,
+    };
+
+    test('5904 一拆十，恢復買賣那天漲停：是新高，不是新低', () {
+      final history = [
+        row(DateTime(2026, 7, 28), 717, 668, 679, 11),
+        row(DateTime(2026, 7, 29), 740, 685, 720, 41),
+        row(DateTime(2026, 8, 10), 79.2, 79.2, 79.2, 7.2),
+      ];
+
+      expect(
+        triggered(history, {
+          AlertParams.typeWeek52High: 0,
+          AlertParams.typeWeek52Low: 0,
+        }),
+        {AlertParams.typeWeek52High},
+      );
+    });
+
+    test('減資後收在最高：減資前換算過來更高，不是新高', () {
+      final history = [
+        row(DateTime(2026, 11, 3), 60.4, 57.3, 57.3, -1.8),
+        row(DateTime(2026, 11, 4), 59.3, 54.3, 56.7, -0.6),
+        row(DateTime(2026, 11, 16), 87.4, 86.6, 87.4, -8.8),
+      ];
+
+      expect(triggered(history, {AlertParams.typeWeek52High: 0}), isEmpty);
+    });
+
+    test('連續幾天沒成交不是停牌：照原始價比，是新高', () {
+      final history = [
+        row(DateTime(2026, 11, 12), 13.55, 13.55, 13.55, -0.25),
+        for (final d in [13, 16, 17, 18])
+          row(DateTime(2026, 11, d), null, null, null, null),
+        row(DateTime(2026, 11, 19), 14.9, 14.9, 14.9, -0.1),
+      ];
+
+      expect(triggered(history, {AlertParams.typeWeek52High: 0}), {
+        AlertParams.typeWeek52High,
+      });
+    });
+
+    test('0053 一拆八，恢復買賣那天：RSI 沒有超賣', () {
+      // 分割前一路漲到 214.75（真的收盤），那天實際跌 7%
+      final history = [
+        for (var i = 0; i < 20; i++)
+          row(
+            DateTime(2026, 11, 12).add(Duration(days: i)),
+            200.0 + i,
+            198.0 + i,
+            i == 19 ? 214.75 : 199.0 + i * 0.75,
+            0.75,
+          ),
+        row(DateTime(2026, 12, 8), 26.41, 24.58, 24.96, -1.88),
+      ];
+
+      expect(
+        triggered(history, {
+          AlertParams.typeRsiOversold: 30,
+          AlertParams.typeRsiOverbought: 70,
+        }),
+        isEmpty,
+      );
+    });
+  });
 }

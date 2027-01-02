@@ -28,6 +28,9 @@
 
 以「參考價」= 釘選資料日收盤（**僅供顯示與條件基準**，不代表可成交價）：
 
+> 2027-01-02 補充：釘選之後停牌分割、減資過的股票，參考價與收盤價先換算成後來的價位再比
+> （`ThesisPrices`），除權息不換算。資料庫存的仍是釘選當時的原始價，換算只在判定與卡片顯示時做。
+
 1. **hardStop** — 收盤 < 參考價 × (1 − `ExitParams.hardStopPct` 8%)
 2. **trendBreak** — 收盤 < MA60（regime 證據最強的趨勢線）
 3. **timeStop** — 釘選後滿 `ExitParams.timeStopTradingDays` 40 個**交易日**

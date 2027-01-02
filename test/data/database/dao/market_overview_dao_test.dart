@@ -871,6 +871,219 @@ void main() {
         expect(result, isEmpty);
       });
 
+      test('只跟最近 lookbackDays 個收盤比', () async {
+        await insertCloses('2330', [100, 99, 98, 120]);
+        await insertCloses('2317', [100, 101, 102, 80]);
+
+        final result = await db.getNewHighLowCountsByMarket(
+          today,
+          lookbackDays: 3,
+          minHistoryDays: 1,
+        );
+
+        expect(result['TWSE'], (newHighs: 1, newLows: 1));
+      });
+
+      test('lookbackDays×2 天以前的、查詢日之後的都不算', () async {
+        // 中間好幾天沒有列，不到 lookbackDays 筆
+        await db.insertPrices([
+          for (final (daysAgo, close) in [(-1, 50.0), (0, 100.0), (7, 200.0)])
+            DailyPriceCompanion.insert(
+              symbol: '2330',
+              date: today.subtract(Duration(days: daysAgo)),
+              close: Value(close),
+            ),
+        ]);
+
+        final result = await db.getNewHighLowCountsByMarket(
+          today,
+          lookbackDays: 3,
+          minHistoryDays: 1,
+        );
+
+        expect(result['TWSE'], (newHighs: 1, newLows: 1), reason: '只剩今天一筆');
+      });
+
+      // 標了代號的是 daily_price 裡真的列（收盤、漲跌價差）
+      group('換過價位的股票：之前的收盤價先換算成後來的價位', () {
+        Future<void> insertRows(
+          List<(DateTime, double?, double?)> rows, {
+          String symbol = '2330',
+        }) => db.insertPrices([
+          for (final (date, close, change) in rows)
+            DailyPriceCompanion.insert(
+              symbol: symbol,
+              date: date,
+              close: Value(close),
+              priceChange: Value(change),
+            ),
+        ]);
+
+        Future<({int newHighs, int newLows})?> counts(
+          DateTime date, {
+          int lookbackDays = 20,
+          int minHistoryDays = 1,
+        }) async => (await db.getNewHighLowCountsByMarket(
+          date,
+          lookbackDays: lookbackDays,
+          minHistoryDays: minHistoryDays,
+        ))['TWSE'];
+
+        test('5904 一拆十後上漲：是新高，不是新低', () async {
+          await insertRows([
+            (DateTime(2026, 7, 28), 679, 11),
+            (DateTime(2026, 7, 29), 720, 41),
+            (DateTime(2026, 8, 10), 79.2, 7.2),
+            (DateTime(2026, 8, 11), 87.1, 7.9),
+            // 之後的列不能算進 8/11
+            (DateTime(2026, 8, 12), 82.5, -4.6),
+          ]);
+
+          expect(await counts(DateTime(2026, 8, 11)), (
+            newHighs: 1,
+            newLows: 0,
+          ));
+        });
+
+        test('換過價位的也只看 lookbackDays×2 天內', () async {
+          await insertRows([
+            (DateTime(2026, 7, 28), 900, 11),
+            (DateTime(2026, 7, 29), 720, -180),
+            (DateTime(2026, 8, 10), 79.2, 7.2),
+            (DateTime(2026, 8, 11), 87.1, 7.9),
+          ]);
+
+          // 900 換算後是 90，比 87.1 高；剛好在 14 天前那天不算
+          expect(await counts(DateTime(2026, 8, 11), lookbackDays: 7), (
+            newHighs: 1,
+            newLows: 0,
+          ));
+          expect(await counts(DateTime(2026, 8, 11), lookbackDays: 8), (
+            newHighs: 0,
+            newLows: 0,
+          ));
+        });
+
+        test('3714 減資後下跌：是新低，不是新高', () async {
+          await insertRows([
+            (DateTime(2026, 11, 3), 57.3, -1.8),
+            (DateTime(2026, 11, 4), 56.7, -0.6),
+            (DateTime(2026, 11, 16), 87.4, -8.8),
+          ]);
+
+          expect(await counts(DateTime(2026, 11, 16)), (
+            newHighs: 0,
+            newLows: 1,
+          ));
+        });
+
+        test('1414 減資前後只差 0.8 元也換算：是新低，不是新高', () async {
+          await insertRows([
+            (DateTime(2025, 12, 30), 17.45, -0.1),
+            (DateTime(2026, 1, 12), 18.2, -0.05),
+          ]);
+
+          expect(await counts(DateTime(2026, 1, 12)), (
+            newHighs: 0,
+            newLows: 1,
+          ));
+        });
+
+        test('恢復買賣那天沒成交：照樣換算', () async {
+          await insertRows([
+            (DateTime(2026, 11, 3), 57.3, -1.8),
+            (DateTime(2026, 11, 4), 56.7, -0.6),
+            (DateTime(2026, 11, 16), null, null),
+            (DateTime(2026, 11, 17), 87.4, -8.8),
+          ]);
+
+          expect(await counts(DateTime(2026, 11, 17)), (
+            newHighs: 0,
+            newLows: 1,
+          ));
+        });
+
+        test('停牌剛好缺 3 個交易日（週一到週五）也換算', () async {
+          await insertRows([
+            (DateTime(2026, 8, 3), 700, 1),
+            (DateTime(2026, 8, 7), 71, 1),
+          ]);
+
+          expect(await counts(DateTime(2026, 8, 7)), (newHighs: 1, newLows: 0));
+        });
+
+        test('連續幾天沒成交不是停牌：照原始價比', () async {
+          await insertRows([
+            (DateTime(2026, 11, 12), 13.55, -0.25),
+            for (final d in [13, 16, 17, 18])
+              (DateTime(2026, 11, d), null, null),
+            (DateTime(2026, 11, 19), 14.9, -0.1),
+          ]);
+
+          expect(await counts(DateTime(2026, 11, 19)), (
+            newHighs: 1,
+            newLows: 0,
+          ));
+        });
+
+        test('只跟最近 lookbackDays 筆比', () async {
+          await insertRows([
+            (DateTime(2026, 7, 31), 900, 1),
+            (DateTime(2026, 8, 3), 700, -200),
+            for (var d = 7; d <= 14; d++) (DateTime(2026, 8, d), 64.0 + d, 1),
+          ]);
+
+          expect(
+            await counts(DateTime(2026, 8, 14), lookbackDays: 8),
+            (newHighs: 1, newLows: 0),
+            reason: '分割前的 900 換算後是 90，比今天的 78 高，但不在最近 8 筆裡',
+          );
+          expect(await counts(DateTime(2026, 8, 14), lookbackDays: 10), (
+            newHighs: 0,
+            newLows: 0,
+          ));
+        });
+
+        test('歷史不到 minHistoryDays 一樣不算', () async {
+          await insertRows([
+            (DateTime(2026, 7, 29), 720, 41),
+            (DateTime(2026, 8, 10), 79.2, 7.2),
+          ]);
+
+          expect(
+            await counts(DateTime(2026, 8, 10), minHistoryDays: 3),
+            isNull,
+          );
+        });
+
+        test('兩個市場各算各的，沒換過價位的不受影響', () async {
+          await insertRows([
+            (DateTime(2026, 7, 29), 720, 41),
+            (DateTime(2026, 8, 10), 79.2, 7.2),
+          ]);
+          await insertRows([
+            (DateTime(2026, 8, 7), 50, 1),
+            (DateTime(2026, 8, 10), 49, -1),
+          ], symbol: '2317');
+          await insertRows([
+            (DateTime(2026, 7, 29), 10, 1),
+            (DateTime(2026, 8, 10), 40, -8),
+          ], symbol: '6488');
+
+          expect(
+            await db.getNewHighLowCountsByMarket(
+              DateTime(2026, 8, 10),
+              lookbackDays: 20,
+              minHistoryDays: 1,
+            ),
+            {
+              'TWSE': (newHighs: 1, newLows: 1),
+              'TPEx': (newHighs: 0, newLows: 1),
+            },
+          );
+        });
+      });
+
       test('returns empty map when no data', () async {
         final result = await db.getNewHighLowCountsByMarket(
           today,

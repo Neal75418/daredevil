@@ -4,6 +4,7 @@ import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/analysis/support_resistance_service.dart';
 import 'package:daredevil/domain/services/insider_signal.dart';
 import 'package:daredevil/domain/services/ohlcv_data.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 import 'package:daredevil/domain/services/technical_indicator_service.dart';
 
 /// 警示評估所需的上下文資料
@@ -26,7 +27,11 @@ class AlertEvaluationContext {
   final Map<String, double> currentPrices;
   final Map<String, double> priceChanges;
   final Map<String, List<DailyPriceEntry>> volumeDataMap;
+
+  /// 原始價格，要含沒成交的列；分割、減資由 [AlertEvaluationService] 換算
   final Map<String, List<DailyPriceEntry>> priceHistoryMap;
+
+  /// 同 [priceHistoryMap]
   final Map<String, List<DailyPriceEntry>> indicatorDataMap;
   final Set<String> warningSymbols;
   final Set<String> disposalSymbols;
@@ -93,6 +98,10 @@ class AlertEvaluationService {
 
   /// 根據當前市場資料評估所有啟用中的警示
   ///
+  /// 拿之前的價格比的（52 週高低、支撐壓力、RSI、KD、均線），停牌分割、減資之前
+  /// 的先換算成後來的價位（[PriceRestorer]）；不然 0053 一拆八之後每天都算成 RSI
+  /// 超賣，提醒響一次就停用了。除權息不換算，跟 K 線圖的均線一致。
+  ///
   /// 回傳已觸發的警示，以及應自動停用的未實作警示類型 ID
   /// （舊版 DB 資料）。
   ({
@@ -107,6 +116,8 @@ class AlertEvaluationService {
     final triggered = <PriceAlertEntry>[];
     final unimplementedIds = <int>[];
     final skippedNoPrice = <String>[];
+    final priceHistoryMap = _restored(context.priceHistoryMap);
+    final indicatorDataMap = _restored(context.indicatorDataMap);
 
     for (final alert in activeAlerts) {
       // 未實作的警示類型不依賴 price data，直接收集並跳過
@@ -158,17 +169,17 @@ class AlertEvaluationService {
             );
           }
         case AlertParams.typeWeek52High:
-          final priceHistory = context.priceHistoryMap[alert.symbol];
+          final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null && priceHistory.isNotEmpty) {
             shouldTrigger = _checkWeek52High(priceHistory, currentPrice);
           }
         case AlertParams.typeWeek52Low:
-          final priceHistory = context.priceHistoryMap[alert.symbol];
+          final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null && priceHistory.isNotEmpty) {
             shouldTrigger = _checkWeek52Low(priceHistory, currentPrice);
           }
         case AlertParams.typeRsiOverbought:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkRsiOverbought(
               indicatorData,
@@ -176,22 +187,22 @@ class AlertEvaluationService {
             );
           }
         case AlertParams.typeRsiOversold:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkRsiOversold(indicatorData, alert.targetValue);
           }
         case AlertParams.typeKdGoldenCross:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkKdGoldenCross(indicatorData);
           }
         case AlertParams.typeKdDeathCross:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkKdDeathCross(indicatorData);
           }
         case AlertParams.typeCrossAboveMa:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkCrossAboveMa(
               indicatorData,
@@ -199,7 +210,7 @@ class AlertEvaluationService {
             );
           }
         case AlertParams.typeCrossBelowMa:
-          final indicatorData = context.indicatorDataMap[alert.symbol];
+          final indicatorData = indicatorDataMap[alert.symbol];
           if (indicatorData != null && indicatorData.isNotEmpty) {
             shouldTrigger = _checkCrossBelowMa(
               indicatorData,
@@ -213,7 +224,7 @@ class AlertEvaluationService {
 
         // Phase 3: 進階警示類型
         case AlertParams.typeBreakResistance:
-          final priceHistory = context.priceHistoryMap[alert.symbol];
+          final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null &&
               priceHistory.length >= RuleParams.swingWindow * 2) {
             final (_, resistance) = _srService.findSupportResistance(
@@ -224,7 +235,7 @@ class AlertEvaluationService {
             }
           }
         case AlertParams.typeBreakSupport:
-          final priceHistory = context.priceHistoryMap[alert.symbol];
+          final priceHistory = priceHistoryMap[alert.symbol];
           if (priceHistory != null &&
               priceHistory.length >= RuleParams.swingWindow * 2) {
             final (support, _) = _srService.findSupportResistance(priceHistory);
@@ -284,6 +295,10 @@ class AlertEvaluationService {
       skippedNoPrice: skippedNoPrice,
     );
   }
+
+  static Map<String, List<DailyPriceEntry>> _restored(
+    Map<String, List<DailyPriceEntry>> prices,
+  ) => prices.map((symbol, p) => MapEntry(symbol, PriceRestorer.restore(p)));
 
   // ==================================================
   // 警示檢查輔助方法 - 成交量警示

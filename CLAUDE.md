@@ -42,11 +42,11 @@
 | `lib/data/database/tables/`                      | Drift 資料表定義                                                                                                                                                 |
 | `lib/data/database/dao/batch_query_mixin.dart`   | 批次查詢共享工具 (groupBySymbol)                                                                                                                                 |
 | `lib/domain/services/rule_accuracy_service.dart` | 推薦績效回測引擎 (多週期驗證)                                                                                                                                    |
-| `lib/domain/services/thesis/`                    | 釘選論點失效（timeStop；hardStop/trendBreak 被 gate 砍）                                                                                                         |
+| `lib/domain/services/thesis/`                    | 釘選論點失效（timeStop；hardStop/trendBreak 被 gate 砍）；釘選價在資料庫存原始價，判定與卡片顯示前用 `ThesisPrices` 換算，換算後的不寫回 |
 | `lib/core/theme/semantic_colors.dart`            | 色彩語意分類（紅綠專屬股價，見守門測試）                                                                                                                         |
 | `lib/core/theme/color_contrast.dart`             | WCAG 對比度／色相／疊色計算——**色彩守門測試專用公式庫**（執行期生產碼不 import；留在 lib/ 是為與色彩宣告同住、供未來生產消費者直接取用）                         |
 | `lib/domain/services/price_continuity.dart`      | 價格水位斷點偵測（除權息／減資／分割）——套在 `calculateTechnicalIndicators` 內，**刻意不放價格入口**（那會踩到 52 週等下游長度閘，取捨見檔頭）                   |
-| `lib/domain/services/price_restorer.dart`        | 價格還原（分割／減資，比較頁再加除權息）：比漲跌、快捷提醒與均線階梯的價位、技術分頁的指標用——**評分不用**；輸入要含沒成交的空列，濾掉會被當成停牌                               |
+| `lib/domain/services/price_restorer.dart`        | 價格還原（分割／減資，比較頁再加除權息）：比漲跌、快捷提醒與均線階梯的價位、提醒判定（52 週高低、RSI、KD、均線、支撐壓力）、大盤 52 週新高新低家數、釘選追蹤、技術分頁的指標用——**評分不用**；輸入要含沒成交的空列，濾掉會被當成停牌 |
 | `lib/domain/services/analysis/display_levels.dart` | 畫面顯示的支撐壓力：換過價位的用還原價重找——`daily_analysis` 存的是評分用原始價找的，不改也不能直接拿來顯示 |
 
 ---

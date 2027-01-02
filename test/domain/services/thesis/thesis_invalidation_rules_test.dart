@@ -34,6 +34,18 @@ void main() {
       );
     });
 
+    test('只高 0.01 元也算收高', () {
+      final closes = List<double?>.filled(50, 100.0);
+      closes[10] = 100.01;
+      expect(
+        ThesisInvalidationRules.evaluate(
+          referencePrice: 100.0,
+          closesFromPinnedDate: closes,
+        ),
+        isNull,
+      );
+    });
+
     test('未滿 40 列 → 未觸發（倒數中）', () {
       final closes = List<double?>.filled(39, 100.0);
       expect(

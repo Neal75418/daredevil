@@ -3,8 +3,11 @@ import 'package:drift/drift.dart';
 import 'package:daredevil/core/constants/market_codes.dart';
 import 'package:daredevil/core/constants/rule_params.dart';
 import 'package:daredevil/core/utils/date_context.dart';
+import 'package:daredevil/core/utils/list_helper.dart';
 import 'package:daredevil/data/database/app_database.drift.dart';
+import 'package:daredevil/data/database/dao/batch_query_mixin.dart';
 import 'package:daredevil/data/database/dao/institutional_dao.dart';
+import 'package:daredevil/domain/services/price_restorer.dart';
 
 /// 大盤總覽彙總查詢操作
 
@@ -662,22 +665,21 @@ mixin MarketOverviewDaoMixin on $AppDatabase, InstitutionalDaoMixin {
 
   /// 取得各市場 52 週新高/新低家數（依市場分組）
   ///
-  /// 對每檔個股，比較今日收盤與 trailing-[lookbackDays] 日（含今日）的最高/
-  /// 最低收盤：close ≥ 區間最高 ⇒ 創 52 週新高、close ≤ 區間最低 ⇒ 創 52 週
-  /// 新低，依 market 分組計數。為廣度趨勢（market breadth trend）指標。
+  /// 對每檔個股，比較最近一個收盤與最近 [lookbackDays] 個收盤（含自己）的
+  /// 最高、最低：close ≥ 最高 ⇒ 創 52 週新高、close ≤ 最低 ⇒ 創 52 週新低，
+  /// 依 market 分組計數。為廣度趨勢（market breadth trend）指標。
   ///
-  /// 採用 window function：以每檔個股的日期降序開窗，frame 取「當列起往後
-  /// [lookbackDays] 列」涵蓋 trailing window，`rn = 1` 即今日該列。
+  /// 停牌分割、減資過的股票，之前的收盤價先換算成後來的價位（[PriceRestorer]）
+  /// 再比，不然分割會算成新低、減資會算成新高。整個市場的收盤價讀出來要好幾秒，
+  /// 所以 SQL 一次算完原始價的結果，順便挑出可能換過價位的幾百檔，只有那些讀
+  /// 出來重算。除權息不換算。
+  ///
   /// 日期範圍 start = date − lookbackDays×2 日（寬鬆，確保涵蓋 252 個交易
   /// 日）、end = date+1 日。
   ///
-  /// 注意：WINDOW frame 的 `lookbackDays - 1`（FOLLOWING 列數）為 SQLite
-  /// 字面量、不可綁定參數，故以信任的 int 常數插值進查詢字串（非使用者輸入）。
-  ///
   /// [minHistoryDays]（預設 [kNewHighLowMinHistoryDays]）為最低歷史交易日
-  /// 門檻：window 只比對 DB 內實存交易日，故薄歷史個股（僅數十日）會被誤判
-  /// 創高/創低，個股歷史筆數未達此門檻者排除，避免 over-count。同 frame 列數
-  /// 限制，以信任 int 字面量插值進查詢（非使用者輸入）。
+  /// 門檻：只比對 DB 內實存交易日，故薄歷史個股（僅數十日）會被誤判
+  /// 創高/創低，個股歷史筆數未達此門檻者排除，避免 over-count。
   ///
   /// 回傳 `Map<String, ({int newHighs, int newLows})>`
   Future<Map<String, ({int newHighs, int newLows})>>
@@ -692,22 +694,31 @@ mixin MarketOverviewDaoMixin on $AppDatabase, InstitutionalDaoMixin {
       date,
     ).subtract(Duration(days: lookbackDays * 2));
 
-    // frame 的 FOLLOWING 列數須為字面量（SQLite 不允許綁定），插值信任常數
-    final query =
-        '''
-    WITH win AS (
-      SELECT dp.symbol, sm.market, dp.close,
-        MAX(dp.close) OVER w AS hi, MIN(dp.close) OVER w AS lo,
-        COUNT(*) OVER (PARTITION BY dp.symbol) AS hist_count,
-        ROW_NUMBER() OVER (PARTITION BY dp.symbol ORDER BY dp.date DESC) rn
-      FROM daily_price dp INNER JOIN stock_master sm ON sm.symbol = dp.symbol
-      WHERE dp.close IS NOT NULL AND dp.date > ? AND dp.date < ?
-      WINDOW w AS (PARTITION BY dp.symbol ORDER BY dp.date DESC
-        ROWS BETWEEN CURRENT ROW AND ${lookbackDays - 1} FOLLOWING))
-    SELECT market,
-      SUM(CASE WHEN close >= hi THEN 1 ELSE 0 END) AS new_highs,
-      SUM(CASE WHEN close <= lo THEN 1 ELSE 0 END) AS new_lows
-    FROM win WHERE rn = 1 AND hist_count >= $minHistoryDays GROUP BY market
+    // may_restore 挑得比 [PriceRestorer] 寬：停牌至少連續缺 3 個交易日，前後兩
+    // 個收盤一定隔 4 天以上；連假前後、好幾天沒成交的也會挑進來，由它判斷
+    const query = '''
+    WITH closes AS (
+      SELECT symbol, date, close, close - price_change AS base,
+        ROW_NUMBER() OVER w AS rn,
+        LEAD(close) OVER w AS prev_close,
+        LEAD(date) OVER w AS prev_date
+      FROM daily_price
+      WHERE close IS NOT NULL AND date > ? AND date < ?
+      WINDOW w AS (PARTITION BY symbol ORDER BY date DESC)),
+    stats AS (
+      SELECT symbol, COUNT(*) AS days,
+        MAX(CASE WHEN rn = 1 THEN close END) AS close,
+        MAX(CASE WHEN rn <= ? THEN close END) AS hi,
+        MIN(CASE WHEN rn <= ? THEN close END) AS lo,
+        MAX(CASE WHEN ABS(base - prev_close) > 0.005
+          THEN julianday(substr(date, 1, 10))
+            - julianday(substr(prev_date, 1, 10)) >= 4
+          ELSE 0 END) AS may_restore
+      FROM closes GROUP BY symbol)
+    SELECT s.symbol, sm.market, s.close >= s.hi AS is_high,
+      s.close <= s.lo AS is_low, s.may_restore
+    FROM stats s INNER JOIN stock_master sm ON sm.symbol = s.symbol
+    WHERE s.days >= ?
   ''';
 
     final results = await customSelect(
@@ -715,22 +726,73 @@ mixin MarketOverviewDaoMixin on $AppDatabase, InstitutionalDaoMixin {
       variables: [
         Variable.withDateTime(startDate),
         Variable.withDateTime(endOfDay),
+        Variable.withInt(lookbackDays),
+        Variable.withInt(lookbackDays),
+        Variable.withInt(minHistoryDays),
       ],
-      readsFrom: {dailyPrice, stockMaster, dividendDistribution},
+      readsFrom: {dailyPrice, stockMaster},
     ).get();
+
+    final restored = await _restoredHighLow(
+      [
+        for (final row in results)
+          if (row.read<bool>('may_restore')) row.read<String>('symbol'),
+      ],
+      after: startDate,
+      before: endOfDay,
+      lookbackDays: lookbackDays,
+    );
 
     final byMarket = <String, ({int newHighs, int newLows})>{};
     for (final row in results) {
-      final market = row.readNullable<String>('market');
-      if (market == null) continue;
-
+      final market = row.read<String>('market');
+      final (:isHigh, :isLow) =
+          restored[row.read<String>('symbol')] ??
+          (isHigh: row.read<bool>('is_high'), isLow: row.read<bool>('is_low'));
+      final counts = byMarket[market] ?? (newHighs: 0, newLows: 0);
       byMarket[market] = (
-        newHighs: row.readNullable<int>('new_highs') ?? 0,
-        newLows: row.readNullable<int>('new_lows') ?? 0,
+        newHighs: counts.newHighs + (isHigh ? 1 : 0),
+        newLows: counts.newLows + (isLow ? 1 : 0),
       );
     }
 
     return byMarket;
+  }
+
+  /// [symbols] 中真的換過價位的，用換算過的收盤價判斷是不是新高、新低；沒換過的
+  /// 不在回傳裡。[after]、[before] 都不含
+  Future<Map<String, ({bool isHigh, bool isLow})>> _restoredHighLow(
+    List<String> symbols, {
+    required DateTime after,
+    required DateTime before,
+    required int lookbackDays,
+  }) async {
+    if (symbols.isEmpty) return const {};
+    // 沒成交的列也要讀，少了會被當成停牌
+    final rows =
+        await (select(dailyPrice)
+              ..where(
+                (t) =>
+                    t.symbol.isIn(symbols) &
+                    t.date.isBiggerThanValue(after) &
+                    t.date.isSmallerThanValue(before),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.date)]))
+            .get();
+
+    final result = <String, ({bool isHigh, bool isLow})>{};
+    final bySymbol = BatchQueryHelper.groupBySymbol(rows, (p) => p.symbol);
+    for (final MapEntry(key: symbol, value: prices) in bySymbol.entries) {
+      final restored = PriceRestorer.restore(prices);
+      if (identical(restored, prices)) continue;
+      // 最新的在前
+      final closes = lastN([for (final p in restored) ?p.close], lookbackDays);
+      result[symbol] = (
+        isHigh: closes.every((c) => closes.first >= c),
+        isLow: closes.every((c) => closes.first <= c),
+      );
+    }
+    return result;
   }
 
   /// 取得指定日期的產業表現統計（指定市場）

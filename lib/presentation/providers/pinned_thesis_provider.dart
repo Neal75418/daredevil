@@ -7,10 +7,14 @@ import 'package:daredevil/core/constants/reason_type.dart';
 import 'package:daredevil/core/constants/scoring_mode.dart';
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
+import 'package:daredevil/domain/services/thesis/thesis_prices.dart';
 import 'package:daredevil/presentation/providers/data_update_epoch_provider.dart';
 import 'package:daredevil/presentation/providers/providers.dart';
 
 /// 釘選論點畫面狀態（出場層 Phase 2）
+///
+/// [active]、[invalidated] 的 referencePrice 是換算成現價價位的（[ThesisPrices]），
+/// 釘選之後分割、減資過的跟資料庫存的不同；拿來顯示，不能寫回去。
 class PinnedThesisState {
   const PinnedThesisState({
     this.active = const [],
@@ -51,8 +55,8 @@ class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
   }
 
   Future<PinnedThesisState> _load() async {
-    final active = await _db.getActiveTheses();
-    final invalidated = await _db.getThesesByStatus('INVALIDATED');
+    var active = await _db.getActiveTheses();
+    var invalidated = await _db.getThesesByStatus('INVALIDATED');
     final symbols = {
       for (final t in active) t.symbol,
       for (final t in invalidated) t.symbol,
@@ -63,6 +67,21 @@ class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
     if (symbols.isNotEmpty) {
       final latest = await _db.getLatestPricesBatch(symbols);
       closes = {for (final s in symbols) s: latest[s]?.close};
+      final all = [...active, ...invalidated];
+      final histories = await _db.getPriceHistoryBatch(
+        symbols,
+        startDate: [
+          for (final t in all) t.pinnedDate,
+        ].reduce((a, b) => a.isBefore(b) ? a : b),
+      );
+      PinnedThesisEntry restore(PinnedThesisEntry t) => t.copyWith(
+        referencePrice: ThesisPrices.restore(t.referencePrice, [
+          for (final p in histories[t.symbol] ?? const <DailyPriceEntry>[])
+            if (!p.date.isBefore(t.pinnedDate)) p,
+        ], pinnedAt: t.createdAt).reference,
+      );
+      active = [for (final t in active) restore(t)];
+      invalidated = [for (final t in invalidated) restore(t)];
       final stocks = await _db.getStocksBatch(symbols);
       inactive = {
         for (final s in symbols)

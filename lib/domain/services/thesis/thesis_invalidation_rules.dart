@@ -19,16 +19,19 @@ typedef InvalidationResult = ({
 /// - 且從未收高於 referencePrice（> 嚴格；邊界日收高視為論點實現、壓制觸發）
 abstract final class ThesisInvalidationRules {
   /// [closesFromPinnedDate]：釘選日（含）起的收盤序列，index 0 = 釘選日。
+  /// 追蹤期間換過價位的，兩個都要先換算成同一個價位（`ThesisPrices`）。
   /// 回 null = 未失效（含資料不足倒數中）。
   static InvalidationResult? evaluate({
     required double referencePrice,
     required List<double?> closesFromPinnedDate,
   }) {
+    // 換算過的價格有浮點誤差，收在平盤不能算收高；股價最小差 0.01，遠大於這個
+    final above = referencePrice * (1 + 1e-9);
     var everAboveRef = false;
     for (var d = 1; d < closesFromPinnedDate.length; d++) {
       final c = closesFromPinnedDate[d];
       if (c == null) continue;
-      if (c > referencePrice) everAboveRef = true;
+      if (c > above) everAboveRef = true;
       if (everAboveRef) return null; // 論點已實現，timeStop 永不觸發
       if (d >= ExitParams.timeStopTradingDays) {
         return (reason: ExitReason.timeStop, triggerOffset: d);

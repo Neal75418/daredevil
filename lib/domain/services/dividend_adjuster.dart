@@ -7,7 +7,7 @@ import 'package:daredevil/domain/models/dividend_context.dart';
 /// 除權息還原：以交易所的除權息調整比例（[DividendPriceEvent.factor]）把
 /// 歷史價格換算到評分日的價格水位，涵蓋現金股利、配股與現金增資。
 ///
-/// 52 週新高／新低規則與 `PriceRestorer`（畫面、提醒價位）使用；評分的均線、RSI
+/// 52 週新高／新低規則與 `PriceRestorer`（畫面、提醒、釘選追蹤）使用；評分的均線、RSI
 /// 等指標仍用原始價格，技術分頁的只還原分割與減資、不還原除權息。分割、減資、
 /// 面額變更不在除權除息列表內：52 週規則以 `contiguousSuffix` 偵測還原後剩下的
 /// 水位斷點、不觸發，`PriceRestorer` 的比例多半自己從平盤價算，一起交進來。

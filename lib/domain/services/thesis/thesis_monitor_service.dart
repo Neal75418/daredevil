@@ -1,6 +1,7 @@
 import 'package:daredevil/core/utils/logger.dart';
 import 'package:daredevil/data/database/app_database.dart';
 import 'package:daredevil/domain/services/thesis/thesis_invalidation_rules.dart';
+import 'package:daredevil/domain/services/thesis/thesis_prices.dart';
 
 /// 釘選論點監控服務（出場層 Phase 2）
 ///
@@ -32,9 +33,14 @@ class ThesisMonitorService {
 
         if (prices.isNotEmpty) {
           prices.sort((a, b) => a.date.compareTo(b.date));
+          final (:reference, :closes) = ThesisPrices.restore(
+            thesis.referencePrice,
+            prices,
+            pinnedAt: thesis.createdAt,
+          );
           final result = ThesisInvalidationRules.evaluate(
-            referencePrice: thesis.referencePrice,
-            closesFromPinnedDate: [for (final p in prices) p.close],
+            referencePrice: reference,
+            closesFromPinnedDate: closes,
           );
           if (result != null) {
             await _db.invalidateThesis(

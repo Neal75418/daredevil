@@ -229,6 +229,53 @@ void main() {
       await db.insertPrices(prices);
     });
 
+    test('換過價位的先換算再比：一拆十之後漲停是新高，連續幾天沒成交的照原價比', () async {
+      await db.upsertStocks([
+        StockMasterCompanion.insert(symbol: '5904', name: '寶雅', market: 'TPEx'),
+        StockMasterCompanion.insert(symbol: '6236', name: '中湛', market: 'TPEx'),
+      ]);
+      final now = DeviceTime.now();
+      await db.insertPrices([
+        for (final (symbol, daysAgo, close, change) in [
+          // 停牌後 720 換成平盤價 72
+          ('5904', 31, 679.0, 11.0),
+          ('5904', 30, 720.0, 41.0),
+          ('5904', 1, 79.2, 7.2),
+          // 平盤價 15 是買賣報價，沒有換價位
+          ('6236', 30, 13.55, -0.25),
+          for (var d = 29; d > 1; d--) ('6236', d, null, null),
+          ('6236', 1, 14.9, -0.1),
+        ])
+          DailyPriceCompanion.insert(
+            symbol: symbol,
+            date: now.subtract(Duration(days: daysAgo)),
+            high: Value(close),
+            low: Value(close),
+            close: Value(close),
+            priceChange: Value(change),
+          ),
+      ]);
+      for (final symbol in ['5904', '6236']) {
+        for (final type in ['WEEK_52_HIGH', 'WEEK_52_LOW']) {
+          await db.createPriceAlert(
+            symbol: symbol,
+            alertType: type,
+            targetValue: 0,
+          );
+        }
+      }
+
+      final triggered = await db.checkAlerts(
+        {'5904': 79.2, '6236': 14.9},
+        {'5904': 10, '6236': -0.7},
+      );
+
+      expect(
+        {for (final a in triggered) '${a.symbol} ${a.alertType}'},
+        {'5904 WEEK_52_HIGH', '6236 WEEK_52_HIGH'},
+      );
+    });
+
     test('WEEK_52_HIGH triggers when current price >= 52-week high', () async {
       final alertId = await db.createPriceAlert(
         symbol: '2330',
