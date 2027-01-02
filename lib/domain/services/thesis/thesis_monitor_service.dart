@@ -36,7 +36,6 @@ class ThesisMonitorService {
           final (:reference, :closes) = ThesisPrices.restore(
             thesis.referencePrice,
             prices,
-            pinnedAt: thesis.createdAt,
           );
           final result = ThesisInvalidationRules.evaluate(
             referencePrice: reference,

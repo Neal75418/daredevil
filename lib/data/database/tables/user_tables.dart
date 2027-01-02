@@ -146,16 +146,17 @@ class PinnedThesis extends Table {
 
   TextColumn get symbol => text().references(StockMaster, #symbol)();
 
-  /// 快照**資料日**（dataDate，非點擊時刻）
+  /// [referencePrice] 是哪一天的收盤（非點擊時刻）。追蹤從這天算起
   DateTimeColumn get pinnedDate => dateTime()();
 
-  /// 釘選資料日收盤——僅供顯示與 timeStop 基準，不代表可成交價
+  /// 釘選當下最新的收盤——僅供顯示與 timeStop 基準，不代表可成交價
   RealColumn get referencePrice => real()();
 
   /// 釘選當下路由 mode（momentum / strength / pullback）
   TextColumn get mode => text()();
 
-  /// 當日觸發規則碼快照（JSON array；v1 不顯示、留回溯用）
+  /// 最近一次分析的觸發規則碼快照（JSON array；v1 不顯示、留回溯用）。
+  /// 不是每天都有分析，那次可能比 [pinnedDate] 早；分數也是
   TextColumn get triggeredRules => text()();
 
   RealColumn get scoreShort => real()();

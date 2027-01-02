@@ -96,6 +96,10 @@
 | lastCheckedDate | datetime? | monitor 每次跑必更新（staleness 顯示用） |
 | createdAt / updatedAt | datetime | updatedAt **僅於 status 實際變更時**更新 |
 
+> 2027-01-02 補充：「快照資料日」是 `referencePrice` 那筆收盤的日期，不是最近一次分析的日期。
+> 分析只寫給當天有訊號的股票與自選股，最近一次可能是幾個月前；原本拿它當 pinnedDate，釘選之前的
+> 收盤也會算進「收高過」與 40 天。分數與觸發規則照舊取最近一次分析的。
+
 **不存 peak/增量狀態**：monitor 每次跑對每筆 ACTIVE 從 pinnedDate
 **全量重算**三條件（釘選數 × ≤250 收盤，量極小）——冪等，App 跳幾天
 不更新也不會錯。

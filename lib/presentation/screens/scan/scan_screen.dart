@@ -704,8 +704,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         isInWatchlist: stock.isInWatchlist,
         recentPrices: stock.recentPrices,
         showLimitMarkers: showLimitMarkers,
-        // 釘選入口（掃描頁是發現訊號的主場）；mode 由 provider 以當日
-        // dominant scoringMode 推斷
+        // 釘選入口（掃描頁是發現訊號的主場）；mode 由 provider 以最近
+        // 一次分析的 dominant scoringMode 推斷
         pinned: cardRef.watch(
           pinnedThesisProvider.select(
             (s) => s.value?.isPinned(stock.symbol) ?? false,

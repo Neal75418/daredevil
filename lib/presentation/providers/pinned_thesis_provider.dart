@@ -41,9 +41,10 @@ class PinnedThesisState {
 
 /// 釘選論點 Notifier
 ///
-/// pin() 快照語意（spec §4）：pinnedDate = 該股**最新分析資料日**（非點擊
-/// 時刻）、referencePrice = 該日收盤、mode 未指定時取觸發規則的 dominant
-/// scoringMode、triggeredRules/scores 快照當日 daily_reason / daily_analysis。
+/// pin() 快照語意（spec §4）：referencePrice = 該股最新收盤、pinnedDate = 那筆
+/// 收盤的日期（非點擊時刻）；triggeredRules/scores 取最近一次分析，mode 未指定時
+/// 取那次觸發規則的 dominant scoringMode。分析只寫給當天有訊號的股票與自選股，
+/// 最近一次可能是幾個月前，不能拿它的日期當 pinnedDate。
 class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
   AppDatabase get _db => ref.read(databaseProvider);
 
@@ -78,7 +79,7 @@ class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
         referencePrice: ThesisPrices.restore(t.referencePrice, [
           for (final p in histories[t.symbol] ?? const <DailyPriceEntry>[])
             if (!p.date.isBefore(t.pinnedDate)) p,
-        ], pinnedAt: t.createdAt).reference,
+        ]).reference,
       );
       active = [for (final t in active) restore(t)];
       invalidated = [for (final t in invalidated) restore(t)];
@@ -101,13 +102,12 @@ class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
     state = AsyncData(await _load());
   }
 
-  /// 釘選論點。[mode] 由今日頁 tab 傳入；未指定（個股詳情入口）時取
-  /// 當日觸發規則的 dominant scoringMode。
+  /// 釘選論點。[mode] 由今日頁 tab 傳入；未指定（個股頁、掃描頁）時取
+  /// 最近一次分析觸發規則的 dominant scoringMode。
   ///
   /// 同 symbol 已有 ACTIVE → 拋 [StateError]（UI 應以已釘選狀態擋住，
   /// DAO 層兜底）。無分析資料的股票拋 [StateError]（無論點可快照）。
   Future<void> pin(String symbol, {String? mode}) async {
-    // 該股最新分析資料日
     final latestAnalysis =
         await (_db.select(_db.dailyAnalysis)
               ..where((t) => t.symbol.equals(symbol))
@@ -117,27 +117,27 @@ class PinnedThesisNotifier extends AsyncNotifier<PinnedThesisState> {
     if (latestAnalysis == null) {
       throw StateError('$symbol 無分析資料，無論點可釘選');
     }
-    final dataDate = latestAnalysis.date;
 
     final prices = await _db.getLatestPricesBatch([symbol]);
-    final close = prices[symbol]?.close;
-    if (close == null) {
+    final latest = prices[symbol];
+    final close = latest?.close;
+    if (latest == null || close == null) {
       throw StateError('$symbol 無收盤價，無法設定參考價');
     }
 
-    final reasons = await _db.getReasons(symbol, dataDate);
+    final reasons = await _db.getReasons(symbol, latestAnalysis.date);
     final codes = [for (final r in reasons) r.reasonType];
 
     await _db.pinThesis(
       symbol: symbol,
-      pinnedDate: dataDate,
+      pinnedDate: latest.date,
       referencePrice: close,
       mode: mode ?? _dominantMode(reasons),
       triggeredRules: jsonEncode(codes),
       scoreShort: latestAnalysis.scoreShort,
       scoreLong: latestAnalysis.scoreLong,
     );
-    AppLogger.info('PinnedThesis', '釘選 $symbol（資料日 $dataDate、參考價 $close）');
+    AppLogger.info('PinnedThesis', '釘選 $symbol（資料日 ${latest.date}、參考價 $close）');
     await _reload();
   }
 
